@@ -1,0 +1,71 @@
+// The search-engine pages: right content, meta tags, structured data, and user text always escaped.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { placeHtml, postHtml, bloggerHtml, sitemapXml } from '../netlify/lib/render.mjs';
+import { navLinks } from '../public/shared.js';
+
+const origin = 'https://halal.example';
+const evil = '</script><img src=x onerror=alert(1)>';
+const place = {
+  id: 7, slug: 'nasi-corner-7', name: `Nasi Corner ${evil}`, type: 'restaurant', lat: 1.3, lng: 103.85,
+  address: '1 Road "A"', level: -1, unit: '#B1-02', note: evil, certified: true, certifiedConfirmed: true, certBody: 'MUIS',
+  muslimOwned: true, muslimConfirmed: false, ownerConfirmed: false, votes: { certified: 6, muslim_owned: 3 }, worth: { one: 4, two: 9 }
+};
+const post = { id: 3, slug: 'great-soup-3', title: `Great soup ${evil}`, excerpt: 'Hot.', penName: 'Pen <One>', placeId: 7,
+  placeName: place.name, placeSlug: place.slug, createdAt: '2026-11-30T10:00:00Z', body: `First para ${evil}\nline two\n\nSecond para` };
+const blogger = { penName: 'Pen <One>', bio: `Bio ${evil}`, site: 'https://blog.example/"x"' };
+
+const noRawUserHtml = (html) => {
+  assert.doesNotMatch(html, /<img src=x/);
+  // The only </script> tags are the ones closing our own JSON-LD blocks.
+  assert.equal(html.split('</script>').length - 1, (html.match(/<script type="application\/ld\+json">/g) || []).length);
+};
+const jsonLd = (html) => JSON.parse(html.match(/<script type="application\/ld\+json">(.*?)<\/script>/s)[1]);
+
+test('place page: title, badges, level, worth, nav links, structured data', () => {
+  const html = placeHtml({ place, posts: [post] }, origin);
+  noRawUserHtml(html);
+  assert.match(html, /<title>Nasi Corner &lt;\/script&gt;.*Halal certified by MUIS, Muslim-owned \| HalalPinIt<\/title>/);
+  assert.match(html, /<link rel="canonical" href="https:\/\/halal.example\/food\/nasi-corner-7">/);
+  assert.match(html, /Halal certified by MUIS <small>Confirmed<\/small>/);
+  assert.match(html, /Muslim-owned <small>3 of 5 confirmed<\/small>/);
+  assert.match(html, /Basement 1, unit #B1-02/);
+  assert.match(html, /👍 4 would come back · 👍👍 9 say must try/);
+  assert.match(html, /href="\/blog\/great-soup-3"/);
+  assert.match(html, /waze\.com\/ul\?ll=1\.3,103\.85&amp;navigate=yes/);
+  const data = jsonLd(html);
+  assert.deepEqual([data['@type'], data.name, data.servesCuisine, data.geo.latitude], ['Restaurant', place.name, 'Halal', 1.3]);
+});
+
+test('post page: paragraphs, author, link to the blogger site, structured data', () => {
+  const html = postHtml({ post, blogger, place, more: [] }, origin);
+  noRawUserHtml(html);
+  assert.match(html, /<p>First para &lt;\/script&gt;&lt;img src=x onerror=alert\(1\)&gt;<br>line two<\/p>\n<p>Second para<\/p>/);
+  assert.match(html, /href="\/b\/Pen%20%3COne%3E">Pen &lt;One&gt;<\/a>/);
+  assert.match(html, /href="https:\/\/blog.example\/&quot;x&quot;" rel="noopener"/);
+  assert.match(html, /<meta property="og:type" content="article">/);
+  const data = jsonLd(html);
+  assert.deepEqual([data['@type'], data.headline, data.author.name, data.about.name], ['BlogPosting', post.title, 'Pen <One>', place.name]);
+});
+
+test('post page still works when its place has gone', () => {
+  const html = postHtml({ post, blogger, place: null, more: [post] }, origin);
+  assert.match(html, /no longer on the map/);
+  assert.match(html, /More from Pen &lt;One&gt;/);
+});
+
+test('blogger page and sitemap', () => {
+  const html = bloggerHtml({ ...blogger, posts: [post] }, origin);
+  noRawUserHtml(html);
+  assert.match(html, /<h1>Pen &lt;One&gt;<\/h1>/);
+  const xml = sitemapXml({ places: [{ slug: 'a-1', at: '2026-11-01T00:00:00Z' }], posts: [{ slug: 'b-2', at: '2026-11-02T00:00:00Z' }], bloggers: [{ pen: 'Pen & Co' }] }, origin);
+  assert.match(xml, /<loc>https:\/\/halal.example\/food\/a-1<\/loc><lastmod>2026-11-01<\/lastmod>/);
+  assert.match(xml, /<loc>https:\/\/halal.example\/b\/Pen%20%26%20Co<\/loc>/);
+});
+
+test('navigation links for each app', () => {
+  const l = navLinks({ lat: 1.5, lng: 103.5, name: 'A & B' });
+  assert.equal(l.google, 'https://www.google.com/maps/dir/?api=1&destination=1.5,103.5');
+  assert.equal(l.apple, 'https://maps.apple.com/?daddr=1.5,103.5&q=A%20%26%20B');
+  assert.equal(l.other, 'geo:1.5,103.5?q=1.5,103.5(A%20%26%20B)');
+});

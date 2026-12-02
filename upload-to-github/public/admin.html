@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>HalalPinIt admin</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+  <style>
+    html, body { overflow: auto; height: auto; }
+    body { background: var(--mist); }
+    main { max-width: 760px; margin: 0 auto; padding: 16px 16px 60px; }
+    .top { display: flex; align-items: center; gap: 10px; margin-bottom: 18px; }
+    .top h1 { flex: 1; font-size: 24px; font-weight: 900; }
+    .tabs { display: flex; gap: 8px; overflow-x: auto; margin-bottom: 14px; }
+    .box { background: #fff; border-radius: 18px; padding: 16px; margin-bottom: 12px; box-shadow: 0 2px 10px rgb(20 50 38 / .08); overflow-wrap: anywhere; }
+    .box h3 { font-size: 18px; font-weight: 900; }
+    .box p { margin: 6px 0; }
+    .box .row { margin-top: 12px; flex-wrap: wrap; }
+    .pill { display: inline-block; padding: 2px 10px; border-radius: 12px; font-size: 13px; font-weight: 800; background: var(--mist); }
+    .pill.pending { background: var(--mango-soft); color: var(--mango-ink); }
+    .pill.approved { background: var(--leaf-soft); color: #075b3a; }
+    .pill.rejected, .pill.hidden { background: var(--melon-soft); color: #a3132f; }
+    #toasts { top: 16px; }
+  </style>
+</head>
+<body>
+  <main id="admin"><p class="muted">Loading…</p></main>
+  <dialog id="auth" aria-labelledby="auth-title"></dialog>
+  <div id="toasts" role="status" aria-live="polite"></div>
+  <script src="/config.js"></script>
+  <script src="/vendor/supabase.js"></script>
+  <script type="module" src="/admin.js"></script>
+</body>
+</html>

@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <title>HalalPinIt: halal food near you</title>
+  <meta name="description" content="Find halal certified and Muslim-owned places to sit down and eat near you, confirmed by the people who eat there.">
+  <meta name="theme-color" content="#0b7f52">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icon.svg">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="preload" href="/vendor/nunito.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/vendor/leaflet.css">
+  <link rel="stylesheet" href="/vendor/maplibre.css">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div id="app">
+    <main id="stage">
+      <div id="map" aria-label="Map of halal places"></div>
+
+      <div id="aim" aria-hidden="true"><div class="pin both"><span>🍽️</span></div><i></i></div>
+
+      <div id="top">
+        <div id="searchbar">
+          <img src="/icon.svg" alt="HalalPinIt" width="30" height="30">
+          <input id="q" type="search" placeholder="Search food or address" aria-label="Search food or address"
+            autocomplete="off" enterkeyhint="search" spellcheck="false">
+          <button id="q-clear" class="icon-btn" type="button" aria-label="Clear search" hidden></button>
+        </div>
+        <div id="results" hidden></div>
+        <div id="filters" role="group" aria-label="Show"></div>
+      </div>
+
+      <button id="count" type="button"></button>
+
+      <section id="placer" aria-label="Choose the location">
+        <p class="placer-title">Move the map to the spot</p>
+        <p id="placer-address" aria-live="polite"></p>
+        <div class="row">
+          <button id="placer-cancel" class="btn soft" type="button">Cancel</button>
+          <button id="placer-ok" class="btn primary grow" type="button">Pin here</button>
+        </div>
+      </section>
+
+      <nav id="dock" aria-label="Main"></nav>
+    </main>
+
+    <section id="sheet" aria-label="Details" data-snap="closed">
+      <button id="grip" type="button" aria-label="Expand or shrink"><i></i></button>
+      <div id="panel"></div>
+    </section>
+  </div>
+
+  <dialog id="auth" aria-labelledby="auth-title"></dialog>
+  <dialog id="go" aria-label="Open in a map app"></dialog>
+  <div id="toasts" role="status" aria-live="polite"></div>
+  <noscript>HalalPinIt needs JavaScript to show the map.</noscript>
+
+  <script src="/config.js"></script>
+  <script src="/vendor/leaflet.js"></script>
+  <script src="/vendor/markercluster.js"></script>
+  <script src="/vendor/maplibre.js"></script>
+  <script src="/vendor/maplibre-leaflet.js"></script>
+  <script src="/vendor/supabase.js"></script>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
