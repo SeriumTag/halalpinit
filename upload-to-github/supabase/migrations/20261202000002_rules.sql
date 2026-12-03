@@ -218,8 +218,8 @@ language sql stable security definer set search_path = public as $$
   from (
     select p from places p, settings st
     where st.id = 1 and length(_clean(q)) >= 2 and p.status <> 'removed' and _visible(p, st)
-      and (p.name ilike '%' || replace(replace(replace(_clean(q), '\', '\\'), '%', '\%'), '_', '\_') || '%'
-        or p.address ilike '%' || replace(replace(replace(_clean(q), '\', '\\'), '%', '\%'), '_', '\_') || '%')
+      and (p.name ilike '%' || replace(replace(replace(_clean(q), chr(92), chr(92) || chr(92)), '%', chr(92) || '%'), '_', chr(92) || '_') || '%'
+        or p.address ilike '%' || replace(replace(replace(_clean(q), chr(92), chr(92) || chr(92)), '%', chr(92) || '%'), '_', chr(92) || '_') || '%')
     order by (p.status = 'confirmed') desc, p.name
     limit 8
   ) x
