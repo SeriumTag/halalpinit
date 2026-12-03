@@ -1,93 +1,78 @@
 # Putting HalalPinIt online
 
-About an hour, once. You need free accounts at **Supabase** (database and logins), **Netlify** (hosting),
-**Resend** (sends the email codes) and **Cloudflare** (the "are you human" check), plus a domain name
-(for example from Cloudflare or Namecheap). Keep this page open and go top to bottom.
+You need free accounts at **Supabase** (database and sign-in), **Netlify** (hosting) and **Google Cloud**
+(for "Continue with Google"). Sign-in is Google only, so there is no email service to set up.
+
+Current live setup: site `https://halalpinit.netlify.app`, Supabase project `cdqrzdssackmndbvljxx` (named halalpinit).
 
 ## 1. Database: Supabase
 
-1. Go to [supabase.com](https://supabase.com), create a project. Pick the region closest to your users
-   (Singapore: `Southeast Asia (Singapore)`). Save the database password somewhere safe.
-2. Open **SQL Editor**, paste the whole of `supabase/migrations/20261202000001_schema.sql`, run it.
-   Then do the same with `supabase/migrations/20261202000002_rules.sql`.
+1. Create a project at [supabase.com](https://supabase.com) in the region closest to your users. Use a project of its
+   own: the setup locks down every table and function in the project, so never share one with another app.
+2. In **SQL Editor**, run `supabase/migrations/20261202000001_schema.sql`, then `20261202000002_rules.sql`.
    Never run anything from `supabase/dev/`: that is for your own computer only.
-3. **Authentication > Sign In / Providers > Email**: make sure **Confirm email** is on.
-   Set **Email OTP Length** to 6.
-4. **Authentication > Emails > Templates**. Replace two templates so they send a code instead of a link:
-   - **Confirm signup**: subject `Your HalalPinIt code`, body:
-     ```html
-     <h2>Welcome to HalalPinIt</h2>
-     <p>Your code is:</p>
-     <p style="font-size:28px;font-weight:bold;letter-spacing:6px">{{ .Token }}</p>
-     <p>Enter it in the app to finish signing up. If you did not sign up, ignore this email.</p>
-     ```
-   - **Reset password**: subject `Your HalalPinIt password code`, same body with "to choose a new password".
-5. **Authentication > URL Configuration**: set **Site URL** to your site address (after step 4 below).
-6. **Project Settings > API Keys**: note the **Project URL** and the **publishable** (or "anon public") key.
-   Never use the `service_role` / secret key anywhere in this app.
+3. **Authentication > URL Configuration**: Site URL `https://halalpinit.netlify.app`, and add
+   `https://halalpinit.netlify.app/**` under Redirect URLs.
+4. **Project Settings > API Keys**: note the publishable key (starts `sb_publishable_`). The project URL is
+   `https://<project id>.supabase.co`. Never use the secret key anywhere in this app.
 
-The free plan pauses a project after 7 days with no visitors. Once real people use the site,
-upgrade to the Pro plan (USD 25/month), which never pauses and adds daily backups.
+The free plan pauses a project after 7 days with no visitors. Upgrade before a public launch.
 
-## 2. Email codes: Resend
+## 2. Google sign-in
 
-Supabase's own email sender only allows a handful of emails an hour, which is not enough.
+1. Go to [console.cloud.google.com](https://console.cloud.google.com) and create a project (name: HalalPinIt).
+2. **APIs & Services > OAuth consent screen** (also called **Google Auth Platform > Branding**):
+   - App name `HalalPinIt`, your support email, logo optional.
+   - Audience: **External**.
+   - App home page `https://halalpinit.netlify.app`, privacy policy `https://halalpinit.netlify.app/privacy`.
+   - Authorised domain: `netlify.app` (or your own domain later).
+   - Data access / scopes: only `email`, `profile` and `openid` (the defaults). These need no Google review.
+   - When ready for the public, **Publish app** (Audience > Publish). Until then only test users you list can sign in.
+3. **APIs & Services > Credentials > Create credentials > OAuth client ID**, type **Web application**:
+   - Authorised JavaScript origins: `https://halalpinit.netlify.app`
+   - Authorised redirect URIs: `https://<project id>.supabase.co/auth/v1/callback`
+   - Copy the **Client ID** and **Client secret**.
+4. In Supabase, **Authentication > Sign In / Providers > Google**: turn it on, paste the Client ID and Client secret, save.
+5. In the same page, turn **Email** off, so Google is the only way in.
 
-1. Create a [resend.com](https://resend.com) account, **Domains > Add domain**, and add the DNS records it shows
-   at your domain provider. Wait until it says Verified.
-2. **API Keys > Create**, copy it.
-3. In Supabase, **Authentication > Emails > SMTP Settings**, turn on custom SMTP:
-   host `smtp.resend.com`, port `465`, username `resend`, password = the API key,
-   sender email `codes@yourdomain.com`, sender name `HalalPinIt`.
-4. **Authentication > Rate Limits**: set emails per hour to something like 100.
+## 3. Hosting: Netlify
 
-## 3. Bot check: Cloudflare Turnstile
+The site deploys from GitHub. The repository keeps the app inside a folder called `upload-to-github`, so in
+**Site configuration > Build & deploy > Build settings** the base directory is `upload-to-github`
+(publish `upload-to-github/public`, functions `upload-to-github/netlify/functions`).
 
-1. In the [Cloudflare dashboard](https://dash.cloudflare.com), **Turnstile > Add widget**.
-   Add your domain (and `localhost` if you like). Mode: Managed. Copy the **site key** and **secret key**.
-2. In Supabase, **Authentication > Attack Protection**: turn on CAPTCHA, provider Turnstile, paste the **secret** key.
-3. The **site key** goes into Netlify in the next step. Turn both on together: with only one, sign-up fails.
+**Site configuration > Environment variables**:
 
-## 4. Hosting: Netlify
+| Name | Value |
+|---|---|
+| `SUPABASE_URL` | `https://<project id>.supabase.co` |
+| `SUPABASE_ANON_KEY` | the publishable key |
+| `SECRETS_SCAN_OMIT_KEYS` | `SUPABASE_URL,SUPABASE_ANON_KEY,TURNSTILE_SITE_KEY` |
 
-1. Put this folder in a GitHub repository (GitHub Desktop is the easiest way).
-2. On [netlify.com](https://netlify.com): **Add new site > Import an existing project**, pick the repository.
-   The settings come from `netlify.toml`; leave them as they are.
-3. Before the first deploy, **Site configuration > Environment variables**, add:
+To change the live site, upload the changed files on GitHub into the same place inside `upload-to-github`
+(**Add file > Upload files**, then **Commit changes**). Netlify rebuilds by itself.
 
-   | Name | Value |
-   |---|---|
-   | `SUPABASE_URL` | the Project URL from step 1.6 |
-   | `SUPABASE_ANON_KEY` | the publishable / anon key from step 1.6 |
-   | `TURNSTILE_SITE_KEY` | the site key from step 3 |
+## 4. Make yourself the admin
 
-   Optional: `MAP_LAT`, `MAP_LNG`, `MAP_ZOOM` for where the map opens when location is off (default: Singapore).
-4. Deploy. Then **Domain management > Add a domain** for your own address. Netlify sets up HTTPS,
-   which phones need before they will share their location.
-5. Go back to Supabase step 1.5 and set the Site URL to your domain.
-
-## 5. Make yourself the admin
-
-1. Sign up on your live site like any user, and enter the code from the email.
-2. In Supabase **SQL Editor**, run (with your email):
+1. Sign in on the live site with Google.
+2. In Supabase **SQL Editor**, run (with your Google email):
    ```sql
    update public.profiles set role = 'admin'
-   where id = (select id from auth.users where email = 'you@example.com');
+   where id = (select id from auth.users where email = 'you@gmail.com');
    ```
-3. Open `https://yourdomain/admin`. Owner claims, blogger applications and posts are there.
+3. Open `https://halalpinit.netlify.app/admin` for owner claims, blogger applications and posts.
    Before approving an owner, call the shop to check.
 
-## 6. Tell Google
+## 5. Tell Google Search
 
-In [Google Search Console](https://search.google.com/search-console), add your domain and submit
-`https://yourdomain/sitemap.xml`. Each place (`/food/...`), blog post (`/blog/...`) and blogger (`/b/...`)
-is a real page Google can read. You can check one with Google's Rich Results Test.
+In [Google Search Console](https://search.google.com/search-console) add the site and submit
+`https://halalpinit.netlify.app/sitemap.xml`.
 
 ## Changing the rules later
 
-The numbers live in one database row. For example, in SQL Editor:
+The numbers live in one database row:
 ```sql
 update public.settings set confirm_at = 5, close_at = 5, stale_days = 90, cooldown_days = 30;
 ```
-When you change the database itself, add a new file to `supabase/migrations/` (never edit old ones),
-run `npm test`, then run the new file in SQL Editor.
+For other database changes, add a new file to `supabase/migrations/` (never edit old ones), run `npm test`,
+then run the new file in the SQL Editor.

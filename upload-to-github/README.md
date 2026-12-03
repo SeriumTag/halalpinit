@@ -12,12 +12,12 @@ with made-up demo data (reset on every start).
     npm run dev      # http://localhost:3100
     npm test
 
-Email codes are printed in the terminal instead of being sent. The terminal also prints a local admin login for `/admin`.
+Google sign-in only works on the live site, so the local preview adds a "Test sign-in" box instead. Sign in there as `admin@example.test` to see `/admin`.
 
 ## How it works
 
 - **Opening the app** asks for the location and lists halal spots within 2 km, nearest first. Without location, it shows the map area instead.
-- **Guests** can look and search. Everything else needs an account with an email confirmed by a 6-digit code.
+- **Guests** can look and search. Everything else needs signing in with Google, which has already confirmed the email.
 - **Pinning:** dine-in places only, Halal certified and/or Muslim-owned. A new pin is *unconfirmed* until 5 people (the pinner included) confirm a badge.
 - **No downvotes.** "Has something changed?" lets people confirm a new badge, or say it lost its certificate, is no longer Muslim-owned, or neither applies. 5 people saying the same thing updates the map; with no badge left, the place goes. 5 "It closed" reports (minus "Still open") remove it too.
 - **Unconfirmed pins** with no activity for 90 days are hidden.
@@ -33,7 +33,7 @@ The numbers (5, 90 days and so on) are in the `settings` table; see the end of D
 | Where | What |
 |---|---|
 | `supabase/migrations/` | Tables and every rule, as database functions. The app can only call these functions. |
-| `public/app.js`, `public/core.js` | The map app, and accounts and email codes (shared with the admin page) |
+| `public/app.js`, `public/core.js` | The map app, and Google sign-in (shared with the admin page) |
 | `public/admin.js` | The admin page |
 | `netlify/functions/` | Search-engine pages and the sitemap |
 | `scripts/dev.mjs`, `scripts/local-supabase.mjs` | Local preview without accounts. Never deployed. |
