@@ -25,7 +25,7 @@ const CSP = [
 process.env.SUPABASE_URL = ORIGIN;
 process.env.SUPABASE_ANON_KEY = 'local-anon-key';
 copyVendor();
-writeConfig({ ...process.env, MAP_LAT: '1.3008', MAP_LNG: '103.8555', MAP_ZOOM: '16', TURNSTILE_SITE_KEY: '' });
+writeConfig({ ...process.env, MAP_LAT: '1.3008', MAP_LNG: '103.8555', MAP_ZOOM: '16', TURNSTILE_SITE_KEY: '', LOCAL_TEST_LOGIN: '1' });
 writeRobots(ORIGIN);
 const { default: pages } = await import('../netlify/functions/pages.mjs');
 const { default: sitemap } = await import('../netlify/functions/sitemap.mjs');
@@ -56,6 +56,10 @@ createServer(async (req, res) => {
       const r = await local.rpc(rpcMatch[1], await readBody(req), local.uidFrom(req.headers.authorization));
       return r.error ? json(res, r.status || 400, r.error) : json(res, 200, r.data);
     }
+    if (path === '/local/test-login' && req.method === 'POST') {
+      const b = await readBody(req);
+      return json(res, 200, await local.testLogin(b.email, b.name));
+    }
     if (path.startsWith('/auth/v1/')) {
       const r = await local.auth(req.method, path.slice(9), url.searchParams, req.method === 'GET' ? {} : await readBody(req), req.headers);
       if (r.status === 204) { res.writeHead(204); return res.end(); }
@@ -68,7 +72,7 @@ createServer(async (req, res) => {
     }
     let p;
     try { p = decodeURIComponent(path); } catch { p = '/'; }
-    const file = normalize(join(PUBLIC, p === '/' ? 'index.html' : p === '/admin' ? 'admin.html' : p));
+    const file = normalize(join(PUBLIC, p === '/' ? 'index.html' : p === '/admin' ? 'admin.html' : p === '/privacy' ? 'privacy.html' : p));
     if (!file.startsWith(PUBLIC + sep) || p.includes('\0')) { res.writeHead(404); return res.end('Not found'); }
     const body = await readFile(file).catch(() => null);
     if (!body) { res.writeHead(404); return res.end('Not found'); }
@@ -80,6 +84,5 @@ createServer(async (req, res) => {
   }
 }).listen(PORT, () => {
   console.log(`HalalPinIt (local, demo data) at ${ORIGIN}`);
-  console.log(`Admin login: admin@example.test / ${adminPassword}`);
-  console.log('Sign-up codes are printed below instead of emailed.');
+  console.log('No Google here: use "Test sign-in" in the app. Sign in as admin@example.test to open /admin.');
 });

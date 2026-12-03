@@ -9,6 +9,8 @@ import { randomBytes, randomInt, scryptSync, timingSafeEqual } from 'node:crypto
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const sql = (p) => readFileSync(join(ROOT, p), 'utf8');
+// Marks the stand-in's unsigned tokens. Valid base64url, because the Supabase library checks the format.
+const LOCAL_SIG = Buffer.from('local-only').toString('base64url');
 
 export async function createLocalSupabase({ seed = false, log = console.log } = {}) {
   const db = new PGlite();
@@ -70,7 +72,7 @@ export async function createLocalSupabase({ seed = false, log = console.log } = 
   function session(u) {
     const exp = Math.floor(Date.now() / 1000) + 3600;
     const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
-    const access = `${b64({ alg: 'none', typ: 'JWT' })}.${b64({ sub: u.id, email: u.email, role: 'authenticated', aud: 'authenticated', exp })}.local`;
+    const access = `${b64({ alg: 'none', typ: 'JWT' })}.${b64({ sub: u.id, email: u.email, role: 'authenticated', aud: 'authenticated', exp })}.${LOCAL_SIG}`;
     const rt = randomBytes(24).toString('hex');
     refresh.set(rt, u.id);
     return { access_token: access, token_type: 'bearer', expires_in: 3600, expires_at: exp, refresh_token: rt, user: userJson(u) };
@@ -78,7 +80,7 @@ export async function createLocalSupabase({ seed = false, log = console.log } = 
   /** Reads the user id from a local token. These tokens are unsigned: fine on your own machine, never online. */
   function uidFrom(authHeader) {
     const t = (authHeader || '').replace(/^Bearer /i, '').split('.');
-    if (t.length !== 3 || t[2] !== 'local') return null;
+    if (t.length !== 3 || t[2] !== LOCAL_SIG) return null;
     try {
       const p = JSON.parse(Buffer.from(t[1], 'base64url').toString());
       return p.exp > Date.now() / 1000 ? p.sub : null;
@@ -146,7 +148,15 @@ export async function createLocalSupabase({ seed = false, log = console.log } = 
     return fail(404, 'not_found', 'Not found');
   }
 
-  const api = { db, rpc, auth, uidFrom, createUser, sendCode, codes };
+  /** Stands in for Google on the local preview: signs in (creating if needed) a confirmed test person. */
+  async function testLogin(email, name) {
+    const e = String(email || '').trim().toLowerCase();
+    if (!e.includes('@') || e.includes(' ') || e.length > 200) return { error: 'Enter a valid email.' };
+    if (!(await userBy('email', e))) await createUser(e, randomBytes(16).toString('hex'), String(name || '').slice(0, 30) || 'Tester');
+    return session(await userBy('email', e));
+  }
+
+  const api = { db, rpc, auth, uidFrom, createUser, sendCode, codes, testLogin };
   if (seed) await seedDemo(api);
   return api;
 }

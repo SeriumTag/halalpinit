@@ -31,7 +31,9 @@ export function writeConfig(env) {
     turnstileSiteKey: env.TURNSTILE_SITE_KEY || '',
     mapStyle: env.MAP_STYLE === 'off' ? '' : env.MAP_STYLE || 'https://tiles.openfreemap.org/styles/bright',
     center: [num(env.MAP_LAT, 1.3521), num(env.MAP_LNG, 103.8198)],
-    zoom: num(env.MAP_ZOOM, 12)
+    zoom: num(env.MAP_ZOOM, 12),
+    // Only the local preview turns this on; the live site has no test sign-in.
+    localTestLogin: env.LOCAL_TEST_LOGIN === '1'
   };
   writeFileSync(join(ROOT, 'public/config.js'), `window.HPI_CONFIG = ${JSON.stringify(config, null, 2)};\n`);
   return config;
