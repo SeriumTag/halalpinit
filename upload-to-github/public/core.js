@@ -1,4 +1,4 @@
-/* global supabase, turnstile */
+/* global supabase */
 // Shared by the map app and the admin page: the database connection, accounts and small UI helpers.
 
 export const cfg = window.HPI_CONFIG || {};
@@ -49,7 +49,7 @@ export const store = {
 
 // ---------- database ----------
 export const sb = supabase.createClient(cfg.supabaseUrl, cfg.supabaseAnonKey, {
-  // detectSessionInUrl: the confirm and reset links in emails come back with the session in the address.
+  // detectSessionInUrl: Google sends people back with the session in the address.
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: 'implicit' }
 });
 
@@ -84,35 +84,30 @@ export async function refreshAccount() {
   emit();
   return account;
 }
-/** What an email link left in the address: { kind: 'signup' | 'recovery' | 'error', message }. */
-function readEmailLink() {
+
+/** What a Google sign-in left in the address when it came back: { ok } or { error }. */
+function readSignInReturn() {
   const p = new URLSearchParams(location.hash.slice(1));
-  if (!p.has('access_token') && !p.has('error')) return null;
-  if (p.has('error')) {
-    return {
-      kind: 'error',
-      message: p.get('error_code') === 'otp_expired'
-        ? 'That email link has expired or was already used. Log in to get a new one.'
-        : 'That email link did not work. Log in to try again.'
-    };
-  }
-  return { kind: p.get('type') === 'recovery' ? 'recovery' : 'signup' };
+  if (p.has('access_token')) return { ok: true };
+  if (p.has('error')) return { error: p.get('error') === 'access_denied' ? 'Sign-in was cancelled.' : 'Google sign-in did not work. Try again.' };
+  return null;
 }
 
 export async function startAccount() {
-  const link = readEmailLink();
+  const back = readSignInReturn();
   sb.auth.onAuthStateChange((event) => {
     // Calling Supabase inside this callback can deadlock, so step outside it first.
     if (['SIGNED_IN', 'SIGNED_OUT', 'USER_UPDATED'].includes(event)) setTimeout(refreshAccount, 0);
-    if (event === 'PASSWORD_RECOVERY') setTimeout(() => openAuth('newpass'), 0);
   });
   await refreshAccount();
-  if (link) {
-    // Keep the address bar tidy: the tokens have been read by now.
-    history.replaceState(null, '', location.pathname + location.search);
-    if (link.kind === 'error') toast(link.message);
-    else if (link.kind === 'signup' && account.user) toast(`Email confirmed. Salam, ${account.profile?.name || 'friend'}!`);
-    else if (link.kind === 'recovery' && account.user && !$('auth').open) openAuth('newpass');
+  if (back) {
+    // The tokens have been read by now. Put back where the person was (for example an open place).
+    let returnTo = '';
+    try { returnTo = sessionStorage.getItem('returnTo') || ''; sessionStorage.removeItem('returnTo'); } catch { /* private mode */ }
+    history.replaceState(null, '', location.pathname + location.search + returnTo);
+    if (returnTo) dispatchEvent(new HashChangeEvent('hashchange'));
+    if (back.error) toast(back.error);
+    else if (account.user) toast(`Salam, ${account.profile?.name || 'friend'}!`);
   }
 }
 export async function logout() {
@@ -120,147 +115,58 @@ export async function logout() {
   await refreshAccount();
 }
 
-/** Runs `then` if signed in. Otherwise opens the log-in sheet and runs it after. */
+/** Runs `then` if signed in. Otherwise opens the sign-in sheet; after Google brings them back, they are on the same page. */
 export function needLogin(then) {
   if (account.user && account.profile) then();
-  else openAuth('login', { done: then });
+  else openAuth({ done: then });
 }
 
-// ---------- the log-in / sign-up / code sheet ----------
-let captchaReady;
-function captcha(box) {
-  if (!cfg.turnstileSiteKey) return { token: () => undefined, reset() {} };
-  captchaReady ||= new Promise((resolve, reject) => {
-    const s = h('script', { src: 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit', async: true });
-    s.onload = resolve; s.onerror = reject;
-    document.head.append(s);
-  });
-  let token = '';
-  let id;
-  captchaReady.then(() => { id = turnstile.render(box, { sitekey: cfg.turnstileSiteKey, callback: (t) => { token = t; }, 'expired-callback': () => { token = ''; } }); })
-    .catch(() => box.replaceChildren('Could not load the robot check. Refresh and try again.'));
-  return { token: () => token || undefined, reset() { token = ''; if (id !== undefined) turnstile.reset(id); } };
-}
+const GOOGLE_LOGO = '<svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.6 5.4 2.6 13.3l7.9 6.1C12.4 13.6 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.1 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.4c-.5 2.9-2.1 5.3-4.6 7l7.1 5.5c4.2-3.9 7.2-9.6 7.2-17z"/><path fill="#FBBC05" d="M10.5 28.6c-.5-1.4-.8-3-.8-4.6s.3-3.2.8-4.6l-7.9-6.1C1 16.6 0 20.2 0 24s1 7.4 2.6 10.7l7.9-6.1z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.1-5.5c-2.2 1.5-5.1 2.4-8.8 2.4-6.3 0-11.6-4.1-13.5-9.8l-7.9 6.1C6.6 42.6 14.6 48 24 48z"/></svg>';
 
-const AUTH_ERRORS = {
-  invalid_credentials: 'Email or password is not right.',
-  otp_expired: 'That code is wrong or has expired. Check the newest email, or send a new code.',
-  weak_password: 'Use a password with at least 8 characters.',
-  user_already_exists: 'That email already has an account. Log in instead.',
-  over_email_send_rate_limit: 'Too many emails just now. Wait a minute, then try again.',
-  over_request_rate_limit: 'Too many tries. Wait a minute, then try again.',
-  captcha_failed: 'The robot check failed. Try again.',
-  validation_failed: 'Enter a valid email.'
-};
-const authMessage = (e) => AUTH_ERRORS[e?.code] || (/fetch|network/i.test(e?.message) ? 'No connection. Check your internet.' : e?.message || 'Something went wrong.');
-
-/**
- * mode: login | signup | forgot | code | newpass.
- * opts: { done, email, purpose: 'signup' | 'recovery' }
- */
-export function openAuth(mode, opts = {}) {
+/** The sign-in sheet: Google only. On the local preview (no Google there) it also offers a test account. */
+export function openAuth(opts = {}) {
   const dlg = $('auth');
-  const go = (m, o = {}) => openAuth(m, { ...opts, ...o });
-  const fields = {};
-  const field = (id, label, props) => (fields[id] = h('div', { class: 'field' },
-    h('label', { for: `a-${id}` }, label), h('input', { class: 'in', id: `a-${id}`, name: id, ...props })));
-  const errorAt = (id, msg) => (fields[id] || fields.last).append(h('p', { class: 'err', role: 'alert' }, msg));
-  const box = h('div', { class: 'captcha' });
-  const robot = ['login', 'signup', 'forgot', 'code'].includes(mode) ? captcha(box) : null;
-  const submit = h('button', { class: 'btn primary wide', type: 'submit' });
-  const form = h('form', { class: 'form', novalidate: true });
-  let title; let sub; let foot = null;
+  const google = h('button', { class: 'btn google wide', type: 'button', icon: GOOGLE_LOGO }, 'Continue with Google');
+  google.onclick = async () => {
+    google.disabled = true;
+    try { sessionStorage.setItem('returnTo', location.hash.startsWith('#/') ? location.hash : ''); } catch { /* private mode */ }
+    const { error } = await sb.auth.signInWithOAuth({
+      provider: 'google',
+      options: { redirectTo: location.origin + location.pathname, queryParams: { prompt: 'select_account' } }
+    });
+    if (error) { google.disabled = false; toast(/fetch|network/i.test(error.message) ? 'No connection. Check your internet.' : 'Google sign-in is not available right now.'); }
+  };
 
-  if (mode === 'signup') {
-    title = 'Join Food Paradise'; sub = 'We will email you a 6-digit code to check it is really you.';
-    form.append(field('name', 'Your name', { type: 'text', autocomplete: 'nickname', maxlength: 30 }),
-      field('email', 'Email', { type: 'email', autocomplete: 'email', inputmode: 'email', value: opts.email }),
-      field('password', 'Password (8 characters or more)', { type: 'password', autocomplete: 'new-password' }));
-    submit.textContent = 'Sign up';
-    foot = h('p', { class: 'swap' }, 'Have an account? ', h('button', { class: 'link', type: 'button', onclick: () => go('login') }, 'Log in'));
-  } else if (mode === 'login') {
-    title = 'Welcome back'; sub = 'Log in to pin spots, vote and write.';
-    form.append(field('email', 'Email', { type: 'email', autocomplete: 'email', inputmode: 'email', value: opts.email }),
-      field('password', 'Password', { type: 'password', autocomplete: 'current-password' }));
-    submit.textContent = 'Log in';
-    foot = h('p', { class: 'swap' }, h('button', { class: 'link', type: 'button', onclick: () => go('forgot') }, 'Forgot password?'),
-      h('br'), 'New here? ', h('button', { class: 'link', type: 'button', onclick: () => go('signup') }, 'Sign up'));
-  } else if (mode === 'forgot') {
-    title = 'Reset your password'; sub = 'We will email you a 6-digit code.';
-    form.append(field('email', 'Email', { type: 'email', autocomplete: 'email', inputmode: 'email', value: opts.email }));
-    submit.textContent = 'Send code';
-    foot = h('p', { class: 'swap' }, h('button', { class: 'link', type: 'button', onclick: () => go('login') }, 'Back to log in'));
-  } else if (mode === 'code') {
-    title = 'Check your email';
-    sub = opts.purpose === 'recovery'
-      ? `We sent an email to ${opts.email}. Tap the link in it to choose a new password. If it shows a 6-digit code instead, enter it here.`
-      : `We sent an email to ${opts.email}. Tap the confirm link in it and you are in. If it shows a 6-digit code instead, enter it here.`;
-    form.append(field('token', 'Code (only if your email has one)', { type: 'text', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: 10, pattern: '[0-9]*', class: 'in code' }));
-    submit.textContent = 'Confirm';
-    const resend = h('button', { class: 'link', type: 'button' }, 'Send the email again');
-    let wait = 0;
-    const tick = () => { resend.disabled = wait > 0; resend.textContent = wait > 0 ? `Send the email again (${wait}s)` : 'Send the email again'; if (wait-- > 0) setTimeout(tick, 1000); };
-    resend.onclick = async () => {
-      const r = opts.purpose === 'recovery'
-        ? await sb.auth.resetPasswordForEmail(opts.email, { captchaToken: robot.token(), redirectTo: location.origin })
-        : await sb.auth.resend({ type: 'signup', email: opts.email, options: { captchaToken: robot.token(), emailRedirectTo: location.origin } });
-      robot.reset();
-      if (r.error) toast(authMessage(r.error));
-      else { toast('Email sent again.'); wait = 60; tick(); }
-    };
-    wait = opts.justSent ? 60 : 0; tick();
-    foot = h('p', { class: 'swap' }, 'Not there? Check spam. ', resend, h('br'),
-      h('button', { class: 'link', type: 'button', onclick: () => go(opts.purpose === 'recovery' ? 'forgot' : 'signup') }, 'Use a different email'));
-  } else {
-    title = 'Choose a new password'; sub = 'You are in. Pick a password you will remember.';
-    form.append(field('password', 'New password (8 characters or more)', { type: 'password', autocomplete: 'new-password' }));
-    submit.textContent = 'Save password';
+  let local = null;
+  if (cfg.localTestLogin) {
+    // Only the local preview sets this: it has no Google, so this signs in as a made-up test person.
+    const email = h('input', { class: 'in', type: 'email', value: 'tester@example.test', 'aria-label': 'Test email' });
+    const name = h('input', { class: 'in', type: 'text', value: 'Tester', 'aria-label': 'Test name' });
+    local = h('form', { class: 'form local' },
+      h('p', { class: 'muted small' }, 'Local preview only: sign in as a test person.'), name, email,
+      h('button', { class: 'btn soft wide', type: 'submit' }, 'Test sign-in'));
+    local.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const r = await fetch('/local/test-login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: email.value, name: name.value }) }).then((x) => x.json());
+      if (r.error) return toast(r.error);
+      const s = await sb.auth.setSession({ access_token: r.access_token, refresh_token: r.refresh_token });
+      if (s.error) return toast(s.error.message);
+      await refreshAccount();
+      dlg.close();
+      toast(`Salam, ${account.profile?.name || 'friend'}!`);
+      opts.done?.();
+    });
   }
-  fields.last = form.lastElementChild;
-  if (robot) form.append(box);
-  form.append(submit);
-
-  form.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    form.querySelectorAll('.err').forEach((x) => x.remove());
-    const v = Object.fromEntries(new FormData(form));
-    const email = (v.email || opts.email || '').trim().toLowerCase();
-    if (v.email !== undefined && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return errorAt('email', 'Enter a valid email.');
-    if (v.password !== undefined && (mode === 'signup' || mode === 'newpass') && v.password.length < 8) return errorAt('password', AUTH_ERRORS.weak_password);
-    if (mode === 'signup' && (v.name || '').trim().length < 2) return errorAt('name', 'Tell us what to call you.');
-    if (mode === 'code' && !/^\d{6,10}$/.test((v.token || '').trim())) return errorAt('token', 'Enter the code from the email.');
-    submit.disabled = true;
-    const captchaToken = robot?.token();
-    let r;
-    if (mode === 'signup') r = await sb.auth.signUp({ email, password: v.password, options: { data: { name: v.name.trim() }, captchaToken, emailRedirectTo: location.origin } });
-    else if (mode === 'login') r = await sb.auth.signInWithPassword({ email, password: v.password, options: { captchaToken } });
-    else if (mode === 'forgot') r = await sb.auth.resetPasswordForEmail(email, { captchaToken, redirectTo: location.origin });
-    else if (mode === 'code') r = await sb.auth.verifyOtp({ email, token: v.token.trim(), type: opts.purpose === 'recovery' ? 'recovery' : 'email' });
-    else r = await sb.auth.updateUser({ password: v.password });
-    submit.disabled = false;
-    robot?.reset();
-
-    if (r.error) {
-      if (mode === 'login' && r.error.code === 'email_not_confirmed') {
-        // Registered but never confirmed: send a fresh code and ask for it.
-        const again = await sb.auth.resend({ type: 'signup', email, options: { captchaToken: robot?.token(), emailRedirectTo: location.origin } });
-        return go('code', { email, purpose: 'signup', justSent: !again.error });
-      }
-      return errorAt(mode === 'code' ? 'token' : mode === 'signup' && r.error.code === 'user_already_exists' ? 'email' : 'last', authMessage(r.error));
-    }
-    if (mode === 'signup') return go('code', { email, purpose: 'signup', justSent: true });
-    if (mode === 'forgot') return go('code', { email, purpose: 'recovery', justSent: true });
-    if (mode === 'code' && opts.purpose === 'recovery') return go('newpass');
-    await refreshAccount();
-    dlg.close();
-    toast(mode === 'newpass' ? 'Password saved.' : `Salam, ${account.profile?.name || 'friend'}!`);
-    opts.done?.();
-  });
 
   dlg.replaceChildren(
     h('button', { class: 'icon-btn x', type: 'button', 'aria-label': 'Close', icon: I.x, onclick: () => dlg.close() }),
-    h('div', { class: 'brand' }, h('img', { src: '/icon.svg', width: 56, height: 56, alt: '' }), h('h2', { id: 'auth-title' }, title), h('p', null, sub)),
-    form, foot);
+    h('div', { class: 'brand' }, h('img', { src: '/icon.svg', width: 56, height: 56, alt: '' }),
+      h('h2', { id: 'auth-title' }, 'Join Food Paradise'),
+      h('p', null, 'Sign in to pin spots, vote and write. Browsing is open to everyone.')),
+    google,
+    h('p', { class: 'fine' }, 'We use your Google name and email only. Your name shows on things you pin and vote on; your email stays private. ',
+      h('a', { href: '/privacy', target: '_blank', rel: 'noopener' }, 'Privacy')),
+    local);
   if (!dlg.open) dlg.showModal();
-  form.querySelector('input')?.focus();
+  google.focus();
 }

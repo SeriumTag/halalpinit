@@ -283,3 +283,11 @@ label.check { display: flex; gap: 10px; align-items: center; font-weight: 700; c
 }
 @media (max-width: 350px) { .types { grid-template-columns: repeat(3, 1fr); } .two { grid-template-columns: 1fr; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; } .yum { display: none; } }
+
+/* sign-in sheet */
+.btn.google { background: #fff; color: #1f1f1f; border: 2px solid var(--line); gap: 12px; }
+.btn.google:hover { border-color: #c8d6ce; }
+.btn.google svg { flex: none; }
+.fine { margin-top: 14px; font-size: 13.5px; color: var(--muted); text-align: center; line-height: 1.45; }
+.fine a { color: var(--leaf); }
+form.local { margin-top: 18px; padding-top: 16px; border-top: 1px dashed var(--line); gap: 10px; }

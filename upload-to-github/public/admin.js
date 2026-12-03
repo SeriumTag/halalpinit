@@ -7,8 +7,8 @@ const when = (d) => new Date(d).toLocaleString(undefined, { day: 'numeric', mont
 async function render() {
   const root = $('admin');
   if (!account.user) {
-    root.replaceChildren(h('div', { class: 'box' }, h('h3', null, 'Admins only'), h('p', null, 'Log in with your admin account.'),
-      h('button', { class: 'btn primary', type: 'button', onclick: () => openAuth('login') }, 'Log in')));
+    root.replaceChildren(h('div', { class: 'box' }, h('h3', null, 'Admins only'), h('p', null, 'Sign in with the Google account that was made admin.'),
+      h('button', { class: 'btn primary', type: 'button', onclick: () => openAuth() }, 'Sign in with Google')));
     return;
   }
   if (account.profile?.role !== 'admin') {

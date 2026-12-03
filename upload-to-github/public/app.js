@@ -729,7 +729,7 @@ function bloggerView() {
 }
 
 async function meView() {
-  if (!account.user) return openAuth('login', { done: meView });
+  if (!account.user) return openAuth({ done: meView });
   if (state.aiming) stopAim();
   leaveHash();
   state.view = 'me';
