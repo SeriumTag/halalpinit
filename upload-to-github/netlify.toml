@@ -2,6 +2,11 @@
   command = "npm run build"
   publish = "public"
 
+# These values are meant to be public: the browser needs them, and the publishable (anon) key only
+# reaches the rules in the database. Never put the Supabase secret / service_role key in this site.
+[build.environment]
+  SECRETS_SCAN_OMIT_KEYS = "SUPABASE_URL,SUPABASE_ANON_KEY,TURNSTILE_SITE_KEY"
+
 [functions]
   node_bundler = "esbuild"
 
