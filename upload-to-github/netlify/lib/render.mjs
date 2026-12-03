@@ -40,7 +40,7 @@ ${jsonLd ? `<script type="application/ld+json">${ld(jsonLd)}</script>` : ''}
 <main>
 ${body}
 </main>
-<footer>Pinned and confirmed by the community. <a href="/">Find halal food near you</a></footer>
+<footer>Pinned and confirmed by the community. <a href="/">Find halal food near you</a> · <a href="/privacy">Privacy</a></footer>
 </body>
 </html>`;
 }
