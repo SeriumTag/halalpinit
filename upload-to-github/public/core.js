@@ -49,7 +49,8 @@ export const store = {
 
 // ---------- database ----------
 export const sb = supabase.createClient(cfg.supabaseUrl, cfg.supabaseAnonKey, {
-  auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false }
+  // detectSessionInUrl: the confirm and reset links in emails come back with the session in the address.
+  auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: 'implicit' }
 });
 
 /** Calls a database function. Throws an Error with .hint (login, confirm, gone, dup or a field name). */
@@ -83,12 +84,36 @@ export async function refreshAccount() {
   emit();
   return account;
 }
+/** What an email link left in the address: { kind: 'signup' | 'recovery' | 'error', message }. */
+function readEmailLink() {
+  const p = new URLSearchParams(location.hash.slice(1));
+  if (!p.has('access_token') && !p.has('error')) return null;
+  if (p.has('error')) {
+    return {
+      kind: 'error',
+      message: p.get('error_code') === 'otp_expired'
+        ? 'That email link has expired or was already used. Log in to get a new one.'
+        : 'That email link did not work. Log in to try again.'
+    };
+  }
+  return { kind: p.get('type') === 'recovery' ? 'recovery' : 'signup' };
+}
+
 export async function startAccount() {
+  const link = readEmailLink();
   sb.auth.onAuthStateChange((event) => {
     // Calling Supabase inside this callback can deadlock, so step outside it first.
     if (['SIGNED_IN', 'SIGNED_OUT', 'USER_UPDATED'].includes(event)) setTimeout(refreshAccount, 0);
+    if (event === 'PASSWORD_RECOVERY') setTimeout(() => openAuth('newpass'), 0);
   });
   await refreshAccount();
+  if (link) {
+    // Keep the address bar tidy: the tokens have been read by now.
+    history.replaceState(null, '', location.pathname + location.search);
+    if (link.kind === 'error') toast(link.message);
+    else if (link.kind === 'signup' && account.user) toast(`Email confirmed. Salam, ${account.profile?.name || 'friend'}!`);
+    else if (link.kind === 'recovery' && account.user && !$('auth').open) openAuth('newpass');
+  }
 }
 export async function logout() {
   await sb.auth.signOut();
@@ -166,19 +191,22 @@ export function openAuth(mode, opts = {}) {
     submit.textContent = 'Send code';
     foot = h('p', { class: 'swap' }, h('button', { class: 'link', type: 'button', onclick: () => go('login') }, 'Back to log in'));
   } else if (mode === 'code') {
-    title = 'Check your email'; sub = `Enter the 6-digit code we sent to ${opts.email}.`;
-    form.append(field('token', 'Code', { type: 'text', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: 10, pattern: '[0-9]*', class: 'in code' }));
+    title = 'Check your email';
+    sub = opts.purpose === 'recovery'
+      ? `We sent an email to ${opts.email}. Tap the link in it to choose a new password. If it shows a 6-digit code instead, enter it here.`
+      : `We sent an email to ${opts.email}. Tap the confirm link in it and you are in. If it shows a 6-digit code instead, enter it here.`;
+    form.append(field('token', 'Code (only if your email has one)', { type: 'text', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: 10, pattern: '[0-9]*', class: 'in code' }));
     submit.textContent = 'Confirm';
-    const resend = h('button', { class: 'link', type: 'button' }, 'Send a new code');
+    const resend = h('button', { class: 'link', type: 'button' }, 'Send the email again');
     let wait = 0;
-    const tick = () => { resend.disabled = wait > 0; resend.textContent = wait > 0 ? `Send a new code (${wait}s)` : 'Send a new code'; if (wait-- > 0) setTimeout(tick, 1000); };
+    const tick = () => { resend.disabled = wait > 0; resend.textContent = wait > 0 ? `Send the email again (${wait}s)` : 'Send the email again'; if (wait-- > 0) setTimeout(tick, 1000); };
     resend.onclick = async () => {
       const r = opts.purpose === 'recovery'
-        ? await sb.auth.resetPasswordForEmail(opts.email, { captchaToken: robot.token() })
-        : await sb.auth.resend({ type: 'signup', email: opts.email, options: { captchaToken: robot.token() } });
+        ? await sb.auth.resetPasswordForEmail(opts.email, { captchaToken: robot.token(), redirectTo: location.origin })
+        : await sb.auth.resend({ type: 'signup', email: opts.email, options: { captchaToken: robot.token(), emailRedirectTo: location.origin } });
       robot.reset();
       if (r.error) toast(authMessage(r.error));
-      else { toast('New code sent.'); wait = 60; tick(); }
+      else { toast('Email sent again.'); wait = 60; tick(); }
     };
     wait = opts.justSent ? 60 : 0; tick();
     foot = h('p', { class: 'swap' }, 'Not there? Check spam. ', resend, h('br'),
@@ -204,9 +232,9 @@ export function openAuth(mode, opts = {}) {
     submit.disabled = true;
     const captchaToken = robot?.token();
     let r;
-    if (mode === 'signup') r = await sb.auth.signUp({ email, password: v.password, options: { data: { name: v.name.trim() }, captchaToken } });
+    if (mode === 'signup') r = await sb.auth.signUp({ email, password: v.password, options: { data: { name: v.name.trim() }, captchaToken, emailRedirectTo: location.origin } });
     else if (mode === 'login') r = await sb.auth.signInWithPassword({ email, password: v.password, options: { captchaToken } });
-    else if (mode === 'forgot') r = await sb.auth.resetPasswordForEmail(email, { captchaToken });
+    else if (mode === 'forgot') r = await sb.auth.resetPasswordForEmail(email, { captchaToken, redirectTo: location.origin });
     else if (mode === 'code') r = await sb.auth.verifyOtp({ email, token: v.token.trim(), type: opts.purpose === 'recovery' ? 'recovery' : 'email' });
     else r = await sb.auth.updateUser({ password: v.password });
     submit.disabled = false;
@@ -215,7 +243,7 @@ export function openAuth(mode, opts = {}) {
     if (r.error) {
       if (mode === 'login' && r.error.code === 'email_not_confirmed') {
         // Registered but never confirmed: send a fresh code and ask for it.
-        const again = await sb.auth.resend({ type: 'signup', email, options: { captchaToken: robot?.token() } });
+        const again = await sb.auth.resend({ type: 'signup', email, options: { captchaToken: robot?.token(), emailRedirectTo: location.origin } });
         return go('code', { email, purpose: 'signup', justSent: !again.error });
       }
       return errorAt(mode === 'code' ? 'token' : mode === 'signup' && r.error.code === 'user_already_exists' ? 'email' : 'last', authMessage(r.error));
