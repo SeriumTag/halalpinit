@@ -21,6 +21,8 @@ function celebrate() {
   }
 }
 const look = (p) => (p.certified && p.muslimOwned ? 'both' : p.certified ? 'certified' : 'muslim');
+// Colour by status: purple while something is flagged, green once confirmed, grey while new.
+const shade = (p) => (p.flagged ? 'flagged' : p.status === 'confirmed' ? 'ok' : 'new');
 const iconOf = (p) => TYPES[p.type]?.icon || '🍽️';
 const levelShort = (n) => (n < 0 ? `B${-n}` : n === 0 ? 'G' : String(n));
 const metres = (p) => (state.here ? L.latLng(p.lat, p.lng).distanceTo(state.here) : null);
@@ -54,7 +56,11 @@ function startMap() {
   addBaseMap();
   cluster = L.markerClusterGroup({
     showCoverageOnHover: false, zoomToBoundsOnClick: false, spiderfyOnMaxZoom: false, maxClusterRadius: 44,
-    iconCreateFunction: (c) => L.divIcon({ className: '', html: `<div class="bunch">${c.getChildCount()}</div>`, iconSize: [46, 46] })
+    iconCreateFunction: (c) => {
+      const shades = c.getAllChildMarkers().map((m) => m.shade);
+      const tone = shades.includes('flagged') ? 'flagged' : shades.includes('ok') ? 'ok' : 'new';
+      return L.divIcon({ className: '', html: `<div class="bunch ${tone}">${c.getChildCount()}</div>`, iconSize: [46, 46] });
+    }
   });
   cluster.on('clusterclick', (e) => {
     const ms = e.layer.getAllChildMarkers();
@@ -144,16 +150,17 @@ function drawMarkers() {
   const add = [];
   for (const p of state.places) {
     seen.add(p.id);
-    const sig = [p.status, p.lat, p.lng, look(p), p.type].join();
+    const sig = [shade(p), p.lat, p.lng, p.type].join();
     const old = state.markers.get(p.id);
     if (old?.sig === sig) continue;
     if (old) cluster.removeLayer(old);
     const m = L.marker([p.lat, p.lng], {
       title: p.name, alt: p.name,
-      icon: L.divIcon({ className: '', iconSize: [40, 48], iconAnchor: [20, 48], html: `<div class="pin ${look(p)} ${p.status === 'confirmed' ? '' : 'unsure'}"><span>${iconOf(p)}</span></div>` })
+      icon: L.divIcon({ className: '', iconSize: [40, 48], iconAnchor: [20, 48], html: `<div class="pin ${shade(p)}"><span>${iconOf(p)}</span></div>` })
     });
     m.placeId = p.id;
     m.sig = sig;
+    m.shade = shade(p);
     m.on('click', () => go(p.id));
     m.on('add', mark);
     state.markers.set(p.id, m);
@@ -216,12 +223,12 @@ function item(p) {
   const gone = p.status === 'removed';
   const bits = [far(metres(p)), levelName(p.level), p.unit].filter(Boolean).join(' · ');
   return h('button', { class: 'item', type: 'button', disabled: gone, onclick: () => go(p.id) },
-    h('span', { class: `plate ${look(p)} ${p.status === 'confirmed' ? '' : 'unsure'}`, 'aria-hidden': 'true' }, iconOf(p)),
+    h('span', { class: `plate ${shade(p)}`, 'aria-hidden': 'true' }, iconOf(p)),
     h('span', { class: 'mid' },
       h('b', null, p.name, p.myFavourite && h('span', { class: 'fav-mark', 'aria-label': 'Favourite' }, ' ♥')),
       h('span', { class: 'sub' }, bits),
       h('span', { class: 'sub' }, gone ? (p.removedReason === 'closed' ? 'Shop closed' : p.removedReason === 'lapsed' ? 'No halal badge left' : 'Removed')
-        : `${[p.certified && 'Halal certified', p.muslimOwned && 'Muslim-owned'].filter(Boolean).join(', ')}${p.status === 'confirmed' ? '' : ' · unconfirmed'}`)),
+        : `${[p.certified && 'Halal certified', p.muslimOwned && 'Muslim-owned'].filter(Boolean).join(', ')}${p.flagged ? ' · flag being checked' : p.status === 'confirmed' ? '' : ' · unconfirmed'}`)),
     !gone && loved(p) > 0 && h('span', { class: 'love', 'aria-label': `${p.worth.one} would come back, ${p.worth.two} say must try` },
       p.worth.two ? `👍👍 ${p.worth.two}` : `👍 ${p.worth.one}`));
 }
@@ -601,7 +608,7 @@ function flagCard(p, f) {
     } catch (e) { toast(e.message); if (e.hint === 'gone') { closeSheet(); load(); } }
   });
   const takeBack = async () => {
-    try { await rpc('withdraw_flag', { flag_id: f.id }); toast('Flag taken back.'); openPlace(p.id); } catch (e) { toast(e.message); }
+    try { await rpc('withdraw_flag', { flag_id: f.id }); toast('Flag taken back.'); openPlace(p.id); load(); } catch (e) { toast(e.message); }
   };
   return h('div', { class: 'flag-card' },
     h('h3', null, h('span', { 'aria-hidden': 'true' }, '⚑ '), FLAG_TITLE[f.kind]),

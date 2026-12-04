@@ -12,6 +12,8 @@
   --mango: #ffb020;       /* muslim-owned */
   --mango-soft: #fff1d6;
   --mango-ink: #6b4300;
+  --grape: #7b3fe4;       /* something is flagged */
+  --stone: #9aa9a2;       /* newly pinned, not confirmed yet */
   --melon: #db2c49;       /* the one action colour */
   --melon-soft: #ffe8ec;
   --ink: #1e2a26;
@@ -77,10 +79,13 @@ svg { display: block; }
 .pin span { width: 30px; height: 30px; border-radius: 50%; background: #fff; display: grid; place-items: center; rotate: 45deg; font-size: 17px; line-height: 1; }
 .leaflet-marker-icon:hover .pin, .leaflet-marker-icon.on .pin { scale: 1.2; }
 .leaflet-marker-icon.on { z-index: 9999 !important; }
-/* Unconfirmed: lighter, with a dashed plate, until the community confirms it. */
-.pin.unsure { opacity: .78; }
-.pin.unsure span { border: 2px dashed #9aa9a2; }
+/* Colour by status: green confirmed, grey new, purple while a flag is being checked. */
+.pin.ok { background: var(--leaf); }
+.pin.new { background: var(--stone); }
+.pin.flagged { background: var(--grape); }
 .bunch { width: 46px; height: 46px; border-radius: 50%; background: #fff; border: 5px solid var(--leaf); display: grid; place-items: center; font-weight: 900; box-shadow: var(--shadow); }
+.bunch.new { border-color: var(--stone); }
+.bunch.flagged { border-color: var(--grape); }
 .leaflet-cluster-anim .leaflet-marker-icon { transition: transform .25s ease-out, opacity .25s ease-in; }
 .you { width: 20px; height: 20px; border-radius: 50%; background: #1f7ae0; border: 3px solid #fff; box-shadow: 0 0 0 7px rgb(31 122 224 / .22); }
 
@@ -135,7 +140,9 @@ svg { display: block; }
 .plate { flex: none; display: grid; place-items: center; width: 52px; height: 52px; border-radius: 50%; font-size: 25px; background: #fff; border: 4px solid var(--leaf); }
 .plate.muslim { border-color: var(--mango); }
 .plate.both { border-color: var(--leaf) var(--mango) var(--mango) var(--leaf); }
-.plate.unsure { border-style: dashed; }
+.plate.ok { border-color: var(--leaf); }
+.plate.new { border-color: var(--stone); }
+.plate.flagged { border-color: var(--grape); }
 .item .love { flex: none; font-weight: 800; font-size: 14px; color: var(--muted); white-space: nowrap; }
 .item .mid { flex: 1; min-width: 0; }
 .item b { display: block; font-size: 17px; font-weight: 800; line-height: 1.25; }

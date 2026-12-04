@@ -440,3 +440,32 @@ test('flagged out: the admin sees why the community took a place off, and can pu
   await ok('admin_restore_place', { place_id: b.id }, admin);
   assert.equal((await ok('place_detail', { place_id: b.id })).closedNet, 0);
 });
+
+test('flagged shows on the place while anything is flagged on it', async () => {
+  const flagged = async (p) => (await ok('place_detail', { place_id: p.id })).flagged;
+  const p = await pin({ name: 'Colour Cafe', muslimOwned: true }, U[2]);
+  assert.equal(await flagged(p), false);
+  const inBox = async () => (await ok('places_in_box', { s: p.lat - 0.001, w: p.lng - 0.001, n: p.lat + 0.001, e: p.lng + 0.001, kind: 'all' }))
+    .find((x) => x.id === p.id).flagged;
+
+  const f = (await ok('create_flag', { place_id: p.id, kind: 'name', after: { name: 'Colour Kafe' } }, U[3]))[0];
+  assert.equal(await flagged(p), true);
+  assert.equal(await inBox(), true);
+  await ok('withdraw_flag', { flag_id: f.id }, U[3]);
+  assert.equal(await flagged(p), false);
+
+  await ok('cast_vote', { place_id: p.id, claim: 'lost_certified' }, U[4]);
+  assert.equal(await flagged(p), true);
+  await ok('cast_vote', { place_id: p.id, claim: 'lost_certified', active: false }, U[4]);
+  assert.equal(await flagged(p), false);
+
+  await ok('report_closed', { place_id: p.id, value: 1 }, U[4]);
+  assert.equal(await flagged(p), true);
+  await ok('report_closed', { place_id: p.id, value: 0 }, U[4]);
+
+  await ok('create_flag', { place_id: p.id, kind: 'other', after: { note: 'The halal sign was taken down.' } }, U[5]);
+  assert.equal(await flagged(p), true);
+  const w = (await ok('admin_flags', {}, admin)).waiting.find((x) => x.placeId === p.id);
+  await ok('admin_decide_flag', { flag_id: w.id, approve: true }, admin);
+  assert.equal(await flagged(p), false);
+});
