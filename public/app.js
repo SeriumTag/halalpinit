@@ -29,7 +29,11 @@ const wide = () => matchMedia('(min-width: 860px)').matches;
 const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const loved = (p) => p.worth.two * 2 + p.worth.one;
 
-function snap(s) { $('sheet').style.height = ''; $('sheet').dataset.snap = s; }
+function snap(s) {
+  $('sheet').style.height = '';
+  $('sheet').dataset.snap = s;
+  document.body.classList.toggle('sheet-open', s !== 'closed'); // the Pin it button tucks into the bar
+}
 function show(...els) { $('panel').replaceChildren(...els); }
 const head = (title, sub, { back, action } = {}) => h('div', { class: 'head' },
   back && h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Back', icon: I.back, style: { 'margin-left': '-10px' }, onclick: back }),

@@ -225,6 +225,14 @@ dialog .x { position: absolute; top: 12px; right: 12px; }
 .dock-btn.big { position: relative; top: -16px; flex: none; width: 76px; height: 76px; border-radius: 50%; background: var(--melon); color: #fff; box-shadow: 0 6px 16px rgb(219 44 73 / .4); border: 5px solid #fff; }
 .dock-btn.big svg { width: 26px; height: 26px; }
 .dock-btn.big small { font-size: 12px; }
+.dock-btn.big, .dock-btn.big svg { transition: width .28s cubic-bezier(.2, .8, .2, 1), height .28s cubic-bezier(.2, .8, .2, 1), top .28s cubic-bezier(.2, .8, .2, 1), border-width .28s, box-shadow .28s, font-size .28s; }
+.dock-btn.big small { transition: font-size .28s; }
+/* While a card is open on a phone, Pin it shrinks into the bar so it covers nothing. */
+@media (max-width: 859px) {
+  .sheet-open .dock-btn.big { top: 0; width: 54px; height: 54px; border-width: 3px; gap: 1px; box-shadow: 0 3px 8px rgb(219 44 73 / .3); }
+  .sheet-open .dock-btn.big svg { width: 20px; height: 20px; }
+  .sheet-open .dock-btn.big small { font-size: 10.5px; }
+}
 #count { position: absolute; z-index: 1000; left: 50%; translate: -50% 0; bottom: calc(var(--dock) + var(--safe-b) + 14px); padding: 10px 18px; border-radius: 22px; background: #fff; box-shadow: var(--shadow); font-weight: 800; white-space: nowrap; }
 #count:empty { display: none; }
 
