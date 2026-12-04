@@ -57,9 +57,15 @@ function startMap() {
   cluster = L.markerClusterGroup({
     showCoverageOnHover: false, zoomToBoundsOnClick: false, spiderfyOnMaxZoom: false, maxClusterRadius: 44,
     iconCreateFunction: (c) => {
-      const shades = c.getAllChildMarkers().map((m) => m.shade);
-      const tone = shades.includes('flagged') ? 'flagged' : shades.includes('ok') ? 'ok' : 'new';
-      return L.divIcon({ className: '', html: `<div class="bunch ${tone}">${c.getChildCount()}</div>`, iconSize: [46, 46] });
+      // The ring is split by share: green confirmed, grey new, purple flagged.
+      const n = { ok: 0, new: 0, flagged: 0 };
+      for (const m of c.getAllChildMarkers()) n[m.shade] = (n[m.shade] || 0) + 1;
+      const total = c.getChildCount();
+      const a = (n.ok / total) * 100;
+      const b = a + (n.new / total) * 100;
+      const ring = `conic-gradient(var(--leaf) 0 ${a}%, var(--stone) ${a}% ${b}%, var(--grape) ${b}% 100%)`;
+      const label = `${total} places: ${[n.ok && `${n.ok} confirmed`, n.new && `${n.new} new`, n.flagged && `${n.flagged} flagged`].filter(Boolean).join(', ')}`;
+      return L.divIcon({ className: '', html: `<div class="bunch" style="--ring: ${ring}" role="img" aria-label="${label}"><span>${total}</span></div>`, iconSize: [46, 46] });
     }
   });
   cluster.on('clusterclick', (e) => {
