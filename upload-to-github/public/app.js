@@ -548,7 +548,8 @@ function aim() {
   if (!wide()) snap('closed');
   else show(head('Where is it?', 'Move the map, or search the address'));
   const d = state.draft;
-  if (d.lat) { state.lockAddress = true; state.aimAddress = d.address; map.setView([d.lat, d.lng], Math.max(map.getZoom(), 17)); }
+  // Coming back from the form: show where the pin really is, not whatever was typed in the Address box.
+  if (d.lat) { state.lockAddress = true; state.aimAddress = d.pinAddress || d.address; map.setView([d.lat, d.lng], Math.max(map.getZoom(), 17)); }
   else { state.lockAddress = false; state.aimAddress = ''; if (state.here && map.getZoom() < 16) map.setView(state.here, 18); }
   aimMoved();
 }
@@ -594,6 +595,8 @@ function aimDone() {
   d.lng = c.lng;
   if (state.aimAddress && (moved || !d.address)) d.address = state.aimAddress;
   else if (moved && !state.lockAddress) d.address = '';
+  // Remember what address the pin itself was set from, so the form can tell when the typed one differs.
+  if (moved || d.pinAddress === undefined) { d.pinAddress = moved ? d.address : state.aimAddress || d.address; d.keepPin = false; }
   stopAim();
   closeResults();
   renderForm();
@@ -626,10 +629,49 @@ function renderForm() {
   syncers.push(() => { cert.hidden = !d.certified; });
   const submit = h('button', { class: 'btn primary wide', type: 'submit', icon: I.pin }, 'Pin it');
 
+  // Where the pin is, and the Address box. Typing an address only changes the text, so "Find on map"
+  // and the check on Pin it make sure the pin and the address agree.
+  const pinText = h('b');
+  const showPin = () => { pinText.textContent = d.pinAddress || `${d.lat.toFixed(5)}, ${d.lng.toFixed(5)}`; };
+  const pinRow = h('div', { class: 'pinrow' },
+    h('span', { class: 'pinicon', icon: I.pin }),
+    h('span', { class: 'mid' }, h('small', null, 'Pin is at'), pinText),
+    h('button', { class: 'mini', type: 'button', onclick: aim }, 'Move pin'));
+  const matches = h('div', { class: 'matches', 'aria-live': 'polite' });
+  const choice = h('div');
+  const addrInput = h('input', { class: 'in', type: 'text', value: d.address, autocomplete: 'off', maxlength: 200, id: 'f-address', 'aria-label': 'Address',
+    oninput: (e) => { d.address = e.target.value; d.keepPin = false; choice.replaceChildren(); } });
+  const movePin = (a, quiet) => {
+    d.lat = a.lat; d.lng = a.lng; d.address = a.address; d.pinAddress = a.address; d.keepPin = false;
+    addrInput.value = a.address;
+    matches.replaceChildren();
+    choice.replaceChildren();
+    showPin();
+    if (!quiet) toast(`Pin moved to ${a.name}.`);
+  };
+  const findTyped = async () => {
+    const q = d.address.trim();
+    if (q.length < 3) { addrInput.focus(); return toast('Type the address first.'); }
+    matches.replaceChildren(h('p', { class: 'muted small' }, 'Looking it up…'));
+    let list = [];
+    try { list = await findAddresses(q, { lat: d.lat, lng: d.lng }); } catch (e) { return matches.replaceChildren(h('p', { class: 'muted small' }, e.message)); }
+    matches.replaceChildren(...(list.length
+      ? [h('p', { class: 'muted small' }, 'Tap the right one to move the pin there:'), ...list.slice(0, 5).map((a) =>
+        h('button', { class: 'result', type: 'button', onclick: () => movePin(a) }, h('span', { icon: I.pin }),
+          h('span', null, h('b', null, a.name), h('small', null, `${a.address} · ${far(L.latLng(a.lat, a.lng).distanceTo([d.lat, d.lng]))} from the pin`))))]
+      : [h('p', { class: 'muted small' }, 'No match found. Try a street name or postal code, or use Move pin.')]));
+  };
+  const addressField = h('div', null,
+    pinRow,
+    h('div', { class: 'addr' }, addrInput, h('button', { class: 'mini', type: 'button', onclick: findTyped }, 'Find on map')),
+    h('p', { class: 'muted small hint' }, 'Typing here only changes the text. Use Find on map to move the pin.'),
+    matches);
+  showPin();
+
   const form = h('form', { class: 'form', novalidate: true },
     field('name', 'Name of the place', input('name', { maxlength: 80 })),
     h('div', { class: 'two' }, field('level', 'Level', stepper), field('unit', 'Unit', input('unit', { maxlength: 16, placeholder: '#02-14' }), '(optional)')),
-    field('address', 'Address', input('address', { maxlength: 200 })),
+    field('address', 'Address', addressField),
     field('halal', 'Why is it halal?', h('div', { class: 'cards' }, toggles([
       ['certified', { class: 'card c' }, h('b', null, h('i', { style: { background: 'var(--leaf)' } }), 'Halal certified'), h('small', null, 'Has an official certificate')],
       ['muslimOwned', { class: 'card m' }, h('b', null, h('i', { style: { background: 'var(--mango)' } }), 'Muslim-owned'), h('small', null, 'Run by a Muslim')]
@@ -641,13 +683,36 @@ function renderForm() {
     field('dineIn', '', check('dineIn', 'You can sit down and eat here. It is not catering or a factory.')),
     field('confident', '', check('confident', 'A Muslim can eat here confidently, without doubt.')),
     h('p', { class: 'muted small' }, `Your pin shows as unconfirmed until ${state.settings.confirmAt} people (you included) confirm it.`),
+    choice,
     submit,
     h('button', { class: 'btn plain', type: 'button', onclick: () => { state.draft = null; closeSheet(); } }, 'Cancel'));
+
+  /** Typed address differs from where the pin is: look it up, and if it is far from the pin, let them choose. */
+  async function addressFarFromPin() {
+    const norm = (s) => (s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    if (d.keepPin || d.address.trim().length < 3 || norm(d.address) === norm(d.pinAddress)) return null;
+    let best;
+    try { [best] = await findAddresses(d.address, { lat: d.lat, lng: d.lng }); } catch { return null; } // lookup down: do not block pinning
+    if (!best) return null;
+    const metresAway = L.latLng(best.lat, best.lng).distanceTo([d.lat, d.lng]);
+    return metresAway > 150 ? { best, metresAway } : null;
+  }
 
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     clearErrors(form);
     submit.disabled = true;
+    const gap = await addressFarFromPin();
+    if (gap) {
+      submit.disabled = false;
+      choice.replaceChildren(h('div', { class: 'choice', role: 'alert' },
+        h('b', null, 'The pin and the address are far apart'),
+        h('p', { class: 'muted small' }, `The address you typed looks like ${gap.best.address}, about ${far(gap.metresAway)} from where the pin is.`),
+        h('button', { class: 'btn primary wide', type: 'button', icon: I.pin, onclick: () => { movePin(gap.best, true); form.requestSubmit(); } }, 'Move pin to this address'),
+        h('button', { class: 'btn soft wide', type: 'button', onclick: () => { d.keepPin = true; choice.replaceChildren(); form.requestSubmit(); } }, 'Keep pin where it is')));
+      choice.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      return;
+    }
     try {
       const place = await rpc('create_place', { place: d });
       state.draft = null;
@@ -760,24 +825,32 @@ async function meView() {
 
 // ---------- search ----------
 function closeResults() { $('results').hidden = true; }
-let searchSeq = 0;
-const search = debounce(async () => {
-  const q = $('q').value.trim();
-  const mine = ++searchSeq;
-  if (q.length < 2) return closeResults();
-  const c = map.getCenter();
-  const [spots, addr] = await Promise.allSettled([
-    state.aiming ? [] : rpc('search_places', { q }),
-    fetch(`https://photon.komoot.io/api/?limit=6&lang=en&lat=${c.lat.toFixed(4)}&lon=${c.lng.toFixed(4)}&q=${encodeURIComponent(q)}`).then((r) => r.json())
-  ]);
-  if (mine !== searchSeq) return;
-  const places = spots.value || [];
-  const found = (addr.value?.features || []).map((f) => {
+
+/** Looks up an address or place name, nearest to `near` first. Returns [{ name, address, lat, lng }]. */
+async function findAddresses(q, near) {
+  const r = await fetch(`https://photon.komoot.io/api/?limit=6&lang=en&lat=${near.lat.toFixed(4)}&lon=${near.lng.toFixed(4)}&q=${encodeURIComponent(q)}`);
+  if (!r.ok) throw new Error('Address search is not available right now.');
+  const j = await r.json();
+  return (j.features || []).map((f) => {
     const p = f.properties;
     const street = [p.housenumber, p.street].filter(Boolean).join(' ');
     const parts = [...new Set([p.name, street, p.city || p.town || p.village, p.postcode, p.country].filter(Boolean))];
     return { name: parts[0] || q, address: parts.join(', '), lat: f.geometry.coordinates[1], lng: f.geometry.coordinates[0] };
   });
+}
+
+let searchSeq = 0;
+const search = debounce(async () => {
+  const q = $('q').value.trim();
+  const mine = ++searchSeq;
+  if (q.length < 2) return closeResults();
+  const [spots, addr] = await Promise.allSettled([
+    state.aiming ? [] : rpc('search_places', { q }),
+    findAddresses(q, map.getCenter())
+  ]);
+  if (mine !== searchSeq) return;
+  const places = spots.value || [];
+  const found = addr.value || [];
   const result = (icon, title, sub, fn) => h('button', { class: 'result', type: 'button', onclick: fn }, icon, h('span', null, h('b', null, title), h('small', null, sub)));
   const kids = [];
   if (places.length) kids.push(h('h3', null, 'Halal spots'), ...places.map((p) => result(h('span', null, iconOf(p)), p.name, [levelName(p.level), p.address].join(' · '), () => { resetSearch(); go(p.id); })));

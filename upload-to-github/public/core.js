@@ -101,11 +101,18 @@ export async function startAccount() {
   });
   await refreshAccount();
   if (back) {
-    // The tokens have been read by now. Put back where the person was (for example an open place).
-    let returnTo = '';
-    try { returnTo = sessionStorage.getItem('returnTo') || ''; sessionStorage.removeItem('returnTo'); } catch { /* private mode */ }
-    history.replaceState(null, '', location.pathname + location.search + returnTo);
-    if (returnTo) dispatchEvent(new HashChangeEvent('hashchange'));
+    // The tokens have been read by now. Put the person back where they started (a page such as /admin,
+    // and an open place). Supabase may send everyone to the home page, so the page is restored here.
+    let saved = { path: location.pathname, hash: '' };
+    try {
+      saved = { ...saved, ...JSON.parse(sessionStorage.getItem('returnTo') || '{}') };
+      sessionStorage.removeItem('returnTo');
+    } catch { /* private mode or old value */ }
+    const hash = typeof saved.hash === 'string' && saved.hash.startsWith('#/') ? saved.hash : '';
+    const path = typeof saved.path === 'string' && /^\/[a-z0-9/_-]*$/i.test(saved.path) ? saved.path : location.pathname;
+    if (path !== location.pathname) { location.replace(path + hash); return; }
+    history.replaceState(null, '', location.pathname + location.search + hash);
+    if (hash) dispatchEvent(new HashChangeEvent('hashchange'));
     if (back.error) toast(back.error);
     else if (account.user) toast(`Salam, ${account.profile?.name || 'friend'}!`);
   }
@@ -129,7 +136,9 @@ export function openAuth(opts = {}) {
   const google = h('button', { class: 'btn google wide', type: 'button', icon: GOOGLE_LOGO }, 'Continue with Google');
   google.onclick = async () => {
     google.disabled = true;
-    try { sessionStorage.setItem('returnTo', location.hash.startsWith('#/') ? location.hash : ''); } catch { /* private mode */ }
+    try {
+      sessionStorage.setItem('returnTo', JSON.stringify({ path: location.pathname, hash: location.hash.startsWith('#/') ? location.hash : '' }));
+    } catch { /* private mode */ }
     const { error } = await sb.auth.signInWithOAuth({
       provider: 'google',
       options: { redirectTo: location.origin + location.pathname, queryParams: { prompt: 'select_account' } }
@@ -166,7 +175,8 @@ export function openAuth(opts = {}) {
     google,
     h('p', { class: 'fine' }, 'We use your Google name and email only. Your name shows on things you pin and vote on; your email stays private. ',
       h('a', { href: '/privacy', target: '_blank', rel: 'noopener' }, 'Privacy')),
-    local);
+    // replaceChildren would print a missing piece as the word "null", so leave it out instead.
+    ...(local ? [local] : []));
   if (!dlg.open) dlg.showModal();
   google.focus();
 }

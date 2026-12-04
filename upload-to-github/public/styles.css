@@ -291,3 +291,19 @@ label.check { display: flex; gap: 10px; align-items: center; font-weight: 700; c
 .fine { margin-top: 14px; font-size: 13.5px; color: var(--muted); text-align: center; line-height: 1.45; }
 .fine a { color: var(--leaf); }
 form.local { margin-top: 18px; padding-top: 16px; border-top: 1px dashed var(--line); gap: 10px; }
+
+/* pin location and address in the pin form */
+.pinrow { display: flex; align-items: center; gap: 10px; padding: 10px 12px; margin-bottom: 10px; border-radius: 14px; background: var(--leaf-soft); }
+.pinrow .pinicon { flex: none; color: var(--leaf); }
+.pinrow .mid { flex: 1; min-width: 0; line-height: 1.3; }
+.pinrow small { display: block; font-size: 13px; color: var(--muted); }
+.pinrow b { display: block; font-weight: 800; overflow-wrap: anywhere; }
+.pinrow .mini { background: #fff; }
+.addr { display: flex; gap: 8px; align-items: center; }
+.addr .in { flex: 1; min-width: 0; }
+.addr .mini { flex: none; }
+.field .hint { margin-top: 6px; }
+.matches:not(:empty) { margin-top: 8px; padding: 6px; border-radius: 14px; border: 2px solid var(--line); }
+.matches .result { min-height: 48px; }
+.choice { display: grid; gap: 10px; padding: 14px; border-radius: 16px; background: var(--mango-soft); border: 2px solid #f0c060; }
+.choice b { font-size: 17px; font-weight: 900; }
