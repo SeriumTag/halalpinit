@@ -1,0 +1,1036 @@
+/* global L, maplibregl */
+import { cfg, $, I, h, toast, debounce, store, rpc, account, onAccount, startAccount, refreshAccount, logout, needLogin, openAuth } from './core.js';
+import { TYPES, CERT_BODIES, levelName, navLinks, badgeText } from './shared.js';
+
+const RADIUS = 2000;
+const state = {
+  kind: 'all', sort: 'near', mode: 'near', places: [], markers: new Map(), view: 'none', current: null,
+  here: null, settings: { confirmAt: 5, closeAt: 5 }, aiming: false, draft: null, aimAddress: '', lockAddress: false
+};
+let map, cluster, ring, gl = null;
+
+// ---------- small helpers ----------
+function celebrate() {
+  const foods = ['🍛', '🍜', '🍔', '🥭', '🍨', '🍢', '🌴', '⭐'];
+  for (let i = 0; i < 22; i++) {
+    const a = (i / 22) * Math.PI * 2;
+    const d = 140 + Math.random() * 200;
+    const e = h('div', { class: 'yum', style: { left: '50%', top: '50%', '--dx': `${Math.cos(a) * d}px`, '--dy': `${Math.sin(a) * d + 60}px`, '--rot': `${Math.random() * 540 - 270}deg` } }, foods[i % foods.length]);
+    document.body.append(e);
+    setTimeout(() => e.remove(), 1500);
+  }
+}
+const look = (p) => (p.certified && p.muslimOwned ? 'both' : p.certified ? 'certified' : 'muslim');
+const iconOf = (p) => TYPES[p.type]?.icon || '🍽️';
+const levelShort = (n) => (n < 0 ? `B${-n}` : n === 0 ? 'G' : String(n));
+const metres = (p) => (state.here ? L.latLng(p.lat, p.lng).distanceTo(state.here) : null);
+const far = (m) => (m === null ? '' : m < 950 ? `${Math.max(10, Math.round(m / 10) * 10)} m` : `${(m / 1000).toFixed(m < 9500 ? 1 : 0)} km`);
+const wide = () => matchMedia('(min-width: 860px)').matches;
+const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const loved = (p) => p.worth.two * 2 + p.worth.one;
+
+function snap(s) { $('sheet').style.height = ''; $('sheet').dataset.snap = s; }
+function show(...els) { $('panel').replaceChildren(...els); }
+const head = (title, sub, { back, action } = {}) => h('div', { class: 'head' },
+  back && h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Back', icon: I.back, style: { 'margin-left': '-10px' }, onclick: back }),
+  h('h1', null, title, sub && h('small', null, sub)), action);
+const close = () => h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Close', icon: I.x, onclick: closeSheet });
+function closeSheet() { leaveHash(); state.view = 'none'; state.current = null; mark(); if (wide()) renderList(); else snap('closed'); }
+
+/** Move the map so a spot sits in the part the sheet does not cover. */
+function focusOn(lat, lng, zoom = Math.max(map.getZoom(), 17)) {
+  const dy = wide() ? 0 : innerHeight * 0.22;
+  map.setView(map.unproject(map.project([lat, lng], zoom).add([0, dy]), zoom), zoom);
+}
+
+// ---------- map ----------
+function startMap() {
+  map = L.map('map', { zoomControl: false, maxZoom: 19, minZoom: 3 });
+  map.attributionControl.setPrefix(false);
+  addBaseMap();
+  cluster = L.markerClusterGroup({
+    showCoverageOnHover: false, zoomToBoundsOnClick: false, spiderfyOnMaxZoom: false, maxClusterRadius: 44,
+    iconCreateFunction: (c) => L.divIcon({ className: '', html: `<div class="bunch">${c.getChildCount()}</div>`, iconSize: [46, 46] })
+  });
+  cluster.on('clusterclick', (e) => {
+    const ms = e.layer.getAllChildMarkers();
+    const c = e.layer.getLatLng();
+    if (ms.every((m) => m.getLatLng().distanceTo(c) < 40)) {
+      focusOn(c.lat, c.lng);
+      openBuilding(ms.map((m) => m.placeId));
+    } else map.fitBounds(e.layer.getBounds(), { paddingTopLeft: [50, 130], paddingBottomRight: [50, 160], maxZoom: 18 });
+  });
+  map.addLayer(cluster);
+  const saved = store.get('view');
+  if (saved && [saved.lat, saved.lng, saved.z].every(Number.isFinite)) map.setView([saved.lat, saved.lng], saved.z);
+  else map.setView(cfg.center || [1.3521, 103.8198], cfg.zoom || 12);
+
+  map.on('dragstart', () => {
+    state.lockAddress = false;
+    if (state.mode === 'near' && !state.aiming) { state.mode = 'area'; $('near').setAttribute('aria-pressed', 'false'); }
+  });
+  map.on('movestart', () => document.body.classList.add('moving'));
+  map.on('moveend', () => {
+    document.body.classList.remove('moving');
+    const c = map.getCenter();
+    store.set('view', { lat: c.lat, lng: c.lng, z: map.getZoom() });
+    if (state.aiming) aimMoved();
+    else if (state.mode === 'area') loadSoon();
+  });
+  map.on('click', () => { closeResults(); if (!wide() && ['list', 'building'].includes(state.view)) closeSheet(); });
+  new ResizeObserver(() => map.invalidateSize()).observe($('stage'));
+}
+
+/** Clean vector map without other shops' icons. Falls back to image tiles when that is not possible. */
+async function addBaseMap() {
+  const raster = () => L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' }).addTo(map);
+  try {
+    if (!cfg.mapStyle || !document.createElement('canvas').getContext('webgl2')) throw new Error('no vector map');
+    const r = await fetch(cfg.mapStyle);
+    if (!r.ok) throw new Error('no map style');
+    const style = await r.json();
+    const paint = {
+      background: '#f7faf6', park: '#cfeed6', 'landcover-grass': '#d9f1de', 'landcover-grass-park': '#cfeed6', 'landcover-wood': '#c4e8cd',
+      water: '#b5e2ee', 'landuse-residential': '#f7faf6', 'landuse-commercial': '#fdf6ea', building: '#eceee9', 'building-top': '#f3f4f0'
+    };
+    for (const l of style.layers) {
+      if (paint[l.id]) l.paint = { ...l.paint, [l.type === 'background' ? 'background-color' : 'fill-color']: paint[l.id] };
+      if (l['source-layer'] === 'poi') l.layout = { ...l.layout, visibility: l.id === 'poi_transit' ? 'visible' : 'none' };
+    }
+    maplibregl.setWorkerUrl('/vendor/maplibre-worker.js');
+    map.attributionControl.addAttribution('<a href="https://openfreemap.org">OpenFreeMap</a> &copy; <a href="https://www.openmaptiles.org/">OpenMapTiles</a> &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>');
+    const layer = L.maplibreGL({ style, attributionControl: false }).addTo(map);
+    gl = layer;
+    let ok = false;
+    layer.getMaplibreMap().on('data', (e) => { if (e.dataType === 'source' && e.tile) ok = true; });
+    setTimeout(() => { if (!ok && !document.hidden) { layer.remove(); gl = null; raster(); } }, 20000);
+  } catch {
+    raster();
+  }
+}
+/** Landmarks help when aiming a pin, and are clutter the rest of the time. */
+function landmarks(on) {
+  const m = gl?.getMaplibreMap();
+  if (!m?.isStyleLoaded()) return;
+  for (const id of ['poi_r1', 'poi_r7', 'poi_r20']) if (m.getLayer(id)) m.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
+}
+
+let seq = 0;
+async function load() {
+  const mine = ++seq;
+  try {
+    let places;
+    if (state.mode === 'near' && state.here) {
+      places = await rpc('places_near', { lat: state.here.lat, lng: state.here.lng, radius: RADIUS, kind: state.kind });
+    } else {
+      const b = map.getBounds();
+      places = await rpc('places_in_box', { s: b.getSouth(), w: b.getWest(), n: b.getNorth(), e: b.getEast(), kind: state.kind });
+    }
+    if (mine !== seq) return;
+    state.places = places;
+    drawMarkers();
+    updateCount();
+    if (state.view === 'list') renderList();
+  } catch (e) { if (mine === seq) toast(e.message); }
+}
+const loadSoon = debounce(load, 200);
+
+function drawMarkers() {
+  const seen = new Set();
+  const add = [];
+  for (const p of state.places) {
+    seen.add(p.id);
+    const sig = [p.status, p.lat, p.lng, look(p), p.type].join();
+    const old = state.markers.get(p.id);
+    if (old?.sig === sig) continue;
+    if (old) cluster.removeLayer(old);
+    const m = L.marker([p.lat, p.lng], {
+      title: p.name, alt: p.name,
+      icon: L.divIcon({ className: '', iconSize: [40, 48], iconAnchor: [20, 48], html: `<div class="pin ${look(p)} ${p.status === 'confirmed' ? '' : 'unsure'}"><span>${iconOf(p)}</span></div>` })
+    });
+    m.placeId = p.id;
+    m.sig = sig;
+    m.on('click', () => go(p.id));
+    m.on('add', mark);
+    state.markers.set(p.id, m);
+    add.push(m);
+  }
+  const gone = [];
+  for (const [id, m] of state.markers) if (!seen.has(id)) { gone.push(m); state.markers.delete(id); }
+  cluster.removeLayers(gone);
+  cluster.addLayers(add);
+  mark();
+}
+function mark() {
+  for (const [id, m] of state.markers) m.getElement()?.classList.toggle('on', state.view === 'place' && id === state.current?.id);
+}
+function updateCount() {
+  const n = state.places.length;
+  $('count').textContent = state.mode === 'near' && state.here
+    ? (n ? `${n >= 500 ? '500+' : n} halal ${n === 1 ? 'spot' : 'spots'} within 2 km` : 'No spots within 2 km yet')
+    : `${n >= 500 ? '500+' : n} halal ${n === 1 ? 'spot' : 'spots'} here`;
+  $('count').hidden = state.aiming;
+}
+
+/** "Halal near me": find the user, ring 2 km around them, and list what is inside. */
+function nearMe({ quiet = false } = {}) {
+  return new Promise((resolve) => {
+    const failed = () => {
+      $('near').classList.remove('busy');
+      if (!quiet) toast('Turn on location to see halal food near you.');
+      state.mode = 'area';
+      $('near').setAttribute('aria-pressed', 'false');
+      load();
+      resolve(null);
+    };
+    if (!navigator.geolocation) return failed();
+    $('near').classList.add('busy');
+    navigator.geolocation.getCurrentPosition((pos) => {
+      $('near').classList.remove('busy');
+      state.here = L.latLng(pos.coords.latitude, pos.coords.longitude);
+      state.mode = 'near';
+      $('near').setAttribute('aria-pressed', 'true');
+      if (state.hereMarker) state.hereMarker.setLatLng(state.here);
+      else state.hereMarker = L.marker(state.here, { interactive: false, keyboard: false, zIndexOffset: 1000, icon: L.divIcon({ className: '', html: '<div class="you"></div>', iconSize: [20, 20] }) }).addTo(map);
+      if (ring) ring.setLatLng(state.here);
+      else ring = L.circle(state.here, { radius: RADIUS, color: '#0b7f52', weight: 2, dashArray: '6 8', fillColor: '#0b7f52', fillOpacity: 0.05, interactive: false }).addTo(map);
+      if (state.aiming) map.setView(state.here, 18);
+      else map.fitBounds(ring.getBounds(), { paddingTopLeft: [10, 120], paddingBottomRight: [10, 90] });
+      load();
+      resolve(state.here);
+    }, failed, { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 });
+  });
+}
+
+// ---------- list ----------
+function tags(p) {
+  return h('div', { class: 'tags' }, badgeText(p, state.settings.confirmAt).map((b) =>
+    h('span', { class: `tag ${b.kind} ${b.sure ? '' : 'unsure'}` }, b.text, h('small', null, b.note))));
+}
+
+function item(p) {
+  const gone = p.status === 'removed';
+  const bits = [far(metres(p)), levelName(p.level), p.unit].filter(Boolean).join(' · ');
+  return h('button', { class: 'item', type: 'button', disabled: gone, onclick: () => go(p.id) },
+    h('span', { class: `plate ${look(p)} ${p.status === 'confirmed' ? '' : 'unsure'}`, 'aria-hidden': 'true' }, iconOf(p)),
+    h('span', { class: 'mid' },
+      h('b', null, p.name),
+      h('span', { class: 'sub' }, bits),
+      h('span', { class: 'sub' }, gone ? (p.removedReason === 'closed' ? 'Shop closed' : p.removedReason === 'lapsed' ? 'No halal badge left' : 'Removed')
+        : `${[p.certified && 'Halal certified', p.muslimOwned && 'Muslim-owned'].filter(Boolean).join(', ')}${p.status === 'confirmed' ? '' : ' · unconfirmed'}`)),
+    !gone && loved(p) > 0 && h('span', { class: 'love', 'aria-label': `${p.worth.one} would come back, ${p.worth.two} say must try` },
+      p.worth.two ? `👍👍 ${p.worth.two}` : `👍 ${p.worth.one}`));
+}
+
+function renderList() {
+  const was = state.view === 'list' ? $('panel').querySelector('.scroll')?.scrollTop || 0 : 0;
+  state.view = 'list';
+  state.current = null;
+  mark();
+  const list = [...state.places];
+  if (state.sort === 'near' && state.here) list.sort((a, b) => metres(a) - metres(b));
+  else if (state.sort === 'loved') list.sort((a, b) => loved(b) - loved(a));
+  else if (state.sort === 'new') list.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+  const sortBtn = (id, label) => h('button', { type: 'button', 'aria-pressed': String(state.sort === id), onclick: () => { state.sort = id; renderList(); } }, label);
+  const near = state.mode === 'near' && state.here;
+  const scroll = h('div', { class: 'scroll' },
+    list.length > 1 && h('div', { class: 'seg', role: 'group', 'aria-label': 'Sort' },
+      state.here && sortBtn('near', 'Nearest'), sortBtn('loved', 'Most loved'), sortBtn('new', 'Newest')),
+    list.length
+      ? list.slice(0, 150).map(item)
+      : h('div', { class: 'empty' }, h('div', { class: 'big', 'aria-hidden': 'true' }, '🌴'),
+        h('b', null, near ? 'Nothing pinned within 2 km yet' : 'No spots here yet'),
+        h('p', null, 'Know a good halal place nearby? Pin it for everyone.'),
+        h('button', { class: 'btn primary', type: 'button', icon: I.pin, onclick: startPin }, 'Pin a spot')));
+  show(head(list.length ? `${count(list.length, 'halal spot')}` : 'Food Paradise', near ? 'within 2 km of you' : 'in this area', { action: !wide() && close() }), scroll);
+  scroll.scrollTop = was;
+  if (!wide() && $('sheet').dataset.snap === 'closed') snap('half');
+}
+
+function openBuilding(ids) {
+  leaveHash();
+  state.view = 'building';
+  state.current = null;
+  mark();
+  const ps = state.places.filter((p) => ids.includes(p.id)).sort((a, b) => a.level - b.level);
+  show(head(`${count(ps.length, 'spot')} in one place`, ps[0]?.address, { back: () => renderList() }), h('div', { class: 'scroll' }, ps.map(item)));
+  snap('half');
+}
+
+// ---------- place ----------
+const hashId = () => Number((location.hash.match(/^#\/p\/(\d+)$/) || [])[1]) || 0;
+function go(id) { if (hashId() === id) openPlace(id); else location.hash = `#/p/${id}`; }
+function leaveHash() { if (location.hash) history.pushState(null, '', location.pathname); }
+
+async function openPlace(id) {
+  if (state.aiming) stopAim();
+  closeResults();
+  try {
+    const [place, posts] = await Promise.all([rpc('place_detail', { place_id: id }), rpc('posts_for_place', { place_id: id })]);
+    if (hashId() !== id) return;
+    renderPlace(place, posts);
+    snap('half');
+    focusOn(place.lat, place.lng);
+  } catch (e) {
+    toast(e.message);
+    closeSheet();
+    load();
+  }
+}
+
+/** One "I confirm" toggle with its x of 5 count. */
+function claimRow(p, claim, label, hint) {
+  const n = p.votes[claim] || 0;
+  const on = p.myVotes.includes(claim);
+  return h('button', { class: 'claim', type: 'button', 'aria-pressed': String(on), onclick: () => act(p, () => rpc('cast_vote', { place_id: p.id, claim, active: !on })) },
+    h('span', { class: 'tick', icon: I.check }),
+    h('span', { class: 'mid' }, h('b', null, label), hint && h('small', null, hint)),
+    h('span', { class: 'n' }, `${Math.min(n, state.settings.confirmAt)}/${state.settings.confirmAt}`));
+}
+
+/** Runs a change on a place, then shows the result (or what happened to it). */
+function act(p, fn) {
+  needLogin(async () => {
+    try {
+      const fresh = await fn();
+      if (fresh?.status === 'removed') {
+        toast(fresh.removedReason === 'closed' ? 'Marked as closed and taken off the map.' : 'No halal badge left, so it is off the map.');
+        closeSheet();
+      } else {
+        if (p.status !== 'confirmed' && fresh?.status === 'confirmed') { celebrate(); toast('Confirmed by the community!'); }
+        await openPlace(p.id);
+      }
+      load();
+    } catch (e) {
+      toast(e.message);
+      if (e.hint === 'gone') { closeSheet(); load(); }
+    }
+  });
+}
+
+function renderPlace(p, posts) {
+  const top = state.view === 'place' && state.current?.id === p.id ? $('panel').querySelector('.scroll')?.scrollTop : 0;
+  state.view = 'place';
+  state.current = p;
+  mark();
+  const { confirmAt, closeAt } = state.settings;
+  const blogger = account.profile?.blogger;
+  const claim = account.profile?.claims?.find((c) => c.placeId === p.id);
+
+  const worthBtn = (level, label, n) => h('button', { class: 'worth', type: 'button', 'aria-pressed': String(p.myWorth === level),
+    onclick: () => act(p, () => rpc('set_worth', { place_id: p.id, level: p.myWorth === level ? 0 : level })) },
+  h('span', { class: 'big', 'aria-hidden': 'true' }, level === 2 ? '👍👍' : '👍'), h('span', null, label), h('b', null, String(n)));
+
+  // Badges still waiting for confirmations.
+  const pending = [];
+  if (p.certified && !p.certifiedConfirmed) pending.push(claimRow(p, 'certified', 'It is halal certified', p.certBody && p.certBody !== 'Other' ? `By ${p.certBody}` : null));
+  if (p.muslimOwned && !p.muslimConfirmed) pending.push(claimRow(p, 'muslim_owned', 'It is Muslim-owned'));
+
+  const changes = h('details', { class: 'changes' }, h('summary', null, 'Has something changed?'),
+    h('p', { class: 'muted' }, `When ${confirmAt} people say the same thing, the map updates.`),
+    !p.certified && claimRow(p, 'certified', 'It is now halal certified'),
+    !p.muslimOwned && claimRow(p, 'muslim_owned', 'It is now Muslim-owned'),
+    h('p', { class: 'label' }, 'Not halal anymore'),
+    p.certified && claimRow(p, 'lost_certified', 'It lost its halal certificate'),
+    p.muslimOwned && claimRow(p, 'lost_muslim_owned', 'It is no longer Muslim-owned'),
+    claimRow(p, 'not_halal', 'Neither applies any more', 'Takes it off the map'),
+    h('div', { class: 'closed' },
+      h('p', null, p.closedNet ? `${p.closedNet} of ${closeAt} say it has closed` : 'Has it closed for good?'),
+      h('div', { class: 'row' },
+        h('button', { class: 'mini', type: 'button', 'aria-pressed': String(p.myClosed === 1), onclick: () => act(p, () => rpc('report_closed', { place_id: p.id, value: p.myClosed === 1 ? 0 : 1 })) }, 'It closed'),
+        (p.closedNet > 0 || p.myClosed === -1) && h('button', { class: 'mini', type: 'button', 'aria-pressed': String(p.myClosed === -1), onclick: () => act(p, () => rpc('report_closed', { place_id: p.id, value: p.myClosed === -1 ? 0 : -1 })) }, 'Still open'))));
+  const changed = Object.keys(p.votes).some((k) => k !== 'certified' && k !== 'muslim_owned') || p.closedNet > 0;
+  if (changed) changes.open = true;
+
+  const owner = p.isOwner
+    ? h('button', { class: 'btn soft wide', type: 'button', icon: I.shop, onclick: () => ownerForm(p) }, 'Update as the owner')
+    : !p.hasOwner && (claim?.status === 'pending'
+      ? h('p', { class: 'muted' }, 'Your owner claim is being checked.')
+      : h('button', { class: 'link', type: 'button', onclick: () => needLogin(() => claimForm(p)) }, 'I own this place'));
+
+  const scroll = h('div', { class: 'scroll' }, h('div', { class: 'place' },
+    tags(p),
+    p.ownerConfirmed && h('p', { class: 'muted' }, 'The owner confirmed this.'),
+    h('div', { class: 'where' },
+      h('div', { class: 'lvl' }, p.level < 0 ? 'Basement' : p.level === 0 ? 'Ground' : 'Level', h('b', null, levelShort(p.level))),
+      h('p', null, p.address, p.unit && h('small', null, `Unit ${p.unit}`), state.here && h('small', null, `${far(metres(p))} from you`))),
+    h('div', { class: 'row' },
+      h('button', { class: 'btn primary grow', type: 'button', icon: I.go, onclick: () => goThere(p) }, 'Go there'),
+      h('button', { class: 'btn soft', type: 'button', icon: I.share, onclick: () => share(p) }, 'Share')),
+    store.get('navApp') && h('button', { class: 'link small', type: 'button', onclick: () => pickNav(p) }, 'Use a different map app'),
+    p.note && h('p', { class: 'note' }, p.note),
+    h('section', null, h('h2', { class: 'h2' }, 'Worth it?'),
+      h('div', { class: 'worths' }, worthBtn(1, "I'd come back", p.worth.one), worthBtn(2, 'Must try', p.worth.two))),
+    pending.length > 0 && h('section', null, h('h2', { class: 'h2' }, 'Can you confirm?'),
+      h('p', { class: 'muted' }, `Needs ${confirmAt} people. Only confirm what you know.`), pending),
+    h('section', null, h('h2', { class: 'h2' }, 'From food bloggers'),
+      posts.length ? posts.map((x) => h('a', { class: 'post', href: `/blog/${encodeURIComponent(x.slug)}` }, h('b', null, x.title), h('small', null, `by ${x.penName}`), h('span', null, x.excerpt)))
+        : h('p', { class: 'muted' }, 'No posts yet.'),
+      blogger?.status === 'approved'
+        ? h('button', { class: 'btn soft wide', type: 'button', icon: I.pen, onclick: () => postForm(p) }, 'Write about this place')
+        : h('button', { class: 'link', type: 'button', onclick: () => needLogin(bloggerView) }, blogger ? 'Your blogger application' : 'Write about food? Become a blogger')),
+    changes,
+    h('div', { class: 'by' },
+      h('span', null, `Pinned by ${p.by || 'someone'}, ${new Date(p.createdAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}`),
+      owner),
+    p.mine && p.status !== 'confirmed' && h('button', { class: 'link danger', type: 'button', onclick: () => removePin(p) }, 'Delete my pin')));
+  show(head(p.name, `${iconOf(p)} ${TYPES[p.type]?.label || ''}`, { back: () => { leaveHash(); renderList(); } }), scroll);
+  scroll.scrollTop = top || 0;
+}
+
+async function removePin(p) {
+  if (!confirm(`Delete your pin for ${p.name}?`)) return;
+  try { await rpc('delete_place', { place_id: p.id }); toast('Pin deleted.'); closeSheet(); load(); } catch (e) { toast(e.message); }
+}
+async function share(p) {
+  const url = `${location.origin}/food/${encodeURIComponent(p.slug)}`;
+  try {
+    if (navigator.share) await navigator.share({ title: p.name, text: `${p.name}: halal food on HalalPinIt`, url });
+    else { await navigator.clipboard.writeText(url); toast('Link copied.'); }
+  } catch (e) { if (e.name !== 'AbortError') toast('Could not share that.'); }
+}
+
+// ---------- going there ----------
+const APPS = [
+  ['google', 'Google Maps', '🗺️'], ['waze', 'Waze', '🚗'], ['apple', 'Apple Maps', '🍎'], ['other', 'Another map app', '📍']
+];
+function openNav(p, app) {
+  const url = navLinks(p)[app];
+  if (app === 'other') location.href = url;
+  else window.open(url, '_blank', 'noopener');
+}
+function goThere(p) {
+  const app = store.get('navApp');
+  if (app && navLinks(p)[app]) openNav(p, app);
+  else pickNav(p);
+}
+function pickNav(p) {
+  const dlg = $('go');
+  const apple = /iPhone|iPad|Macintosh/.test(navigator.userAgent);
+  const android = /Android/.test(navigator.userAgent);
+  const remember = h('input', { type: 'checkbox', checked: true });
+  const apps = APPS.filter(([id]) => (id !== 'other' || android) && (id !== 'apple' || apple || !android));
+  dlg.replaceChildren(
+    h('button', { class: 'icon-btn x', type: 'button', 'aria-label': 'Close', icon: I.x, onclick: () => dlg.close() }),
+    h('h2', null, 'Open in'), h('p', { class: 'muted' }, p.name),
+    h('div', { class: 'apps' }, apps.map(([id, label, icon]) => h('button', { class: 'app', type: 'button', onclick: () => {
+      if (remember.checked) store.set('navApp', id);
+      dlg.close();
+      openNav(p, id);
+      if (state.current?.id === p.id) renderPlaceAgain();
+    } }, h('span', { 'aria-hidden': 'true' }, icon), label))),
+    h('label', { class: 'check' }, remember, h('span', null, 'Remember my choice')));
+  dlg.showModal();
+}
+function renderPlaceAgain() { if (state.current) openPlace(state.current.id); }
+
+// ---------- forms on a place ----------
+function formField(fields, id, label, control, opt) {
+  const isInput = ['INPUT', 'TEXTAREA'].includes(control.tagName);
+  if (isInput) control.id = `f-${id}`;
+  return (fields[id] = h('div', { class: 'field' },
+    label && h(isInput ? 'label' : 'div', isInput ? { for: `f-${id}` } : { class: 'label' }, label, opt && h('span', { class: 'opt' }, ` ${opt}`)), control));
+}
+function showError(fields, err) {
+  const f = fields[err.hint];
+  if (!f) return toast(err.message);
+  f.classList.add('bad');
+  f.append(h('p', { class: 'err', role: 'alert' }, err.message));
+  f.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  f.querySelector('input.in, textarea.in')?.focus({ preventScroll: true });
+}
+function clearErrors(form) {
+  form.querySelectorAll('.err').forEach((x) => x.remove());
+  form.querySelectorAll('.bad').forEach((x) => x.classList.remove('bad'));
+}
+
+function claimForm(p) {
+  state.view = 'form';
+  const fields = {};
+  const note = h('textarea', { class: 'in', rows: 4, maxlength: 500, placeholder: 'For example: I run it with my family. You can call the shop and ask for me.' });
+  const phone = h('input', { class: 'in', type: 'tel', autocomplete: 'tel', maxlength: 20 });
+  const submit = h('button', { class: 'btn primary wide', type: 'submit' }, 'Send claim');
+  const form = h('form', { class: 'form', novalidate: true },
+    h('p', { class: 'muted' }, 'We check every claim, usually by calling the shop. Once confirmed, you can update this place yourself.'),
+    formField(fields, 'note', 'How can we check you own it?', note),
+    formField(fields, 'phone', 'Phone number', phone), submit);
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault(); clearErrors(form); submit.disabled = true;
+    try {
+      await rpc('submit_owner_claim', { place_id: p.id, note: note.value, phone: phone.value });
+      await refreshAccount();
+      toast('Thanks! We will be in touch.');
+      openPlace(p.id);
+    } catch (err) { submit.disabled = false; showError(fields, err); }
+  });
+  show(head('I own this place', p.name, { back: () => openPlace(p.id) }), h('div', { class: 'scroll' }, form));
+  snap('full');
+}
+
+function ownerForm(p) {
+  state.view = 'form';
+  const fields = {};
+  const d = { certified: p.certified, certBody: p.certBody || '', muslimOwned: p.muslimOwned };
+  const syncers = [];
+  const sync = () => syncers.forEach((f) => f());
+  const toggle = (k, cls, label, small) => {
+    const b = h('button', { type: 'button', class: `card ${cls}`, onclick: () => { d[k] = !d[k]; sync(); } }, h('b', null, label), h('small', null, small));
+    syncers.push(() => b.setAttribute('aria-pressed', String(d[k])));
+    return b;
+  };
+  const cert = formField(fields, 'certBody', 'Certified by', h('div', { class: 'picks' }, CERT_BODIES.map((c) => {
+    const b = h('button', { type: 'button', class: 'pick', onclick: () => { d.certBody = c; sync(); } }, c);
+    syncers.push(() => b.setAttribute('aria-pressed', String(d.certBody === c)));
+    return b;
+  })));
+  syncers.push(() => { cert.hidden = !d.certified; });
+  const submit = h('button', { class: 'btn primary wide', type: 'submit' }, 'Save');
+  const form = h('form', { class: 'form', novalidate: true },
+    h('p', { class: 'muted' }, 'What you set here shows straight away as "owner confirmed". If you turn both off, the place leaves the map.'),
+    h('div', { class: 'cards' }, toggle('certified', 'c', 'Halal certified', 'Has a valid certificate'), toggle('muslimOwned', 'm', 'Muslim-owned', 'Run by a Muslim')),
+    cert, submit);
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault(); clearErrors(form);
+    if (!d.certified && !d.muslimOwned && !confirm('This takes the place off the map. Continue?')) return;
+    submit.disabled = true;
+    try {
+      const fresh = await rpc('owner_set_status', { place_id: p.id, certified: d.certified, cert_body: d.certBody, muslim_owned: d.muslimOwned });
+      toast('Updated.');
+      if (fresh.status === 'removed') closeSheet(); else openPlace(p.id);
+      load();
+    } catch (err) { submit.disabled = false; showError(fields, err); }
+  });
+  sync();
+  show(head('Update as the owner', p.name, { back: () => openPlace(p.id) }), h('div', { class: 'scroll' }, form));
+  snap('full');
+}
+
+function postForm(p) {
+  state.view = 'form';
+  const fields = {};
+  const title = h('input', { class: 'in', maxlength: 100 });
+  const body = h('textarea', { class: 'in', rows: 12, maxlength: 5000, placeholder: 'What did you eat? What was it like? Leave a blank line between paragraphs.' });
+  const left = h('p', { class: 'muted small' });
+  const tally = () => { const n = body.value.trim().length; left.textContent = n < 300 ? `${300 - n} more characters to go` : `${n} / 5,000`; };
+  body.addEventListener('input', tally);
+  tally();
+  const submit = h('button', { class: 'btn primary wide', type: 'submit', icon: I.pen }, 'Publish');
+  const form = h('form', { class: 'form', novalidate: true },
+    formField(fields, 'title', 'Title', title), formField(fields, 'body', 'Your post', body), left, submit);
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault(); clearErrors(form); submit.disabled = true;
+    try {
+      const post = await rpc('create_post', { place_id: p.id, title: title.value, body: body.value });
+      celebrate();
+      location.href = `/blog/${encodeURIComponent(post.slug)}`;
+    } catch (err) { submit.disabled = false; showError(fields, err); }
+  });
+  show(head('Write about it', p.name, { back: () => openPlace(p.id) }), h('div', { class: 'scroll' }, form));
+  snap('full');
+}
+
+// ---------- pinning ----------
+function startPin() {
+  needLogin(() => {
+    state.draft = { name: '', level: 1, unit: '', address: '', type: '', certified: false, muslimOwned: false, certBody: '', note: '', dineIn: false, confident: false };
+    aim();
+  });
+}
+function aim() {
+  leaveHash();
+  state.view = 'aim';
+  state.aiming = true;
+  mark();
+  document.body.classList.add('aiming');
+  landmarks(true);
+  updateCount();
+  $('q').placeholder = 'Find the address or postal code';
+  if (!wide()) snap('closed');
+  else show(head('Where is it?', 'Move the map, or search the address'));
+  const d = state.draft;
+  // Coming back from the form: show where the pin really is, not whatever was typed in the Address box.
+  if (d.lat) { state.lockAddress = true; state.aimAddress = d.pinAddress || d.address; map.setView([d.lat, d.lng], Math.max(map.getZoom(), 17)); }
+  else { state.lockAddress = false; state.aimAddress = ''; if (state.here && map.getZoom() < 16) map.setView(state.here, 18); }
+  aimMoved();
+  clearPlacerFind();
+}
+function stopAim() {
+  clearPlacerFind();
+  state.aiming = false;
+  document.body.classList.remove('aiming');
+  landmarks(false);
+  $('q').placeholder = 'Search food or address';
+  updateCount();
+}
+function aimMoved() {
+  const closeEnough = map.getZoom() >= 16;
+  $('placer-ok').textContent = closeEnough ? 'Pin here' : 'Zoom in';
+  if (!closeEnough) { $('placer-address').textContent = 'Get closer so the pin is exact.'; return; }
+  if (state.lockAddress) { $('placer-address').textContent = state.aimAddress; return; }
+  state.aimAddress = '';
+  $('placer-address').textContent = 'Looking up the address…';
+  lookUp();
+}
+// Nominatim asks for no more than one lookup a second, so wait until the map settles.
+const lookUp = debounce(async () => {
+  if (!state.aiming || state.lockAddress || map.getZoom() < 16) return;
+  const c = map.getCenter();
+  let text = '';
+  try {
+    const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=18&accept-language=en&lat=${c.lat.toFixed(6)}&lon=${c.lng.toFixed(6)}`);
+    const j = await r.json();
+    const a = j.address || {};
+    const parts = [a.mall || a.building || '', [a.house_number, a.road].filter(Boolean).join(' '), a.city || a.town || a.village || '', a.postcode || ''].filter(Boolean);
+    text = [...new Set(parts)].join(', ') || j.display_name || '';
+  } catch { /* they can type it */ }
+  if (!state.aiming || state.lockAddress || !map.getCenter().equals(c)) return;
+  state.aimAddress = text;
+  $('placer-address').textContent = text || 'You can type the address next.';
+}, 1000);
+
+/** Jumps the aiming map to a found address. */
+function aimAt(a) {
+  state.lockAddress = !/^[0-9]+$/.test(a.name); // a bare postal code is looked up properly instead
+  state.aimAddress = a.address;
+  map.setView([a.lat, a.lng], 18);
+  aimMoved();
+}
+
+// The address box in the "Move the map to the spot" card.
+let placerSeq = 0;
+function clearPlacerFind() {
+  placerSeq++;
+  $('placer-q').value = '';
+  $('placer-matches').replaceChildren();
+  $('placer-matches').hidden = true;
+}
+function placerNote(text) {
+  $('placer-matches').replaceChildren(h('p', { class: 'muted small' }, text));
+  $('placer-matches').hidden = false;
+}
+/** Looks up what was typed. With pickFirst (Enter or Find), jumps straight to the best match. */
+async function placerSearch(pickFirst) {
+  const q = $('placer-q').value.trim();
+  const mine = ++placerSeq;
+  if (q.length < 2) {
+    if (pickFirst) { $('placer-q').focus(); placerNote('Type the address or postal code first.'); }
+    else { $('placer-matches').hidden = true; }
+    return;
+  }
+  if (pickFirst) placerNote('Looking it up…');
+  const here = map.getCenter();
+  let list;
+  try { list = (await findAddresses(q, here)).slice(0, 5); } catch (e) { if (mine === placerSeq) placerNote(e.message); return; }
+  if (mine !== placerSeq || !state.aiming) return;
+  if (!list.length) return placerNote('Nothing found. Try the street name and block, or drag the map.');
+  if (pickFirst) return placerPick(list[0]);
+  $('placer-matches').replaceChildren(...list.map((a) =>
+    h('button', { class: 'result', type: 'button', onclick: () => placerPick(a) }, h('span', { icon: I.pin }),
+      h('span', null, h('b', null, a.name), h('small', null, `${a.address} · ${far(L.latLng(a.lat, a.lng).distanceTo(here))} away`)))));
+  $('placer-matches').hidden = false;
+}
+const placerType = debounce(() => placerSearch(false), 400);
+function placerPick(a) {
+  clearPlacerFind();
+  $('placer-q').blur();
+  aimAt(a);
+  placerNote('Drag the map to fine-tune, then tap Pin here.');
+}
+
+function aimDone() {
+  if (map.getZoom() < 16) { map.setZoom(17); return; }
+  const c = map.getCenter();
+  const d = state.draft;
+  const moved = d.lat !== c.lat || d.lng !== c.lng;
+  d.lat = c.lat;
+  d.lng = c.lng;
+  if (state.aimAddress && (moved || !d.address)) d.address = state.aimAddress;
+  else if (moved && !state.lockAddress) d.address = '';
+  // Remember what address the pin itself was set from, so the form can tell when the typed one differs.
+  if (moved || d.pinAddress === undefined) { d.pinAddress = moved ? d.address : state.aimAddress || d.address; d.keepPin = false; }
+  stopAim();
+  closeResults();
+  renderForm();
+}
+
+function renderForm() {
+  state.view = 'form';
+  const d = state.draft;
+  const fields = {};
+  const field = (...a) => formField(fields, ...a);
+  const input = (k, props) => h('input', { class: 'in', type: 'text', value: d[k], autocomplete: 'off', ...props, oninput: (e) => { d[k] = e.target.value; } });
+  const syncers = [];
+  const sync = () => syncers.forEach((f) => f());
+  const toggles = (items, on, pick) => items.map(([id, props, ...kids]) => {
+    const b = h('button', { type: 'button', 'aria-pressed': String(on(id)), ...props, onclick: () => { pick(id); sync(); } }, ...kids);
+    syncers.push(() => b.setAttribute('aria-pressed', String(on(id))));
+    return b;
+  });
+  const out = h('output', { 'aria-live': 'polite' });
+  syncers.push(() => { out.textContent = levelName(d.level).replace('Basement ', 'B'); });
+  const step = (n) => { d.level = Math.max(-9, Math.min(120, d.level + n)); sync(); };
+  const stepper = h('div', { class: 'step' },
+    h('button', { type: 'button', 'aria-label': 'Level down', icon: I.minus, onclick: () => step(-1) }), out,
+    h('button', { type: 'button', 'aria-label': 'Level up', icon: I.plus, onclick: () => step(1) }));
+  const note = h('textarea', { class: 'in', rows: 2, maxlength: 200, value: d.note, placeholder: 'Try the…', oninput: (e) => { d.note = e.target.value; } });
+  const check = (k, label) => h('label', { class: 'check' },
+    h('input', { type: 'checkbox', onchange: (e) => { d[k] = e.target.checked; }, ...(d[k] ? { checked: true } : {}) }), h('span', null, label));
+  const cert = field('certBody', 'Certified by', h('div', { class: 'picks' },
+    toggles(CERT_BODIES.map((c) => [c, { class: 'pick' }, c]), (c) => d.certBody === c, (c) => { d.certBody = c; })));
+  syncers.push(() => { cert.hidden = !d.certified; });
+  const submit = h('button', { class: 'btn primary wide', type: 'submit', icon: I.pin }, 'Pin it');
+
+  // Where the pin is, and the Address box. Typing an address only changes the text, so "Find on map"
+  // and the check on Pin it make sure the pin and the address agree.
+  const pinText = h('b');
+  const showPin = () => { pinText.textContent = d.pinAddress || `${d.lat.toFixed(5)}, ${d.lng.toFixed(5)}`; };
+  const pinRow = h('div', { class: 'pinrow' },
+    h('span', { class: 'pinicon', icon: I.pin }),
+    h('span', { class: 'mid' }, h('small', null, 'Pin is at'), pinText),
+    h('button', { class: 'mini', type: 'button', onclick: aim }, 'Move pin'));
+  const matches = h('div', { class: 'matches', 'aria-live': 'polite' });
+  const choice = h('div');
+  const addrInput = h('input', { class: 'in', type: 'text', value: d.address, autocomplete: 'off', maxlength: 200, id: 'f-address', 'aria-label': 'Address',
+    oninput: (e) => { d.address = e.target.value; d.keepPin = false; choice.replaceChildren(); } });
+  const movePin = (a, quiet) => {
+    d.lat = a.lat; d.lng = a.lng; d.address = a.address; d.pinAddress = a.address; d.keepPin = false;
+    addrInput.value = a.address;
+    matches.replaceChildren();
+    choice.replaceChildren();
+    showPin();
+    if (!quiet) toast(`Pin moved to ${a.name}.`);
+  };
+  const findTyped = async () => {
+    const q = d.address.trim();
+    if (q.length < 3) { addrInput.focus(); return toast('Type the address first.'); }
+    matches.replaceChildren(h('p', { class: 'muted small' }, 'Looking it up…'));
+    let list = [];
+    try { list = await findAddresses(q, { lat: d.lat, lng: d.lng }); } catch (e) { return matches.replaceChildren(h('p', { class: 'muted small' }, e.message)); }
+    matches.replaceChildren(...(list.length
+      ? [h('p', { class: 'muted small' }, 'Tap the right one to move the pin there:'), ...list.slice(0, 5).map((a) =>
+        h('button', { class: 'result', type: 'button', onclick: () => movePin(a) }, h('span', { icon: I.pin }),
+          h('span', null, h('b', null, a.name), h('small', null, `${a.address} · ${far(L.latLng(a.lat, a.lng).distanceTo([d.lat, d.lng]))} from the pin`))))]
+      : [h('p', { class: 'muted small' }, 'No match found. Try a street name or postal code, or use Move pin.')]));
+  };
+  const addressField = h('div', null,
+    pinRow,
+    h('div', { class: 'addr' }, addrInput, h('button', { class: 'mini', type: 'button', onclick: findTyped }, 'Find on map')),
+    h('p', { class: 'muted small hint' }, 'Typing here only changes the text. Use Find on map to move the pin.'),
+    matches);
+  showPin();
+
+  const form = h('form', { class: 'form', novalidate: true },
+    field('name', 'Name of the place', input('name', { maxlength: 80 })),
+    h('div', { class: 'two' }, field('level', 'Level', stepper), field('unit', 'Unit', input('unit', { maxlength: 16, placeholder: '#02-14' }), '(optional)')),
+    field('address', 'Address', addressField),
+    field('halal', 'Why is it halal?', h('div', { class: 'cards' }, toggles([
+      ['certified', { class: 'card c' }, h('b', null, h('i', { style: { background: 'var(--leaf)' } }), 'Halal certified'), h('small', null, 'Has an official certificate')],
+      ['muslimOwned', { class: 'card m' }, h('b', null, h('i', { style: { background: 'var(--mango)' } }), 'Muslim-owned'), h('small', null, 'Run by a Muslim')]
+    ], (k) => d[k], (k) => { d[k] = !d[k]; })), '(pick one or both)'),
+    cert,
+    field('type', 'Kind of place', h('div', { class: 'types' },
+      toggles(Object.entries(TYPES).map(([id, t]) => [id, { class: 'type' }, h('span', { 'aria-hidden': 'true' }, t.icon), t.label]), (id) => d.type === id, (id) => { d.type = id; }))),
+    field('note', 'Tip', note, '(optional)'),
+    field('dineIn', '', check('dineIn', 'You can sit down and eat here. It is not catering or a factory.')),
+    field('confident', '', check('confident', 'A Muslim can eat here confidently, without doubt.')),
+    h('p', { class: 'muted small' }, `Your pin shows as unconfirmed until ${state.settings.confirmAt} people (you included) confirm it.`),
+    choice,
+    submit,
+    h('button', { class: 'btn plain', type: 'button', onclick: () => { state.draft = null; closeSheet(); } }, 'Cancel'));
+
+  /** Typed address differs from where the pin is: look it up, and if it is far from the pin, let them choose. */
+  async function addressFarFromPin() {
+    const norm = (s) => (s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    if (d.keepPin || d.address.trim().length < 3 || norm(d.address) === norm(d.pinAddress)) return null;
+    let best;
+    try { [best] = await findAddresses(d.address, { lat: d.lat, lng: d.lng }); } catch { return null; } // lookup down: do not block pinning
+    if (!best) return null;
+    const metresAway = L.latLng(best.lat, best.lng).distanceTo([d.lat, d.lng]);
+    return metresAway > 150 ? { best, metresAway } : null;
+  }
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    clearErrors(form);
+    submit.disabled = true;
+    const gap = await addressFarFromPin();
+    if (gap) {
+      submit.disabled = false;
+      choice.replaceChildren(h('div', { class: 'choice', role: 'alert' },
+        h('b', null, 'The pin and the address are far apart'),
+        h('p', { class: 'muted small' }, `The address you typed looks like ${gap.best.address}, about ${far(gap.metresAway)} from where the pin is.`),
+        h('button', { class: 'btn primary wide', type: 'button', icon: I.pin, onclick: () => { movePin(gap.best, true); form.requestSubmit(); } }, 'Move pin to this address'),
+        h('button', { class: 'btn soft wide', type: 'button', onclick: () => { d.keepPin = true; choice.replaceChildren(); form.requestSubmit(); } }, 'Keep pin where it is')));
+      choice.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      return;
+    }
+    try {
+      const place = await rpc('create_place', { place: d });
+      state.draft = null;
+      celebrate();
+      toast('Pinned! Ask friends who know it to confirm.');
+      go(place.id);
+      load();
+    } catch (err) {
+      submit.disabled = false;
+      if (err.hint === 'dup') { toast(err.message); state.draft = null; go(Number(err.details)); return; }
+      if (err.hint === 'login') return needLogin(renderForm);
+      showError(fields, err);
+    }
+  });
+  sync();
+  show(head('Tell us about it', null, { back: aim }), h('div', { class: 'scroll' }, form));
+  snap('full');
+}
+
+// ---------- posts, blogger, account ----------
+async function postsView() {
+  if (state.aiming) stopAim();
+  leaveHash();
+  state.view = 'posts';
+  state.current = null;
+  mark();
+  const box = h('div', null, h('p', { class: 'muted' }, 'Loading…'));
+  const blogger = account.profile?.blogger;
+  const action = blogger?.status === 'approved'
+    ? h('p', { class: 'muted' }, 'To write, open a place and tap "Write about this place".')
+    : h('button', { class: 'btn soft wide', type: 'button', icon: I.pen, onclick: () => needLogin(bloggerView) }, blogger ? 'Your blogger application' : 'Become a food blogger');
+  show(head('Food blog', 'Written by our bloggers', { action: !wide() && close() }), h('div', { class: 'scroll' }, action, box));
+  snap('full');
+  let last = null;
+  const more = async () => {
+    try {
+      const rows = await rpc('posts_recent', { before_id: last, lim: 20 });
+      if (last === null) box.replaceChildren();
+      box.querySelector('.more')?.remove();
+      if (!rows.length && last === null) box.append(h('div', { class: 'empty' }, h('div', { class: 'big' }, '✍️'), h('b', null, 'No posts yet'), h('p', null, 'Be the first to write about a halal spot.')));
+      box.append(...rows.map((x) => h('a', { class: 'post', href: `/blog/${encodeURIComponent(x.slug)}` },
+        h('b', null, x.title), h('small', null, `${x.placeName} · by ${x.penName}`), h('span', null, x.excerpt))));
+      if (rows.length === 20) { last = rows[rows.length - 1].id; box.append(h('button', { class: 'btn soft wide more', type: 'button', onclick: more }, 'Show more')); }
+    } catch (e) { box.replaceChildren(h('p', null, e.message)); }
+  };
+  more();
+}
+
+function bloggerView() {
+  state.view = 'form';
+  const b = account.profile?.blogger;
+  const fields = {};
+  const pen = h('input', { class: 'in', maxlength: 30, value: b?.penName || '', autocomplete: 'off' });
+  const bio = h('textarea', { class: 'in', rows: 3, maxlength: 300, value: b?.bio || '', placeholder: 'A line or two about you and the food you love.' });
+  const site = h('input', { class: 'in', type: 'url', maxlength: 200, value: b?.site || '', placeholder: 'https://', inputmode: 'url' });
+  const submit = h('button', { class: 'btn primary wide', type: 'submit' }, b ? 'Save' : 'Apply');
+  const status = {
+    pending: 'Thanks for applying! We will review it soon.',
+    approved: `You are a blogger. Your page: ${location.origin}/b/${encodeURIComponent(b?.penName || '')}`,
+    rejected: 'Your application was not approved. You can update it and apply again.'
+  }[b?.status];
+  const form = h('form', { class: 'form', novalidate: true },
+    status && h('p', { class: `status ${b.status}` }, status),
+    !b && h('p', { class: 'muted' }, 'Bloggers write about the halal places on the map, under a pen name, with a link to their own blog or site.'),
+    formField(fields, 'penName', 'Pen name', pen),
+    formField(fields, 'bio', 'About you', bio, '(optional)'),
+    formField(fields, 'site', 'Your blog or site', site, '(optional)'),
+    submit);
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault(); clearErrors(form); submit.disabled = true;
+    try {
+      account.profile = await rpc('apply_blogger', { pen_name: pen.value, bio: bio.value, site_url: site.value });
+      toast(b?.status === 'approved' ? 'Saved.' : 'Application sent!');
+      bloggerView();
+    } catch (err) { submit.disabled = false; showError(fields, err); }
+  });
+  show(head(b ? 'Blogger profile' : 'Become a food blogger', null, { back: postsView }), h('div', { class: 'scroll' }, form));
+  snap('full');
+}
+
+async function meView() {
+  if (!account.user) return openAuth({ done: meView });
+  if (state.aiming) stopAim();
+  leaveHash();
+  state.view = 'me';
+  state.current = null;
+  mark();
+  const pr = account.profile;
+  const { confirmAt, closeAt } = state.settings;
+  const line = (e, t) => h('div', null, h('span', { 'aria-hidden': 'true' }, e), h('p', null, t));
+  const box = h('div', null, h('p', { class: 'muted' }, 'Loading…'));
+  show(head(pr.name, account.user.email, { action: h('button', { class: 'mini', type: 'button', onclick: async () => { await logout(); closeSheet(); load(); toast('Logged out.'); } }, 'Log out') }),
+    h('div', { class: 'scroll' },
+      pr.role === 'admin' && h('a', { class: 'btn soft wide', href: '/admin' }, 'Admin: claims, bloggers, posts'),
+      h('button', { class: 'btn soft wide', type: 'button', icon: I.pen, onclick: bloggerView, style: { 'margin-top': '10px' } },
+        pr.blogger ? `Blogger: ${pr.blogger.penName} (${pr.blogger.status})` : 'Become a food blogger'),
+      h('div', { class: 'how' },
+        line('📍', 'Pin places you can sit down and eat at.'),
+        line('✅', `${confirmAt} people confirm a badge, and the place is confirmed.`),
+        line('🔄', `${confirmAt} people say something changed, and the map follows.`),
+        line('🔒', `${closeAt} people say a shop closed, and it is taken down.`),
+        line('👍', 'Tap 👍 or 👍👍 to tell others it is worth the trip.')),
+      h('h2', { class: 'h2' }, 'My pins'), box));
+  snap('full');
+  try {
+    const places = await rpc('my_places');
+    box.replaceChildren(...(places.length ? places.map(item) : [h('p', { class: 'muted' }, 'None yet. Know a good spot? Pin it!')]));
+  } catch (e) { box.replaceChildren(h('p', null, e.message)); }
+}
+
+// ---------- search ----------
+function closeResults() { $('results').hidden = true; }
+
+/** Looks up an address or place name, nearest to `near` first. Returns [{ name, address, lat, lng }]. */
+async function findAddresses(q, near) {
+  const r = await fetch(`https://photon.komoot.io/api/?limit=6&lang=en&lat=${near.lat.toFixed(4)}&lon=${near.lng.toFixed(4)}&q=${encodeURIComponent(q)}`);
+  if (!r.ok) throw new Error('Address search is not available right now.');
+  const j = await r.json();
+  // A bare number is a postal code: keep exact matches only, not look-alikes from other countries.
+  const code = /^[0-9]+$/.test(q.trim()) ? q.trim() : null;
+  const features = (j.features || []).filter((f) => !code || f.properties.name === code || f.properties.postcode === code);
+  return features.map((f) => {
+    const p = f.properties;
+    const street = [p.housenumber, p.street].filter(Boolean).join(' ');
+    const parts = [...new Set([p.name, street, p.city || p.town || p.village, p.postcode, p.country].filter(Boolean))];
+    return { name: parts[0] || q, address: parts.join(', '), lat: f.geometry.coordinates[1], lng: f.geometry.coordinates[0] };
+  }).filter((a, i, all) => all.findIndex((b) => b.address === a.address) === i); // same address twice is one choice
+}
+
+let searchSeq = 0;
+const search = debounce(async () => {
+  const q = $('q').value.trim();
+  const mine = ++searchSeq;
+  if (q.length < 2) return closeResults();
+  const [spots, addr] = await Promise.allSettled([
+    state.aiming ? [] : rpc('search_places', { q }),
+    findAddresses(q, map.getCenter())
+  ]);
+  if (mine !== searchSeq) return;
+  const places = spots.value || [];
+  const found = addr.value || [];
+  const result = (icon, title, sub, fn) => h('button', { class: 'result', type: 'button', onclick: fn }, icon, h('span', null, h('b', null, title), h('small', null, sub)));
+  const kids = [];
+  if (places.length) kids.push(h('h3', null, 'Halal spots'), ...places.map((p) => result(h('span', null, iconOf(p)), p.name, [levelName(p.level), p.address].join(' · '), () => { resetSearch(); go(p.id); })));
+  if (found.length) kids.push(h('h3', null, 'Addresses'), ...found.map((a) => result(h('span', { icon: I.pin }), a.name, a.address, () => pickAddress(a))));
+  if (!kids.length) kids.push(h('p', null, addr.status === 'rejected' ? 'Address search is not available right now.' : 'Nothing found. Try a street name or postal code.'));
+  $('results').replaceChildren(...kids);
+  $('results').hidden = false;
+}, 350);
+function resetSearch() { searchSeq++; $('q').value = ''; $('q-clear').hidden = true; closeResults(); $('q').blur(); }
+function pickAddress(a) {
+  resetSearch();
+  if (state.aiming) {
+    aimAt(a);
+  } else {
+    state.mode = 'area';
+    $('near').setAttribute('aria-pressed', 'false');
+    map.setView([a.lat, a.lng], 17);
+    if (state.found) state.found.remove();
+    state.found = L.circleMarker([a.lat, a.lng], { radius: 9, color: '#fff', weight: 3, fillColor: '#db2c49', fillOpacity: 1, interactive: false }).addTo(map);
+  }
+}
+
+// ---------- filters, sheet, boot ----------
+function setKind(k) {
+  state.kind = k;
+  for (const b of $('filters').children) b.setAttribute('aria-pressed', String(b.dataset.kind === k));
+}
+function buildFilters() {
+  const chip = (k, label, color) => h('button', { class: 'chip', type: 'button', 'data-kind': k, onclick: () => { setKind(k); load(); } },
+    color && h('i', { style: { background: color } }), label);
+  $('filters').append(chip('all', 'All'), chip('certified', 'Halal certified', 'var(--leaf)'), chip('muslim', 'Muslim-owned', 'var(--mango)'));
+  setKind('all');
+}
+
+function buildDock() {
+  const btn = (id, label, icon, fn, cls = '') => h('button', { id, class: `dock-btn ${cls}`, type: 'button', onclick: fn }, h('span', { icon }), h('small', null, label));
+  $('dock').append(
+    btn('near', 'Near me', I.near, () => { if (state.aiming) return; closeResults(); nearMe(); }),
+    btn('list-btn', 'List', I.list, () => { if (state.aiming) stopAim(); leaveHash(); renderList(); }),
+    btn('pin-btn', 'Pin it', I.pin, () => { if (!state.aiming && state.view !== 'form') startPin(); }, 'big'),
+    btn('posts-btn', 'Posts', I.pen, postsView),
+    btn('me', 'Log in', I.user, meView));
+}
+function showAccount() {
+  const me = $('me');
+  me.querySelector('small').textContent = account.user ? 'Me' : 'Log in';
+  me.classList.toggle('in', !!account.user);
+}
+
+function dragSheet() {
+  const sheet = $('sheet');
+  let start = null;
+  const heights = () => ({ closed: 0, half: innerHeight * 0.52, full: innerHeight - 150 });
+  sheet.addEventListener('pointerdown', (e) => {
+    if (wide() || (e.target.closest('button, a') && !e.target.closest('#grip')) || !e.target.closest('#grip, .head')) return;
+    start = { y: e.clientY, h: sheet.offsetHeight, moved: false };
+  });
+  addEventListener('pointermove', (e) => {
+    if (!start) return;
+    const dy = start.y - e.clientY;
+    if (Math.abs(dy) < 6 && !start.moved) return;
+    start.moved = true;
+    sheet.classList.add('drag');
+    sheet.style.height = `${Math.max(40, Math.min(innerHeight - 140, start.h + dy))}px`;
+  });
+  const end = (e) => {
+    if (!start) return;
+    const s = start;
+    start = null;
+    sheet.classList.remove('drag');
+    if (!s.moved) return;
+    const aimAt = sheet.offsetHeight + (s.y - e.clientY) * 0.25; // lean the way it was flung
+    const hs = heights();
+    const to = Object.keys(hs).reduce((a, b) => (Math.abs(hs[a] - aimAt) < Math.abs(hs[b] - aimAt) ? a : b));
+    if (to === 'closed') closeSheet(); else snap(to);
+    sheet.dataset.dragged = '1';
+    setTimeout(() => delete sheet.dataset.dragged, 50);
+  };
+  addEventListener('pointerup', end);
+  addEventListener('pointercancel', end);
+  $('grip').addEventListener('click', () => {
+    if (sheet.dataset.dragged) return;
+    snap(sheet.dataset.snap === 'full' ? 'half' : 'full');
+  });
+}
+
+function route() {
+  const id = hashId();
+  if (id) openPlace(id);
+  else if (state.view === 'place') closeSheet();
+}
+
+async function boot() {
+  if (!cfg.supabaseUrl) {
+    document.body.append(h('p', { class: 'setup' }, 'This copy is not connected to a database yet. See DEPLOY.md.'));
+    return;
+  }
+  $('q-clear').innerHTML = I.x;
+  buildFilters();
+  buildDock();
+  startMap();
+  dragSheet();
+  snap('closed');
+  onAccount(() => { showAccount(); if (state.view === 'place' && state.current) openPlace(state.current.id); });
+  startAccount().catch(() => {});
+  rpc('get_settings').then((s) => { state.settings = s; }).catch(() => {});
+
+  $('count').onclick = () => { leaveHash(); renderList(); };
+  $('placer-cancel').onclick = () => { stopAim(); state.draft = null; closeSheet(); };
+  $('placer-ok').onclick = aimDone;
+  $('placer-q').addEventListener('input', placerType);
+  $('placer-q').addEventListener('focus', () => setTimeout(() => $('placer').scrollIntoView({ block: 'nearest' }), 300));
+  $('placer-find').addEventListener('submit', (e) => { e.preventDefault(); placerSearch(true); });
+  $('q').addEventListener('input', () => { $('q-clear').hidden = !$('q').value; search(); });
+  $('q').addEventListener('focus', () => { if ($('q').value.trim().length > 1) search(); });
+  $('q').addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') resetSearch();
+    if (e.key === 'Enter') { e.preventDefault(); $('results').querySelector('.result')?.click(); }
+  });
+  $('q-clear').onclick = () => { resetSearch(); $('q').focus(); };
+  addEventListener('hashchange', route);
+
+  if (wide()) renderList();
+  // Ask for the location straight away: the map opens on "halal near me".
+  await nearMe({ quiet: true });
+  if (!state.here) toast('Allow location to see halal food within 2 km of you.');
+  if (hashId()) openPlace(hashId());
+}
+boot();
