@@ -45,6 +45,8 @@ async function render() {
         b.status !== 'rejected' && h('button', { class: 'btn soft', type: 'button', onclick: decide('admin_decide_blogger', { user_id: b.userId, approve: false }, b.status === 'approved' ? 'Blogger revoked. Their posts are hidden.' : 'Application rejected.') },
           b.status === 'approved' ? 'Revoke' : 'Reject'))))
       : [h('p', { class: 'muted' }, 'No blogger applications yet.')];
+  } else if (tab === 'muis') {
+    list = [muisBox()];
   } else {
     list = q.posts.length ? q.posts.map((p) => h('div', { class: 'box' },
       h('h3', null, p.title, ' ', p.hidden && h('span', { class: 'pill hidden' }, 'hidden')),
@@ -59,8 +61,97 @@ async function render() {
     h('div', { class: 'top' }, h('img', { src: '/icon.svg', width: 36, height: 36, alt: '' }), h('h1', null, 'Admin'),
       h('a', { class: 'mini', href: '/', style: { 'text-decoration': 'none', display: 'inline-grid', 'place-items': 'center' } }, 'Map'),
       h('button', { class: 'mini', type: 'button', onclick: logout }, 'Log out')),
-    h('div', { class: 'tabs' }, tabBtn('claims', `Owner claims (${q.claims.length})`), tabBtn('bloggers', `Bloggers (${pendingBloggers.length} new)`), tabBtn('posts', 'Posts')),
+    h('div', { class: 'tabs' }, tabBtn('claims', `Owner claims (${q.claims.length})`), tabBtn('bloggers', `Bloggers (${pendingBloggers.length} new)`), tabBtn('posts', 'Posts'), tabBtn('muis', 'MUIS list')),
     ...list);
+}
+
+// ---------- MUIS list ----------
+// The browser downloads the list, tidies it (muis.js) and sends it in batches; the database decides what changes.
+let syncing = false;
+const muisLog = h('div', { class: 'muis-log', 'aria-live': 'polite' });
+const say = (text) => { muisLog.append(h('p', null, text)); };
+
+function muisBox() {
+  const run = h('button', { class: 'btn primary', type: 'button', disabled: syncing || undefined, onclick: () => syncMuis(run) }, syncing ? 'Syncing…' : 'Sync with MUIS');
+  return h('div', { class: 'box' },
+    h('h3', null, 'MUIS halal list'),
+    h('p', null, 'Adds every MUIS-certified place you can eat at (restaurants, hawker stalls, cafés, bakeries, kiosks) as "Halal certified · MUIS". ',
+      'Places whose certificate is no longer on the list lose the badge, and leave the map if they have no other badge. ',
+      'Places the community took off stay off.'),
+    h('p', { class: 'muted small' }, 'List from ', h('a', { href: 'https://github.com/msocietyhq/muis-datasets-unofficial', target: '_blank', rel: 'noopener' }, 'msocietyhq/muis-datasets-unofficial'),
+      ' (weekly, with map locations) and ', h('a', { href: 'https://github.com/zootato/singapore-halal-establishments', target: '_blank', rel: 'noopener' }, 'zootato/singapore-halal-establishments'),
+      ' (daily), both copied from halal.muis.gov.sg. Each certificate is added once. Sync now and then; a sync takes a few minutes. Keep this page open while it runs.'),
+    h('div', { class: 'row' }, run),
+    muisLog);
+}
+
+/** Pins an entry with no coordinates at its postal code, which in Singapore is one building. */
+async function placeByPostal(p) {
+  if (!p.postal) return null;
+  try {
+    const r = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=sg&limit=1&postalcode=${p.postal}`, { signal: AbortSignal.timeout(8000) });
+    const f = (await r.json())[0];
+    const lat = Number(f?.lat), lng = Number(f?.lon);
+    return Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng } : null;
+  } catch { return null; }
+}
+
+async function syncMuis(btn) {
+  if (syncing) return;
+  syncing = true;
+  btn.disabled = true; btn.textContent = 'Syncing…';
+  muisLog.replaceChildren();
+  try {
+    const { MUIS_URL, MUIS_DAILY_URL, mergeLists } = await import('./muis.js');
+    const begin = await rpc('admin_muis_begin');
+    say(`MUIS places on the map now: ${begin.onMap}.`);
+    say('Downloading both lists…');
+    const get = (url) => fetch(url, { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    const [data, daily] = await Promise.all([get(MUIS_URL), get(MUIS_DAILY_URL)]);
+    const main = data?.establishments || [];
+    const extra = Array.isArray(daily) ? daily : [];
+    if (main.length < 1000) throw new Error('Could not download the main MUIS list, so nothing was changed. Try again later.');
+    say(`Main list: ${main.length} certificates (checked ${data.meta?.last_scraped || 'on an unknown date'}). ` +
+      (extra.length ? `Daily list: ${extra.length}.` : 'The daily list could not be downloaded this time; going on without it.'));
+    const places = mergeLists(main, extra);
+    say(`Together, without repeats: ${places.length} places to eat.`);
+
+    // Certificates the map already has need no location: the database only notes them as still listed.
+    const known = new Set(begin.known || []);
+    const missing = places.filter((p) => p.lat === null && !known.has(p.cert));
+    if (missing.length) {
+      const line = h('p', null, '');
+      muisLog.append(line);
+      let i = 0;
+      for (const p of missing) {
+        line.textContent = `Finding ${missing.length} places by postal code… ${++i}`;
+        Object.assign(p, (await placeByPostal(p)) || {});
+        await new Promise((ok) => setTimeout(ok, 1100)); // the free map service allows one lookup a second
+      }
+      line.textContent = `Found ${missing.filter((p) => p.lat !== null).length} of ${missing.length} by postal code.`;
+    }
+
+    const send = places.filter((p) => p.lat !== null || known.has(p.cert));
+    const total = { added: 0, linked: 0, kept: 0, skipped: places.length - send.length };
+    const line = h('p', null, '');
+    muisLog.append(line);
+    for (let i = 0; i < send.length; i += 250) {
+      line.textContent = `Saving… ${Math.min(i + 250, send.length)} of ${send.length}`;
+      const got = await rpc('admin_muis_import', { items: send.slice(i, i + 250) });
+      for (const k of ['added', 'linked', 'kept', 'skipped']) total[k] += got[k];
+    }
+    line.textContent = `Saved ${send.length}.`;
+    const end = await rpc('admin_muis_finish', { started: begin.started });
+    say(`Done. New on the map: ${total.added}. Existing pins that got the MUIS badge: ${total.linked}. Already there: ${total.kept}. ` +
+      `Certificates gone from the list: ${end.dropped}. Left out (no location, or the community took them off): ${total.skipped}.`);
+    toast('MUIS sync done.');
+  } catch (e) {
+    say(e.message);
+    toast(e.message);
+  } finally {
+    syncing = false;
+    btn.disabled = false; btn.textContent = 'Sync with MUIS';
+  }
 }
 
 onAccount(render);
