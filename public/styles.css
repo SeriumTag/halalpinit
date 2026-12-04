@@ -326,7 +326,8 @@ form.local { margin-top: 18px; padding-top: 16px; border-top: 1px dashed var(--l
 .fav-row .mini { flex: none; }
 
 /* flags */
-.flag-link { color: var(--muted); }
+.btn.flag { position: relative; padding: 0 16px; color: var(--melon); font-size: 20px; }
+.btn.flag .count { position: absolute; top: -4px; right: -4px; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; background: var(--melon); color: #fff; font-size: 12px; line-height: 20px; text-align: center; }
 .claim.flag-opt .tick { color: var(--melon); border-color: var(--melon-soft); background: var(--melon-soft); font-size: 15px; }
 .flag-card { display: grid; gap: 8px; padding: 14px; margin-top: 10px; border-radius: 16px; border: 2px solid var(--line); }
 .flag-card h3 { font-size: 16px; font-weight: 900; }
@@ -347,3 +348,4 @@ form.local { margin-top: 18px; padding-top: 16px; border-top: 1px dashed var(--l
 .form > .cmp { margin-bottom: 4px; }
 .flag-spot { display: grid; place-items: center; height: 28px; border-radius: 14px; font: 800 13px/1 system-ui, sans-serif; color: #fff; background: var(--ink); box-shadow: var(--shadow); }
 .flag-spot.new { background: var(--melon); }
+@media (max-width: 420px) { .btn.share { padding: 0 15px; } .btn.share .lbl { display: none; } }

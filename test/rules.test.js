@@ -289,6 +289,8 @@ test('MUIS sync: admins only; adds, links, keeps, and drops certificates', async
   assert.notEqual(after.status, 'removed');
   const nines = (await ok('search_places', { q: 'Muis Place 9' })).filter((p) => p.name === 'Muis Place 9');
   assert.equal(nines.length, 1, 'the renewed certificate is one place on the map');
+  const out = (await ok('admin_flagged_out', {}, admin)).find((p) => p.name === 'Muis Place 9');
+  assert.match(out.why, /no longer on the MUIS list/);
 });
 
 test('favourites: up to 5 live places each, private, and guests cannot', async () => {
@@ -365,15 +367,18 @@ test('flags: others check the suggestion against what the map shows; 5 yes appli
   assert.equal((await ok('withdraw_flag', { flag_id: wf.id }, U[3])).length, 0);
 });
 
-test('flags: "something else" goes to the admin once confirmed; owners and admins decide at once', async () => {
+test('flags: "something else" goes straight to the admin; owners and admins decide at once', async () => {
   const p = await pin({ name: 'Note Diner', certified: false, muslimOwned: true }, U[2]);
   assert.equal((await bad('create_flag', { place_id: p.id, kind: 'other', after: { note: 'bad' } }, U[3])).hint, 'note');
-  const of = (await ok('create_flag', { place_id: p.id, kind: 'other', after: { note: 'They now sell beer at the counter.' } }, U[3]))[0];
+  const shown = await ok('create_flag', { place_id: p.id, kind: 'other', after: { note: 'They now sell beer at the counter.' } }, U[3]);
+  assert.equal(shown.length, 0, 'not shown to the public');
+  assert.equal((await ok('place_flags', { place_id: p.id })).length, 0);
+  assert.match((await bad('create_flag', { place_id: p.id, kind: 'other', after: { note: 'Also they have pork now.' } }, U[3])).message, /already sent/);
   assert.ok(await bad('admin_flags', {}, U[3]));
-  for (const u of U.slice(4, 8)) await ok('vote_flag', { flag_id: of.id, agree: true }, u);
   let q = await ok('admin_flags', {}, admin);
-  const w = q.waiting.find((x) => x.id === of.id);
-  assert.deepEqual([w.after.note, w.placeName, w.yes], ['They now sell beer at the counter.', 'Note Diner', 5]);
+  const w = q.waiting.find((x) => x.placeId === p.id);
+  assert.deepEqual([w.after.note, w.placeName, w.by], ['They now sell beer at the counter.', 'Note Diner', 'User 3']);
+  const of = w;
   await ok('admin_decide_flag', { flag_id: of.id, approve: true }, admin);
   q = await ok('admin_flags', {}, admin);
   assert.ok(!q.waiting.some((x) => x.id === of.id));
@@ -405,4 +410,33 @@ test('flags: an admin can take a flagged place off the map', async () => {
   await ok('admin_remove_place', { place_id: p.id }, admin);
   assert.equal((await bad('place_detail', { place_id: p.id })).hint, 'gone');
   assert.ok(!(await ok('admin_flags', {}, admin)).open.some((x) => x.placeId === p.id));
+});
+
+test('flagged out: the admin sees why the community took a place off, and can put it back', async () => {
+  const a = await pin({ name: 'Gone Grill', muslimOwned: true }, U[2]);
+  await vote(a, 'certified', U.slice(3, 7));
+  await vote(a, 'muslim_owned', U.slice(3, 7));
+  assert.equal((await ok('place_detail', { place_id: a.id })).status, 'confirmed');
+  await vote(a, 'not_halal', U.slice(0, 5));
+  const b = await pin({ name: 'Shut Shop' }, U[2]);
+  for (const u of U.slice(0, 5)) await ok('report_closed', { place_id: b.id, value: 1 }, u);
+  const c = await pin({ name: 'Lost Cert Cafe' }, U[2]);
+  await vote(c, 'lost_certified', U.slice(3, 8));
+
+  assert.ok(await bad('admin_flagged_out', {}, U[3]));
+  const out = await ok('admin_flagged_out', {}, admin);
+  const why = (id) => out.find((x) => x.id === id)?.why;
+  assert.match(why(a.id), /5 people said it is not halal any more/);
+  assert.match(why(b.id), /closed for good/);
+  assert.match(why(c.id), /lost its halal certificate/);
+  assert.ok(out.find((x) => x.id === a.id).canRestore);
+
+  assert.ok(await bad('admin_restore_place', { place_id: a.id }, U[3]));
+  await ok('admin_restore_place', { place_id: a.id }, admin);
+  const back = await ok('place_detail', { place_id: a.id });
+  assert.deepEqual([back.status, back.certifiedConfirmed, back.muslimConfirmed, back.votes.not_halal], ['confirmed', true, true, undefined]);
+  assert.ok(!(await ok('admin_flagged_out', {}, admin)).some((x) => x.id === a.id));
+  assert.ok(await bad('admin_restore_place', { place_id: a.id }, admin), 'already on the map');
+  await ok('admin_restore_place', { place_id: b.id }, admin);
+  assert.equal((await ok('place_detail', { place_id: b.id })).closedNet, 0);
 });
