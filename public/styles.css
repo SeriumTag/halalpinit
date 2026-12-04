@@ -316,3 +316,11 @@ form.local { margin-top: 18px; padding-top: 16px; border-top: 1px dashed var(--l
 /* Admin: MUIS sync progress */
 .muis-log:not(:empty) { margin-top: 12px; padding: 10px 14px; border-radius: 14px; background: var(--mist); font-size: 15px; }
 .muis-log p { margin: 4px 0; }
+
+/* Favourites */
+.btn.fav { min-width: 52px; padding: 0 14px; font-size: 22px; line-height: 1; color: var(--melon); }
+.btn.fav[aria-pressed=true] { background: var(--melon-soft); }
+.fav-mark { color: var(--melon); }
+.fav-row { display: flex; align-items: center; gap: 8px; }
+.fav-row .item { flex: 1; min-width: 0; }
+.fav-row .mini { flex: none; }

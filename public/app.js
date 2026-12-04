@@ -214,7 +214,7 @@ function item(p) {
   return h('button', { class: 'item', type: 'button', disabled: gone, onclick: () => go(p.id) },
     h('span', { class: `plate ${look(p)} ${p.status === 'confirmed' ? '' : 'unsure'}`, 'aria-hidden': 'true' }, iconOf(p)),
     h('span', { class: 'mid' },
-      h('b', null, p.name),
+      h('b', null, p.name, p.myFavourite && h('span', { class: 'fav-mark', 'aria-label': 'Favourite' }, ' ♥')),
       h('span', { class: 'sub' }, bits),
       h('span', { class: 'sub' }, gone ? (p.removedReason === 'closed' ? 'Shop closed' : p.removedReason === 'lapsed' ? 'No halal badge left' : 'Removed')
         : `${[p.certified && 'Halal certified', p.muslimOwned && 'Muslim-owned'].filter(Boolean).join(', ')}${p.status === 'confirmed' ? '' : ' · unconfirmed'}`)),
@@ -356,6 +356,13 @@ function renderPlace(p, posts) {
       h('p', null, p.address, p.unit && h('small', null, `Unit ${p.unit}`), state.here && h('small', null, `${far(metres(p))} from you`))),
     h('div', { class: 'row' },
       h('button', { class: 'btn primary grow', type: 'button', icon: I.go, onclick: () => goThere(p) }, 'Go there'),
+      h('button', { class: 'btn soft fav', type: 'button', 'aria-pressed': String(!!p.myFavourite),
+        'aria-label': p.myFavourite ? 'Remove from favourites' : 'Add to favourites',
+        onclick: () => act(p, async () => {
+          const fresh = await rpc('set_favourite', { place_id: p.id, favourite: !p.myFavourite });
+          toast(fresh.myFavourite ? 'Added to your favourites.' : 'Removed from your favourites.');
+          return fresh;
+        }) }, h('span', { 'aria-hidden': 'true' }, p.myFavourite ? '♥' : '♡')),
       h('button', { class: 'btn soft', type: 'button', icon: I.share, onclick: () => share(p) }, 'Share')),
     store.get('navApp') && h('button', { class: 'link small', type: 'button', onclick: () => pickNav(p) }, 'Use a different map app'),
     p.note && h('p', { class: 'note' }, p.note),
@@ -855,6 +862,8 @@ async function meView() {
   const { confirmAt, closeAt } = state.settings;
   const line = (e, t) => h('div', null, h('span', { 'aria-hidden': 'true' }, e), h('p', null, t));
   const box = h('div', null, h('p', { class: 'muted' }, 'Loading…'));
+  const favTitle = h('h2', { class: 'h2' }, 'My favourites');
+  const favBox = h('div', null, h('p', { class: 'muted' }, 'Loading…'));
   show(head(pr.name, account.user.email, { action: h('button', { class: 'mini', type: 'button', onclick: async () => { await logout(); closeSheet(); load(); toast('Logged out.'); } }, 'Log out') }),
     h('div', { class: 'scroll' },
       pr.role === 'admin' && h('a', { class: 'btn soft wide', href: '/admin' }, 'Admin: claims, bloggers, posts'),
@@ -865,9 +874,20 @@ async function meView() {
         line('✅', `${confirmAt} people confirm a badge, and the place is confirmed.`),
         line('🔄', `${confirmAt} people say something changed, and the map follows.`),
         line('🔒', `${closeAt} people say a shop closed, and it is taken down.`),
-        line('👍', 'Tap 👍 or 👍👍 to tell others it is worth the trip.')),
+        line('👍', 'Tap 👍 or 👍👍 to tell others it is worth the trip.'),
+        line('♥', 'Tap ♡ on a place to keep it in your favourites (up to 5).')),
+      favTitle, favBox,
       h('h2', { class: 'h2' }, 'My pins'), box));
   snap('full');
+  rpc('my_favourites').then((f) => {
+    const live = f.places.filter((p) => p.status !== 'removed').length;
+    favTitle.textContent = `My favourites (${live} of ${f.max})`;
+    favBox.replaceChildren(...(f.places.length ? f.places.map((p) => h('div', { class: 'fav-row' }, item(p),
+      h('button', { class: 'mini', type: 'button', 'aria-label': `Remove ${p.name} from favourites`, onclick: async () => {
+        try { await rpc('set_favourite', { place_id: p.id, favourite: false }); toast('Removed from your favourites.'); meView(); load(); } catch (e) { toast(e.message); }
+      } }, 'Remove')))
+      : [h('p', { class: 'muted' }, 'None yet. Tap ♡ on a place you love.')]));
+  }).catch((e) => favBox.replaceChildren(h('p', null, e.message)));
   try {
     const places = await rpc('my_places');
     box.replaceChildren(...(places.length ? places.map(item) : [h('p', { class: 'muted' }, 'None yet. Know a good spot? Pin it!')]));
