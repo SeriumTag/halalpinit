@@ -37,6 +37,12 @@
       <section id="placer" aria-label="Choose the location">
         <p class="placer-title">Move the map to the spot</p>
         <p id="placer-address" aria-live="polite"></p>
+        <div id="placer-matches" aria-live="polite" hidden></div>
+        <form id="placer-find" class="addr" role="search">
+          <input id="placer-q" class="in" type="search" placeholder="Type address or postal code" aria-label="Type address or postal code"
+            autocomplete="off" enterkeyhint="search" spellcheck="false" maxlength="200">
+          <button class="mini" type="submit">Find</button>
+        </form>
         <div class="row">
           <button id="placer-cancel" class="btn soft" type="button">Cancel</button>
           <button id="placer-ok" class="btn primary grow" type="button">Pin here</button>

@@ -552,8 +552,10 @@ function aim() {
   if (d.lat) { state.lockAddress = true; state.aimAddress = d.pinAddress || d.address; map.setView([d.lat, d.lng], Math.max(map.getZoom(), 17)); }
   else { state.lockAddress = false; state.aimAddress = ''; if (state.here && map.getZoom() < 16) map.setView(state.here, 18); }
   aimMoved();
+  clearPlacerFind();
 }
 function stopAim() {
+  clearPlacerFind();
   state.aiming = false;
   document.body.classList.remove('aiming');
   landmarks(false);
@@ -585,6 +587,55 @@ const lookUp = debounce(async () => {
   state.aimAddress = text;
   $('placer-address').textContent = text || 'You can type the address next.';
 }, 1000);
+
+/** Jumps the aiming map to a found address. */
+function aimAt(a) {
+  state.lockAddress = !/^[0-9]+$/.test(a.name); // a bare postal code is looked up properly instead
+  state.aimAddress = a.address;
+  map.setView([a.lat, a.lng], 18);
+  aimMoved();
+}
+
+// The address box in the "Move the map to the spot" card.
+let placerSeq = 0;
+function clearPlacerFind() {
+  placerSeq++;
+  $('placer-q').value = '';
+  $('placer-matches').replaceChildren();
+  $('placer-matches').hidden = true;
+}
+function placerNote(text) {
+  $('placer-matches').replaceChildren(h('p', { class: 'muted small' }, text));
+  $('placer-matches').hidden = false;
+}
+/** Looks up what was typed. With pickFirst (Enter or Find), jumps straight to the best match. */
+async function placerSearch(pickFirst) {
+  const q = $('placer-q').value.trim();
+  const mine = ++placerSeq;
+  if (q.length < 2) {
+    if (pickFirst) { $('placer-q').focus(); placerNote('Type the address or postal code first.'); }
+    else { $('placer-matches').hidden = true; }
+    return;
+  }
+  if (pickFirst) placerNote('Looking it up…');
+  const here = map.getCenter();
+  let list;
+  try { list = (await findAddresses(q, here)).slice(0, 5); } catch (e) { if (mine === placerSeq) placerNote(e.message); return; }
+  if (mine !== placerSeq || !state.aiming) return;
+  if (!list.length) return placerNote('Nothing found. Try the street name and block, or drag the map.');
+  if (pickFirst) return placerPick(list[0]);
+  $('placer-matches').replaceChildren(...list.map((a) =>
+    h('button', { class: 'result', type: 'button', onclick: () => placerPick(a) }, h('span', { icon: I.pin }),
+      h('span', null, h('b', null, a.name), h('small', null, `${a.address} · ${far(L.latLng(a.lat, a.lng).distanceTo(here))} away`)))));
+  $('placer-matches').hidden = false;
+}
+const placerType = debounce(() => placerSearch(false), 400);
+function placerPick(a) {
+  clearPlacerFind();
+  $('placer-q').blur();
+  aimAt(a);
+  placerNote('Drag the map to fine-tune, then tap Pin here.');
+}
 
 function aimDone() {
   if (map.getZoom() < 16) { map.setZoom(17); return; }
@@ -831,12 +882,15 @@ async function findAddresses(q, near) {
   const r = await fetch(`https://photon.komoot.io/api/?limit=6&lang=en&lat=${near.lat.toFixed(4)}&lon=${near.lng.toFixed(4)}&q=${encodeURIComponent(q)}`);
   if (!r.ok) throw new Error('Address search is not available right now.');
   const j = await r.json();
-  return (j.features || []).map((f) => {
+  // A bare number is a postal code: keep exact matches only, not look-alikes from other countries.
+  const code = /^[0-9]+$/.test(q.trim()) ? q.trim() : null;
+  const features = (j.features || []).filter((f) => !code || f.properties.name === code || f.properties.postcode === code);
+  return features.map((f) => {
     const p = f.properties;
     const street = [p.housenumber, p.street].filter(Boolean).join(' ');
     const parts = [...new Set([p.name, street, p.city || p.town || p.village, p.postcode, p.country].filter(Boolean))];
     return { name: parts[0] || q, address: parts.join(', '), lat: f.geometry.coordinates[1], lng: f.geometry.coordinates[0] };
-  });
+  }).filter((a, i, all) => all.findIndex((b) => b.address === a.address) === i); // same address twice is one choice
 }
 
 let searchSeq = 0;
@@ -863,10 +917,7 @@ function resetSearch() { searchSeq++; $('q').value = ''; $('q-clear').hidden = t
 function pickAddress(a) {
   resetSearch();
   if (state.aiming) {
-    state.lockAddress = !/^[0-9]+$/.test(a.name); // a bare postal code is looked up properly instead
-    state.aimAddress = a.address;
-    map.setView([a.lat, a.lng], 18);
-    aimMoved();
+    aimAt(a);
   } else {
     state.mode = 'area';
     $('near').setAttribute('aria-pressed', 'false');
@@ -964,6 +1015,9 @@ async function boot() {
   $('count').onclick = () => { leaveHash(); renderList(); };
   $('placer-cancel').onclick = () => { stopAim(); state.draft = null; closeSheet(); };
   $('placer-ok').onclick = aimDone;
+  $('placer-q').addEventListener('input', placerType);
+  $('placer-q').addEventListener('focus', () => setTimeout(() => $('placer').scrollIntoView({ block: 'nearest' }), 300));
+  $('placer-find').addEventListener('submit', (e) => { e.preventDefault(); placerSearch(true); });
   $('q').addEventListener('input', () => { $('q-clear').hidden = !$('q').value; search(); });
   $('q').addEventListener('focus', () => { if ($('q').value.trim().length > 1) search(); });
   $('q').addEventListener('keydown', (e) => {

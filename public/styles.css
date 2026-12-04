@@ -92,7 +92,12 @@ svg { display: block; }
 #aim .pin { transition: translate .15s; }
 #placer { display: none; position: absolute; z-index: 1200; left: 12px; right: 12px; bottom: calc(var(--dock) + var(--safe-b) + 12px); max-width: 460px; margin: auto; padding: 18px; border-radius: 24px; background: #fff; box-shadow: var(--shadow); }
 .placer-title { font-size: 19px; font-weight: 900; }
-#placer-address { min-height: 22px; margin: 2px 0 14px; color: var(--muted); font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#placer-find { margin-bottom: 12px; }
+#placer-find .in { min-height: 44px; padding-top: 8px; padding-bottom: 8px; }
+#placer-matches { max-height: 168px; overflow-y: auto; margin: -6px 0 8px; }
+#placer-matches .result { min-height: 48px; }
+#placer-matches p { margin: 0 2px 2px; }
+#placer-address { min-height: 22px; margin: 2px 0 12px; color: var(--muted); font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .aiming #aim, .aiming #placer { display: block; }
 .aiming #filters, .aiming #count { display: none; }
 .aiming .leaflet-marker-pane { opacity: .45; }
