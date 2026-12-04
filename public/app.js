@@ -5,7 +5,7 @@ import { TYPES, CERT_BODIES, levelName, navLinks, badgeText } from './shared.js'
 const RADIUS = 2000;
 const state = {
   kind: 'all', sort: 'near', mode: 'near', places: [], markers: new Map(), view: 'none', current: null,
-  here: null, settings: { confirmAt: 5, closeAt: 5 }, aiming: false, draft: null, aimAddress: '', lockAddress: false
+  here: null, settings: { confirmAt: 5, closeAt: 5 }, aiming: false, draft: null, flagDraft: null, aimAddress: '', lockAddress: false
 };
 let map, cluster, ring, gl = null;
 
@@ -35,7 +35,7 @@ const head = (title, sub, { back, action } = {}) => h('div', { class: 'head' },
   back && h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Back', icon: I.back, style: { 'margin-left': '-10px' }, onclick: back }),
   h('h1', null, title, sub && h('small', null, sub)), action);
 const close = () => h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Close', icon: I.x, onclick: closeSheet });
-function closeSheet() { leaveHash(); state.view = 'none'; state.current = null; mark(); if (wide()) renderList(); else snap('closed'); }
+function closeSheet() { clearFlagSpot(); leaveHash(); state.view = 'none'; state.current = null; mark(); if (wide()) renderList(); else snap('closed'); }
 
 /** Move the map so a spot sits in the part the sheet does not cover. */
 function focusOn(lat, lng, zoom = Math.max(map.getZoom(), 17)) {
@@ -265,10 +265,12 @@ function leaveHash() { if (location.hash) history.pushState(null, '', location.p
 async function openPlace(id) {
   if (state.aiming) stopAim();
   closeResults();
+  clearFlagSpot();
   try {
-    const [place, posts] = await Promise.all([rpc('place_detail', { place_id: id }), rpc('posts_for_place', { place_id: id })]);
+    const [place, posts, flags] = await Promise.all([rpc('place_detail', { place_id: id }), rpc('posts_for_place', { place_id: id }),
+      rpc('place_flags', { place_id: id }).catch(() => [])]);
     if (hashId() !== id) return;
-    renderPlace(place, posts);
+    renderPlace(place, posts, flags);
     snap('half');
     focusOn(place.lat, place.lng);
   } catch (e) {
@@ -308,7 +310,7 @@ function act(p, fn) {
   });
 }
 
-function renderPlace(p, posts) {
+function renderPlace(p, posts, flags = []) {
   const top = state.view === 'place' && state.current?.id === p.id ? $('panel').querySelector('.scroll')?.scrollTop : 0;
   state.view = 'place';
   state.current = p;
@@ -326,14 +328,21 @@ function renderPlace(p, posts) {
   if (p.certified && !p.certifiedConfirmed) pending.push(claimRow(p, 'certified', 'It is halal certified', p.certBody && p.certBody !== 'Other' ? `By ${p.certBody}` : null));
   if (p.muslimOwned && !p.muslimConfirmed) pending.push(claimRow(p, 'muslim_owned', 'It is Muslim-owned'));
 
-  const changes = h('details', { class: 'changes' }, h('summary', null, 'Has something changed?'),
-    h('p', { class: 'muted' }, `When ${confirmAt} people say the same thing, the map updates.`),
+  const flagBtn = (label, hint, fn) => h('button', { class: 'claim flag-opt', type: 'button', onclick: () => needLogin(fn) },
+    h('span', { class: 'tick', 'aria-hidden': 'true' }, '⚑'), h('span', { class: 'mid' }, h('b', null, label), hint && h('small', null, hint)));
+  const changes = h('details', { class: 'changes', id: 'flag-box' }, h('summary', null, 'Flag a problem'),
+    h('p', { class: 'muted' }, `Others check what you flag. When ${confirmAt} people say the same thing, the map updates.`),
+    h('p', { class: 'label' }, 'Wrong details'),
+    flagBtn('The address or location is wrong', 'Or it moved. Move the pin, fix the address, level or unit', () => flagLocation(p)),
+    flagBtn('The name is wrong', null, () => flagName(p)),
+    flagBtn('Something else', 'Tell us in your own words', () => flagOther(p)),
+    h('p', { class: 'label' }, 'Halal status'),
     !p.certified && claimRow(p, 'certified', 'It is now halal certified'),
     !p.muslimOwned && claimRow(p, 'muslim_owned', 'It is now Muslim-owned'),
     h('p', { class: 'label' }, 'Not halal anymore'),
-    p.certified && claimRow(p, 'lost_certified', 'It lost its halal certificate'),
+    p.certified && claimRow(p, 'lost_certified', 'It lost its halal certificate', 'No certificate any more'),
     p.muslimOwned && claimRow(p, 'lost_muslim_owned', 'It is no longer Muslim-owned'),
-    claimRow(p, 'not_halal', 'Neither applies any more', 'Takes it off the map'),
+    claimRow(p, 'not_halal', 'It is not halal at all any more', 'Not certified and not Muslim-owned. Takes it off the map'),
     h('div', { class: 'closed' },
       h('p', null, p.closedNet ? `${p.closedNet} of ${closeAt} say it has closed` : 'Has it closed for good?'),
       h('div', { class: 'row' },
@@ -364,12 +373,17 @@ function renderPlace(p, posts) {
           return fresh;
         }) }, h('span', { 'aria-hidden': 'true' }, p.myFavourite ? '♥' : '♡')),
       h('button', { class: 'btn soft', type: 'button', icon: I.share, onclick: () => share(p) }, 'Share')),
+    h('button', { class: 'link small flag-link', type: 'button', onclick: () => { changes.open = true; changes.scrollIntoView({ behavior: 'smooth', block: 'start' }); } },
+      h('span', { 'aria-hidden': 'true' }, '⚑ '), flags.length ? `Flag a problem · ${count(flags.length, 'flag')} to check` : 'Flag a problem'),
     store.get('navApp') && h('button', { class: 'link small', type: 'button', onclick: () => pickNav(p) }, 'Use a different map app'),
     p.note && h('p', { class: 'note' }, p.note),
     h('section', null, h('h2', { class: 'h2' }, 'Worth it?'),
       h('div', { class: 'worths' }, worthBtn(1, "I'd come back", p.worth.one), worthBtn(2, 'Must try', p.worth.two))),
     pending.length > 0 && h('section', null, h('h2', { class: 'h2' }, 'Can you confirm?'),
       h('p', { class: 'muted' }, `Needs ${confirmAt} people. Only confirm what you know.`), pending),
+    flags.length > 0 && h('section', null, h('h2', { class: 'h2' }, 'Flags to check'),
+      h('p', { class: 'muted' }, `Compare what the map shows now with the suggestion. Needs ${confirmAt} people. Only answer what you know.`),
+      flags.map((f) => flagCard(p, f))),
     h('section', null, h('h2', { class: 'h2' }, 'From food bloggers'),
       posts.length ? posts.map((x) => h('a', { class: 'post', href: `/blog/${encodeURIComponent(x.slug)}` }, h('b', null, x.title), h('small', null, `by ${x.penName}`), h('span', null, x.excerpt)))
         : h('p', { class: 'muted' }, 'No posts yet.'),
@@ -536,9 +550,157 @@ function postForm(p) {
   snap('full');
 }
 
+// ---------- flags ----------
+const FLAG_TITLE = { location: 'Address or location', name: 'Name', other: 'Something else' };
+const whereText = (x) => [x.address, levelName(x.level), x.unit && `Unit ${x.unit}`].filter(Boolean).join(' · ');
+let flagLayer = null;
+function clearFlagSpot() { if (flagLayer) { flagLayer.remove(); flagLayer = null; } }
+/** Shows where the pin is now and where the flag says it should be. */
+function showFlagSpot(f) {
+  clearFlagSpot();
+  const a = [f.before.lat, f.before.lng], b = [f.after.lat, f.after.lng];
+  const tag = (text, cls) => L.divIcon({ className: '', html: `<div class="flag-spot ${cls}">${text}</div>`, iconSize: [96, 28], iconAnchor: [48, 34] });
+  flagLayer = L.layerGroup([
+    L.polyline([a, b], { color: '#e0663a', weight: 3, dashArray: '6 6' }),
+    L.marker(a, { icon: tag('Now', 'now'), interactive: false }), L.marker(b, { icon: tag('Suggested', 'new'), interactive: false })
+  ]).addTo(map);
+  map.fitBounds(L.latLngBounds([a, b]), { maxZoom: 18, paddingTopLeft: [60, 120], paddingBottomRight: [60, wide() ? 60 : innerHeight * 0.5] });
+}
+
+function flagCard(p, f) {
+  const { confirmAt } = state.settings;
+  const cmp = (label, cls, ...kids) => h('div', { class: `cmp ${cls}` }, h('small', null, label), h('p', null, ...kids));
+  let rows;
+  if (f.kind === 'location') {
+    const gap = L.latLng(f.before.lat, f.before.lng).distanceTo([f.after.lat, f.after.lng]);
+    rows = [cmp('Now', 'now', whereText(f.before)),
+      cmp('Suggested', 'new', whereText(f.after), gap >= 5 && h('small', null, `Pin moves ${far(gap)}`)),
+      gap >= 5 && h('button', { class: 'mini', type: 'button', icon: I.pin, onclick: () => showFlagSpot(f) }, 'Show on map')];
+  } else if (f.kind === 'name') {
+    rows = [cmp('Now', 'now', f.before.name), cmp('Suggested', 'new', f.after.name)];
+  } else {
+    rows = [cmp('What they say', 'new', f.after.note)];
+  }
+  const answer = (agree) => needLogin(async () => {
+    try {
+      const list = await rpc('vote_flag', { flag_id: f.id, agree: f.myVote === (agree ? 1 : -1) ? null : agree });
+      if (!list.some((x) => x.id === f.id)) {
+        if (!agree) toast('Thanks! The flag was dropped.');
+        else if (f.kind === 'other') toast('Confirmed. An admin will look into it.');
+        else { celebrate(); toast('Confirmed by the community. The place is updated!'); }
+      }
+      await openPlace(p.id);
+      load();
+    } catch (e) { toast(e.message); if (e.hint === 'gone') { closeSheet(); load(); } }
+  });
+  const takeBack = async () => {
+    try { await rpc('withdraw_flag', { flag_id: f.id }); toast('Flag taken back.'); openPlace(p.id); } catch (e) { toast(e.message); }
+  };
+  return h('div', { class: 'flag-card' },
+    h('h3', null, h('span', { 'aria-hidden': 'true' }, '⚑ '), FLAG_TITLE[f.kind]),
+    ...rows,
+    h('p', { class: 'muted small' }, `Flagged by ${f.by || 'someone'} · ${new Date(f.createdAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}`),
+    f.mine
+      ? h('div', { class: 'row' }, h('p', { class: 'muted small grow' }, `You flagged this. ${f.yes} of ${confirmAt} agree so far.`),
+        h('button', { class: 'mini', type: 'button', onclick: takeBack }, 'Take back'))
+      : h('div', { class: 'row votes' },
+        h('button', { class: 'btn soft grow yes', type: 'button', 'aria-pressed': String(f.myVote === 1), onclick: () => answer(true) },
+          "Yes, that's right", h('b', null, `${Math.min(f.yes, confirmAt)}/${confirmAt}`)),
+        h('button', { class: 'btn soft grow no', type: 'button', 'aria-pressed': String(f.myVote === -1), onclick: () => answer(false) },
+          "No, it's wrong", h('b', null, `${Math.min(f.no, confirmAt)}/${confirmAt}`))));
+}
+
+/** Sends a flag from one of the flag forms. */
+function sendFlag(form, submit, fields, p, kind, after) {
+  return async (e) => {
+    e.preventDefault(); clearErrors(form); submit.disabled = true;
+    try {
+      const list = await rpc('create_flag', { place_id: p.id, kind, after: after() });
+      state.flagDraft = null;
+      if (list.some((x) => x.mine && x.kind === kind)) toast(`Flag sent. When ${state.settings.confirmAt} people agree, the place is updated.`);
+      else { celebrate(); toast('Thanks! The place is updated.'); }
+      go(p.id);
+      load();
+    } catch (err) {
+      submit.disabled = false;
+      if (err.hint === 'gone') { toast(err.message); state.flagDraft = null; closeSheet(); load(); return; }
+      showError(fields, err);
+    }
+  };
+}
+const flagHint = () => h('p', { class: 'muted small' }, `Others will compare it with what the map shows now. When ${state.settings.confirmAt} people (you included) agree, the place is updated.`);
+const flagBack = (p) => () => { state.flagDraft = null; go(p.id); };
+
+function flagName(p) {
+  state.view = 'form';
+  const fields = {};
+  const name = h('input', { class: 'in', type: 'text', value: p.name, maxlength: 80, autocomplete: 'off' });
+  const submit = h('button', { class: 'btn primary wide', type: 'submit' }, 'Send flag');
+  const form = h('form', { class: 'form', novalidate: true },
+    h('div', { class: 'cmp now' }, h('small', null, 'Now'), h('p', null, p.name)),
+    formField(fields, 'name', 'The right name', name), flagHint(), submit);
+  form.addEventListener('submit', sendFlag(form, submit, fields, p, 'name', () => ({ name: name.value })));
+  show(head('The name is wrong', p.name, { back: flagBack(p) }), h('div', { class: 'scroll' }, form));
+  snap('full');
+  name.focus();
+}
+
+function flagOther(p) {
+  state.view = 'form';
+  const fields = {};
+  const note = h('textarea', { class: 'in', rows: 5, maxlength: 500,
+    placeholder: 'For example: the halal certificate on the wall ran out in March. Or: they started selling beer.' });
+  const submit = h('button', { class: 'btn primary wide', type: 'submit' }, 'Send flag');
+  const form = h('form', { class: 'form', novalidate: true },
+    formField(fields, 'note', 'What is wrong?', note),
+    h('p', { class: 'muted small' }, `Others will say if they agree. When ${state.settings.confirmAt} people (you included) do, we look into it and fix the place.`),
+    submit);
+  form.addEventListener('submit', sendFlag(form, submit, fields, p, 'other', () => ({ note: note.value })));
+  show(head('Something else', p.name, { back: flagBack(p) }), h('div', { class: 'scroll' }, form));
+  snap('full');
+}
+
+function flagLocation(p) {
+  if (state.flagDraft?.p.id !== p.id) {
+    state.flagDraft = { p, d: { lat: p.lat, lng: p.lng, address: p.address, pinAddress: p.address, level: p.level, unit: p.unit } };
+  }
+  renderFlagLocation();
+}
+function renderFlagLocation() {
+  const { p, d } = state.flagDraft;
+  state.view = 'form';
+  const fields = {};
+  const out = h('output', { 'aria-live': 'polite' });
+  const showLevel = () => { out.textContent = levelName(d.level).replace('Basement ', 'B'); };
+  const step = (n) => { d.level = Math.max(-9, Math.min(120, d.level + n)); showLevel(); };
+  const stepper = h('div', { class: 'step' },
+    h('button', { type: 'button', 'aria-label': 'Level down', icon: I.minus, onclick: () => step(-1) }), out,
+    h('button', { type: 'button', 'aria-label': 'Level up', icon: I.plus, onclick: () => step(1) }));
+  showLevel();
+  const gap = L.latLng(p.lat, p.lng).distanceTo([d.lat, d.lng]);
+  const pinRow = h('div', { class: 'pinrow' },
+    h('span', { class: 'pinicon', icon: I.pin }),
+    h('span', { class: 'mid' }, h('small', null, gap >= 5 ? `Pin moved ${far(gap)}` : 'Pin is where the map has it'), h('b', null, d.pinAddress || `${d.lat.toFixed(5)}, ${d.lng.toFixed(5)}`)),
+    h('button', { class: 'mini', type: 'button', onclick: aim }, 'Move pin'));
+  const addr = h('input', { class: 'in', type: 'text', value: d.address, maxlength: 200, autocomplete: 'off', oninput: (e) => { d.address = e.target.value; } });
+  const unit = h('input', { class: 'in', type: 'text', value: d.unit, maxlength: 16, placeholder: '#02-14', autocomplete: 'off', oninput: (e) => { d.unit = e.target.value; } });
+  const submit = h('button', { class: 'btn primary wide', type: 'submit' }, 'Send flag');
+  const form = h('form', { class: 'form', novalidate: true },
+    h('div', { class: 'cmp now' }, h('small', null, 'The map shows now'), h('p', null, whereText(p))),
+    formField(fields, 'location', 'Where it really is', pinRow),
+    formField(fields, 'address', 'Address', addr),
+    h('div', { class: 'two' }, formField(fields, 'level', 'Level', stepper), formField(fields, 'unit', 'Unit', unit, '(optional)')),
+    flagHint(), submit);
+  form.addEventListener('submit', sendFlag(form, submit, fields, p, 'location',
+    () => ({ lat: d.lat, lng: d.lng, address: d.address, level: d.level, unit: d.unit })));
+  show(head('Address or location is wrong', p.name, { back: flagBack(p) }), h('div', { class: 'scroll' }, form));
+  snap('full');
+}
+
 // ---------- pinning ----------
 function startPin() {
   needLogin(() => {
+    state.flagDraft = null;
     state.draft = { name: '', level: 1, unit: '', address: '', type: '', certified: false, muslimOwned: false, certBody: '', note: '', dineIn: false, confident: false };
     aim();
   });
@@ -554,7 +716,7 @@ function aim() {
   $('q').placeholder = 'Find the address or postal code';
   if (!wide()) snap('closed');
   else show(head('Where is it?', 'Move the map, or search the address'));
-  const d = state.draft;
+  const d = state.flagDraft?.d || state.draft;
   // Coming back from the form: show where the pin really is, not whatever was typed in the Address box.
   if (d.lat) { state.lockAddress = true; state.aimAddress = d.pinAddress || d.address; map.setView([d.lat, d.lng], Math.max(map.getZoom(), 17)); }
   else { state.lockAddress = false; state.aimAddress = ''; if (state.here && map.getZoom() < 16) map.setView(state.here, 18); }
@@ -647,7 +809,7 @@ function placerPick(a) {
 function aimDone() {
   if (map.getZoom() < 16) { map.setZoom(17); return; }
   const c = map.getCenter();
-  const d = state.draft;
+  const d = state.flagDraft?.d || state.draft;
   const moved = d.lat !== c.lat || d.lng !== c.lng;
   d.lat = c.lat;
   d.lng = c.lng;
@@ -657,7 +819,7 @@ function aimDone() {
   if (moved || d.pinAddress === undefined) { d.pinAddress = moved ? d.address : state.aimAddress || d.address; d.keepPin = false; }
   stopAim();
   closeResults();
-  renderForm();
+  if (state.flagDraft) renderFlagLocation(); else renderForm();
 }
 
 function renderForm() {
@@ -1037,7 +1199,7 @@ async function boot() {
   rpc('get_settings').then((s) => { state.settings = s; }).catch(() => {});
 
   $('count').onclick = () => { leaveHash(); renderList(); };
-  $('placer-cancel').onclick = () => { stopAim(); state.draft = null; closeSheet(); };
+  $('placer-cancel').onclick = () => { stopAim(); if (state.flagDraft) { renderFlagLocation(); return; } state.draft = null; closeSheet(); };
   $('placer-ok').onclick = aimDone;
   $('placer-q').addEventListener('input', placerType);
   $('placer-q').addEventListener('focus', () => setTimeout(() => $('placer').scrollIntoView({ block: 'nearest' }), 300));

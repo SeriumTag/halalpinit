@@ -15,8 +15,8 @@ async function render() {
     root.replaceChildren(h('div', { class: 'box' }, h('h3', null, 'Admins only'), h('p', null, 'This account is not an admin.'), h('a', { href: '/' }, 'Back to the map')));
     return;
   }
-  let q;
-  try { q = await rpc('admin_queue'); } catch (e) { root.replaceChildren(h('p', null, e.message)); return; }
+  let q, fl;
+  try { [q, fl] = await Promise.all([rpc('admin_queue'), rpc('admin_flags')]); } catch (e) { root.replaceChildren(h('p', null, e.message)); return; }
   const pendingBloggers = q.bloggers.filter((b) => b.status === 'pending');
   const tabBtn = (id, label) => h('button', { class: 'chip', type: 'button', 'aria-pressed': String(tab === id), onclick: () => { tab = id; render(); } }, label);
   const decide = (fn, args, msg) => async () => {
@@ -47,6 +47,8 @@ async function render() {
       : [h('p', { class: 'muted' }, 'No blogger applications yet.')];
   } else if (tab === 'muis') {
     list = [muisBox()];
+  } else if (tab === 'flags') {
+    list = flagsList(fl, decide);
   } else {
     list = q.posts.length ? q.posts.map((p) => h('div', { class: 'box' },
       h('h3', null, p.title, ' ', p.hidden && h('span', { class: 'pill hidden' }, 'hidden')),
@@ -61,8 +63,45 @@ async function render() {
     h('div', { class: 'top' }, h('img', { src: '/icon.svg', width: 36, height: 36, alt: '' }), h('h1', null, 'Admin'),
       h('a', { class: 'mini', href: '/', style: { 'text-decoration': 'none', display: 'inline-grid', 'place-items': 'center' } }, 'Map'),
       h('button', { class: 'mini', type: 'button', onclick: logout }, 'Log out')),
-    h('div', { class: 'tabs' }, tabBtn('claims', `Owner claims (${q.claims.length})`), tabBtn('bloggers', `Bloggers (${pendingBloggers.length} new)`), tabBtn('posts', 'Posts'), tabBtn('muis', 'MUIS list')),
+    h('div', { class: 'tabs' }, tabBtn('claims', `Owner claims (${q.claims.length})`), tabBtn('bloggers', `Bloggers (${pendingBloggers.length} new)`), tabBtn('flags', `Flags (${fl.waiting.length} to act on)`), tabBtn('posts', 'Posts'), tabBtn('muis', 'MUIS list')),
     ...list);
+}
+
+// ---------- flags ----------
+const KIND = { location: 'Address or location', name: 'Name', other: 'Something else' };
+const where = (x) => [x.address, x.level < 0 ? `Basement ${-x.level}` : x.level === 0 ? 'Ground floor' : `Level ${x.level}`, x.unit && `Unit ${x.unit}`].filter(Boolean).join(' · ');
+function flagBody(f) {
+  if (f.kind === 'location') {
+    const map = `https://www.openstreetmap.org/?mlat=${f.after.lat}&mlon=${f.after.lng}#map=19/${f.after.lat}/${f.after.lng}`;
+    return [h('p', null, h('b', null, 'Now: '), where(f.before)), h('p', null, h('b', null, 'Suggested: '), where(f.after), ' ',
+      h('a', { href: map, target: '_blank', rel: 'noopener' }, 'see spot'))];
+  }
+  if (f.kind === 'name') return [h('p', null, h('b', null, 'Now: '), f.before.name), h('p', null, h('b', null, 'Suggested: '), f.after.name)];
+  return [h('p', { style: { 'white-space': 'pre-line' } }, f.after.note)];
+}
+function flagsList(fl, decide) {
+  const card = (f, waiting) => h('div', { class: 'box' },
+    h('h3', null, f.placeName, ' ', h('span', { class: 'pill' }, KIND[f.kind])),
+    ...flagBody(f),
+    h('p', { class: 'muted small' }, `By ${f.by || 'someone'} · ${when(f.createdAt)} · ${f.yes} yes, ${f.no} no`),
+    h('div', { class: 'row' },
+      waiting
+        ? h('button', { class: 'btn primary', type: 'button', onclick: decide('admin_decide_flag', { flag_id: f.id, approve: true }, 'Marked as done.') }, 'Done, I fixed it')
+        : h('button', { class: 'btn primary', type: 'button', onclick: decide('admin_decide_flag', { flag_id: f.id, approve: true }, f.kind === 'other' ? 'Marked as done.' : 'Change applied.') },
+          f.kind === 'other' ? 'Done, I fixed it' : 'Apply now'),
+      h('button', { class: 'btn soft', type: 'button', onclick: decide('admin_decide_flag', { flag_id: f.id, approve: false }, 'Flag dropped.') }, 'Drop'),
+      f.kind === 'other' && f.placeStatus !== 'removed' && h('button', { class: 'btn soft', type: 'button', onclick: () => {
+        if (confirm(`Take ${f.placeName} off the map?`)) decide('admin_remove_place', { place_id: f.placeId }, 'Taken off the map.')();
+      } }, 'Take place off the map'),
+      h('a', { class: 'btn soft', href: `/food/${encodeURIComponent(f.placeSlug)}`, target: '_blank', rel: 'noopener' }, 'View place')));
+  return [
+    h('h3', null, 'Confirmed by the community, waiting for you'),
+    h('p', { class: 'muted' }, '"Something else" flags that enough people agreed with. Check it (for example by calling the shop). Then take the place off the map, or mark the flag done once it is sorted, or drop it.'),
+    ...(fl.waiting.length ? fl.waiting.map((f) => card(f, true)) : [h('p', { class: 'muted' }, 'Nothing waiting.')]),
+    h('h3', null, 'Still being checked by the community'),
+    h('p', { class: 'muted' }, 'You can apply or drop any of these straight away.'),
+    ...(fl.open.length ? fl.open.map((f) => card(f, false)) : [h('p', { class: 'muted' }, 'No open flags.')])
+  ];
 }
 
 // ---------- MUIS list ----------

@@ -245,3 +245,164 @@ test('local auth stand-in: sign up, code, login', async () => {
   const uid = sb.uidFrom(`Bearer ${r.body.access_token}`);
   assert.equal((await ok('my_profile', {}, uid)).name, 'Fresh');
 });
+
+test('MUIS sync: admins only; adds, links, keeps, and drops certificates', async () => {
+  const at = (i) => ({ lat: 1.40 + i * 0.001, lng: 103.70 });
+  const item = (i, o = {}) => ({ cert: `EEBN${i}`, name: `Muis Place ${i}`, address: `${i} Muis Road 600000`, unit: '#01-01', level: 1, type: 'restaurant', ...at(i), ...o });
+  assert.match((await bad('admin_muis_begin', {}, U[0])).message, /Admins only/);
+  assert.match((await bad('admin_muis_import', { items: [item(1)] }, U[0])).message, /Admins only/);
+  assert.equal((await bad('admin_muis_begin', {})).code, '42501');
+
+  // A community pin of the same place gets the badge instead of a second pin; one the community removed stays off.
+  const mine = await pin({ name: 'Muis Place 2 Restaurant', certified: false, muslimOwned: true, ...at(2) });
+  const gone = await pin({ name: 'Muis Place 3', ...at(3) });
+  await vote(gone, 'not_halal', U.slice(0, 5));
+
+  let b = await ok('admin_muis_begin', {}, admin);
+  const many = Array.from({ length: 10 }, (_, k) => item(10 + k));
+  const first = [1, 2, 3, 6, 7, 8, 9].map((i) => item(i)).concat(many);
+  let r = await ok('admin_muis_import', { items: [...first, item(4, { lat: 40 }), item(5, { type: 'factory' })] }, admin);
+  assert.deepEqual(r, { added: 15, linked: 1, kept: 0, skipped: 3 });
+  assert.equal((await ok('admin_muis_finish', { started: b.started }, admin)).dropped, 0);
+  const added = (await ok('search_places', { q: 'Muis Place 1' })).find((p) => p.name === 'Muis Place 1');
+  assert.equal(added.status, 'confirmed');
+  assert.ok(added.certified && added.certifiedConfirmed && added.muis && added.by === null);
+  assert.equal(added.certBody, 'MUIS');
+  const linked = await ok('place_detail', { place_id: mine.id });
+  assert.ok(linked.certified && linked.certifiedConfirmed && linked.muslimOwned && linked.muis);
+  assert.ok(!(await ok('search_places', { q: 'Muis Place 3' })).some((p) => p.name === 'Muis Place 3'));
+
+  // A short list removes nothing.
+  b = await ok('admin_muis_begin', {}, admin);
+  assert.equal(b.onMap, 16);
+  assert.ok(b.known.includes('EEBN1'));
+  assert.equal((await ok('admin_muis_import', { items: [{ cert: 'EEBN1' }] }, admin)).kept, 1, 'a known certificate needs no location');
+  assert.match((await bad('admin_muis_finish', { started: b.started }, admin)).message, /Only 1 of the 16/);
+
+  // Place 2's certificate is gone: it loses the badge and stays as Muslim-owned. Place 9's is gone: it leaves the map.
+  b = await ok('admin_muis_begin', {}, admin);
+  r = await ok('admin_muis_import', { items: [1, 6, 7, 8].map((i) => item(i)).concat(many, item(9, { cert: 'EEBN9-renewed' })) }, admin);
+  assert.deepEqual(r, { added: 1, linked: 0, kept: 14, skipped: 0 });
+  assert.equal((await ok('admin_muis_finish', { started: b.started }, admin)).dropped, 2);
+  const after = await ok('place_detail', { place_id: mine.id });
+  assert.ok(!after.certified && after.muslimOwned && !after.muis);
+  assert.notEqual(after.status, 'removed');
+  const nines = (await ok('search_places', { q: 'Muis Place 9' })).filter((p) => p.name === 'Muis Place 9');
+  assert.equal(nines.length, 1, 'the renewed certificate is one place on the map');
+});
+
+test('favourites: up to 5 live places each, private, and guests cannot', async () => {
+  const fan = U[7];
+  const spots = [];
+  for (let i = 0; i < 6; i++) spots.push(await pin({}, U[1]));
+  assert.equal((await bad('set_favourite', { place_id: spots[0].id, favourite: true })).code, '42501');
+  for (const s of spots.slice(0, 5)) assert.equal((await ok('set_favourite', { place_id: s.id, favourite: true }, fan)).myFavourite, true);
+  assert.equal((await ok('set_favourite', { place_id: spots[0].id, favourite: true }, fan)).myFavourite, true, 'again is fine');
+  assert.equal((await bad('set_favourite', { place_id: spots[5].id, favourite: true }, fan)).hint, 'full');
+  assert.equal((await ok('place_detail', { place_id: spots[0].id }, fan)).myFavourite, true);
+  assert.equal((await ok('place_detail', { place_id: spots[0].id }, U[2])).myFavourite, false, 'only your own');
+  let mine = await ok('my_favourites', {}, fan);
+  assert.equal(mine.max, 5);
+  assert.deepEqual(mine.places.map((p) => p.id), spots.slice(0, 5).map((s) => s.id));
+
+  // Removing one frees a slot; a place that leaves the map stops counting.
+  await ok('set_favourite', { place_id: spots[1].id, favourite: false }, fan);
+  await ok('set_favourite', { place_id: spots[5].id, favourite: true }, fan);
+  await ok('delete_place', { place_id: spots[2].id }, U[1]);
+  const extra = await pin({}, U[1]);
+  assert.equal((await ok('set_favourite', { place_id: extra.id, favourite: true }, fan)).myFavourite, true);
+  mine = await ok('my_favourites', {}, fan);
+  assert.equal(mine.places.length, 6);
+  assert.equal(mine.places.at(-1).status, 'removed', 'gone places are listed last');
+  assert.equal((await bad('set_favourite', { place_id: spots[2].id, favourite: true }, U[3])).hint, 'gone');
+});
+
+test('flags: others check the suggestion against what the map shows; 5 yes applies, 5 no drops', async () => {
+  const p = await pin({ name: 'Flag Cafe', address: '1 Old Road', level: 2, unit: '02-01' }, U[2]);
+  const moved = { lat: p.lat + 0.001, lng: p.lng, address: '9 New Road', level: 1, unit: '01-05' };
+  assert.equal((await bad('create_flag', { place_id: p.id, kind: 'location', after: moved })).code, '42501');
+  assert.equal((await ok('place_flags', { place_id: p.id })).length, 0, 'guests can read flags');
+  for (const [after, field] of [
+    [{ ...moved, lat: 'x' }, 'location'], [{ ...moved, lat: p.lat + 1 }, 'location'], [{ ...moved, address: '' }, 'address'],
+    [{ ...moved, level: 200 }, 'level'], [{ ...moved, unit: 'x'.repeat(20) }, 'unit'],
+    [{ lat: p.lat, lng: p.lng, address: '1 Old Road', level: 2, unit: '02-01' }, 'location']
+  ]) assert.equal((await bad('create_flag', { place_id: p.id, kind: 'location', after }, U[3])).hint, field, JSON.stringify(after));
+
+  let flags = await ok('create_flag', { place_id: p.id, kind: 'location', after: moved }, U[3]);
+  assert.equal(flags.length, 1);
+  const f = flags[0];
+  assert.deepEqual([f.kind, f.yes, f.no, f.mine, f.before.address, f.after.address], ['location', 1, 0, true, '1 Old Road', '9 New Road']);
+  assert.ok(await bad('create_flag', { place_id: p.id, kind: 'location', after: moved }, U[3]), 'one open flag per kind');
+  assert.ok(await bad('vote_flag', { flag_id: f.id, agree: false }, U[3]), 'cannot vote on your own');
+  // A second suggestion for the same thing, which becomes outdated when the first is applied.
+  const other = (await ok('create_flag', { place_id: p.id, kind: 'location', after: { ...moved, address: '7 Other Road' } }, U[4])).find((x) => x.mine);
+
+  // Changing one's mind and taking it back both work.
+  flags = await ok('vote_flag', { flag_id: f.id, agree: false }, U[0]);
+  assert.deepEqual([flags.find((x) => x.id === f.id).no, flags.find((x) => x.id === f.id).myVote], [1, -1]);
+  await ok('vote_flag', { flag_id: f.id, agree: null }, U[0]);
+  for (const u of [U[0], U[1], U[5]]) await ok('vote_flag', { flag_id: f.id, agree: true }, u);
+  let d = await ok('place_detail', { place_id: p.id });
+  assert.equal(d.address, '1 Old Road', '4 yes is not enough');
+  flags = await ok('vote_flag', { flag_id: f.id, agree: true }, U[6]);
+  assert.equal(flags.length, 0, 'applied, and the other suggestion is outdated');
+  d = await ok('place_detail', { place_id: p.id });
+  assert.deepEqual([d.address, d.level, d.unit, d.lat], ['9 New Road', 1, '01-05', moved.lat]);
+  assert.ok(await bad('vote_flag', { flag_id: other.id, agree: true }, U[0]));
+
+  // Name: 5 no drops it.
+  const nf = (await ok('create_flag', { place_id: p.id, kind: 'name', after: { name: 'Flag Kafe' } }, U[3]))[0];
+  assert.equal((await bad('create_flag', { place_id: p.id, kind: 'name', after: { name: 'Flag Cafe' } }, U[4])).hint, 'name');
+  for (const u of U.slice(4, 8)) await ok('vote_flag', { flag_id: nf.id, agree: false }, u);
+  assert.equal((await ok('place_flags', { place_id: p.id })).length, 1);
+  await ok('vote_flag', { flag_id: nf.id, agree: false }, U[0]);
+  assert.equal((await ok('place_flags', { place_id: p.id })).length, 0);
+  assert.equal((await ok('place_detail', { place_id: p.id })).name, 'Flag Cafe');
+
+  // Withdraw.
+  const wf = (await ok('create_flag', { place_id: p.id, kind: 'name', after: { name: 'Flag Coffee' } }, U[3]))[0];
+  assert.ok(await bad('withdraw_flag', { flag_id: wf.id }, U[4]));
+  assert.equal((await ok('withdraw_flag', { flag_id: wf.id }, U[3])).length, 0);
+});
+
+test('flags: "something else" goes to the admin once confirmed; owners and admins decide at once', async () => {
+  const p = await pin({ name: 'Note Diner', certified: false, muslimOwned: true }, U[2]);
+  assert.equal((await bad('create_flag', { place_id: p.id, kind: 'other', after: { note: 'bad' } }, U[3])).hint, 'note');
+  const of = (await ok('create_flag', { place_id: p.id, kind: 'other', after: { note: 'They now sell beer at the counter.' } }, U[3]))[0];
+  assert.ok(await bad('admin_flags', {}, U[3]));
+  for (const u of U.slice(4, 8)) await ok('vote_flag', { flag_id: of.id, agree: true }, u);
+  let q = await ok('admin_flags', {}, admin);
+  const w = q.waiting.find((x) => x.id === of.id);
+  assert.deepEqual([w.after.note, w.placeName, w.yes], ['They now sell beer at the counter.', 'Note Diner', 5]);
+  await ok('admin_decide_flag', { flag_id: of.id, approve: true }, admin);
+  q = await ok('admin_flags', {}, admin);
+  assert.ok(!q.waiting.some((x) => x.id === of.id));
+
+  // An admin's own answer settles an open flag.
+  const nf = (await ok('create_flag', { place_id: p.id, kind: 'name', after: { name: 'Note Bistro' } }, U[3]))[0];
+  assert.ok((await ok('admin_flags', {}, admin)).open.some((x) => x.id === nf.id));
+  await ok('vote_flag', { flag_id: nf.id, agree: true }, admin);
+  assert.equal((await ok('place_detail', { place_id: p.id })).name, 'Note Bistro');
+
+  // The confirmed owner's flag applies straight away.
+  await ok('submit_owner_claim', { place_id: p.id, note: 'This is my family restaurant.', phone: '+65 9000 0000' }, U[6]);
+  const claim = (await ok('admin_queue', {}, admin)).claims.find((c) => c.placeId === p.id);
+  await ok('admin_decide_claim', { claim_id: claim.id, approve: true }, admin);
+  const flags = await ok('create_flag', { place_id: p.id, kind: 'location', after: { lat: p.lat, lng: p.lng, address: p.address, level: 4, unit: '' } }, U[6]);
+  assert.equal(flags.length, 0);
+  assert.equal((await ok('place_detail', { place_id: p.id })).level, 4);
+
+  // Daily limit.
+  await sb.db.query('update settings set flags_per_day = 0');
+  assert.match((await bad('create_flag', { place_id: p.id, kind: 'name', after: { name: 'Note Place' } }, U[3])).message, /enough flags/);
+  await sb.db.query('update settings set flags_per_day = 10');
+});
+
+test('flags: an admin can take a flagged place off the map', async () => {
+  const p = await pin({ name: 'Beer Corner' }, U[2]);
+  await ok('create_flag', { place_id: p.id, kind: 'other', after: { note: 'They serve beer now, saw it today.' } }, U[3]);
+  assert.ok(await bad('admin_remove_place', { place_id: p.id }, U[3]));
+  await ok('admin_remove_place', { place_id: p.id }, admin);
+  assert.equal((await bad('place_detail', { place_id: p.id })).hint, 'gone');
+  assert.ok(!(await ok('admin_flags', {}, admin)).open.some((x) => x.placeId === p.id));
+});

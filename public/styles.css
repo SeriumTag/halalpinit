@@ -324,3 +324,26 @@ form.local { margin-top: 18px; padding-top: 16px; border-top: 1px dashed var(--l
 .fav-row { display: flex; align-items: center; gap: 8px; }
 .fav-row .item { flex: 1; min-width: 0; }
 .fav-row .mini { flex: none; }
+
+/* flags */
+.flag-link { color: var(--muted); }
+.claim.flag-opt .tick { color: var(--melon); border-color: var(--melon-soft); background: var(--melon-soft); font-size: 15px; }
+.flag-card { display: grid; gap: 8px; padding: 14px; margin-top: 10px; border-radius: 16px; border: 2px solid var(--line); }
+.flag-card h3 { font-size: 16px; font-weight: 900; }
+.flag-card h3 span { color: var(--melon); }
+.flag-card > .mini { justify-self: start; display: inline-flex; align-items: center; gap: 6px; }
+.flag-card > .mini svg { width: 18px; height: 18px; }
+.flag-card .row { align-items: center; }
+.flag-card .votes .btn { flex-direction: column; gap: 2px; min-height: 58px; padding: 6px 10px; border-radius: 16px; font-size: 15px; white-space: normal; }
+.flag-card .votes .btn b { font-size: 13px; color: var(--muted); }
+.flag-card .votes .yes[aria-pressed=true] { background: var(--leaf-soft); box-shadow: inset 0 0 0 2px var(--leaf); }
+.flag-card .votes .no[aria-pressed=true] { background: var(--melon-soft); box-shadow: inset 0 0 0 2px var(--melon); }
+.cmp { padding: 8px 12px; border-radius: 12px; background: var(--mist); line-height: 1.35; }
+.cmp.new { background: var(--mango-soft); }
+.cmp > small { display: block; font-size: 12px; font-weight: 900; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.cmp.new > small { color: var(--mango-ink); }
+.cmp p { overflow-wrap: anywhere; white-space: pre-line; }
+.cmp p small { display: block; font-size: 13px; color: var(--muted); }
+.form > .cmp { margin-bottom: 4px; }
+.flag-spot { display: grid; place-items: center; height: 28px; border-radius: 14px; font: 800 13px/1 system-ui, sans-serif; color: #fff; background: var(--ink); box-shadow: var(--shadow); }
+.flag-spot.new { background: var(--melon); }
