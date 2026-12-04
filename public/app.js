@@ -371,7 +371,7 @@ function renderPlace(p, posts) {
         : h('button', { class: 'link', type: 'button', onclick: () => needLogin(bloggerView) }, blogger ? 'Your blogger application' : 'Write about food? Become a blogger')),
     changes,
     h('div', { class: 'by' },
-      h('span', null, `Pinned by ${p.by || 'someone'}, ${new Date(p.createdAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}`),
+      h('span', null, `${p.muis && !p.by ? 'From the MUIS halal list' : `Pinned by ${p.by || 'someone'}`}, ${new Date(p.createdAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}`),
       owner),
     p.mine && p.status !== 'confirmed' && h('button', { class: 'link danger', type: 'button', onclick: () => removePin(p) }, 'Delete my pin')));
   show(head(p.name, `${iconOf(p)} ${TYPES[p.type]?.label || ''}`, { back: () => { leaveHash(); renderList(); } }), scroll);
@@ -879,7 +879,11 @@ function closeResults() { $('results').hidden = true; }
 
 /** Looks up an address or place name, nearest to `near` first. Returns [{ name, address, lat, lng }]. */
 async function findAddresses(q, near) {
-  const r = await fetch(`https://photon.komoot.io/api/?limit=6&lang=en&lat=${near.lat.toFixed(4)}&lon=${near.lng.toFixed(4)}&q=${encodeURIComponent(q)}`);
+  // A slow or down address service must not hold up the halal spots, so give up after a few seconds.
+  let r;
+  try {
+    r = await fetch(`https://photon.komoot.io/api/?limit=6&lang=en&lat=${near.lat.toFixed(4)}&lon=${near.lng.toFixed(4)}&q=${encodeURIComponent(q)}`, { signal: AbortSignal.timeout(6000) });
+  } catch { throw new Error('Address search is not available right now.'); }
   if (!r.ok) throw new Error('Address search is not available right now.');
   const j = await r.json();
   // A bare number is a postal code: keep exact matches only, not look-alikes from other countries.
