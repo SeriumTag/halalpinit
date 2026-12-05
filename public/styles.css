@@ -111,8 +111,12 @@ svg { display: block; }
 .grow { flex: 1; }
 
 /* bottom sheet */
-#sheet { position: absolute; z-index: 1100; inset: auto 0 calc(var(--dock) + var(--safe-b)); height: 0; overflow: hidden; display: flex; flex-direction: column; background: #fff; border-radius: 26px 26px 0 0; box-shadow: 0 -4px 22px rgb(20 50 38 / .16); transition: height .28s cubic-bezier(.2, .8, .2, 1); }
-#sheet[data-snap=closed] { box-shadow: none; }
+#sheet { position: absolute; z-index: 1100; inset: auto 0 calc(var(--dock) + var(--safe-b)); height: 0; overflow: hidden; display: flex; flex-direction: column; background: #fff; border-radius: 26px 26px 0 0; box-shadow: 0 -4px 22px rgb(20 50 38 / .16); clip-path: inset(-40px 0 0 0); will-change: transform; transition: height .28s cubic-bezier(.2, .8, .2, 1), transform .28s cubic-bezier(.2, .8, .2, 1), clip-path .28s cubic-bezier(.2, .8, .2, 1), visibility 0s; }
+/* Closed: it keeps its size and slides down into the bar (clipped at the bar's edge), then hides. */
+#sheet[data-snap=closed] { transform: translateY(100%); clip-path: inset(0 0 100% 0); visibility: hidden; box-shadow: none; transition: transform .28s cubic-bezier(.2, .8, .2, 1), clip-path .28s cubic-bezier(.2, .8, .2, 1), box-shadow 0s .28s, visibility 0s .28s; }
+#sheet.opening { transition: transform .28s cubic-bezier(.2, .8, .2, 1), clip-path .28s cubic-bezier(.2, .8, .2, 1), visibility 0s; }
+#panel.swap { animation: swap .16s ease-out; }
+@keyframes swap { from { opacity: 0; } }
 #sheet[data-snap=half] { height: 52dvh; }
 #sheet[data-snap=full] { height: calc(100dvh - var(--dock) - var(--safe-b) - 72px - env(safe-area-inset-top, 0px)); }
 #sheet.drag { transition: none; }
@@ -232,13 +236,11 @@ dialog .x { position: absolute; top: 12px; right: 12px; }
 .dock-btn.big { position: relative; top: -16px; flex: none; width: 76px; height: 76px; border-radius: 50%; background: var(--melon); color: #fff; box-shadow: 0 6px 16px rgb(219 44 73 / .4); border: 5px solid #fff; }
 .dock-btn.big svg { width: 26px; height: 26px; }
 .dock-btn.big small { font-size: 12px; }
-.dock-btn.big, .dock-btn.big svg { transition: width .28s cubic-bezier(.2, .8, .2, 1), height .28s cubic-bezier(.2, .8, .2, 1), top .28s cubic-bezier(.2, .8, .2, 1), border-width .28s, box-shadow .28s, font-size .28s; }
-.dock-btn.big small { transition: font-size .28s; }
-/* While a card is open on a phone, Pin it shrinks into the bar so it covers nothing. */
+.dock-btn.big { transition: transform .28s cubic-bezier(.2, .8, .2, 1), box-shadow .28s; }
+/* While a card is open on a phone, Pin it shrinks into the bar so it covers nothing.
+   Only transform changes, so the other tabs never move. */
 @media (max-width: 859px) {
-  .sheet-open .dock-btn.big { top: 0; width: 54px; height: 54px; border-width: 3px; gap: 1px; box-shadow: 0 3px 8px rgb(219 44 73 / .3); }
-  .sheet-open .dock-btn.big svg { width: 20px; height: 20px; }
-  .sheet-open .dock-btn.big small { font-size: 10.5px; }
+  .sheet-open .dock-btn.big { transform: translateY(16px) scale(.72); box-shadow: 0 3px 8px rgb(219 44 73 / .3); }
 }
 #count { position: absolute; z-index: 1000; left: 50%; translate: -50% 0; bottom: calc(var(--dock) + var(--safe-b) + 14px); padding: 10px 18px; border-radius: 22px; background: #fff; box-shadow: var(--shadow); font-weight: 800; white-space: nowrap; }
 #count:empty { display: none; }
@@ -289,7 +291,7 @@ label.check { display: flex; gap: 10px; align-items: center; font-weight: 700; c
 /* wide screens: list on the left, map on the right */
 @media (min-width: 860px) {
   #stage { left: 410px; }
-  #sheet, #sheet[data-snap] { inset: 0 auto 0 0; width: 410px; height: auto; border-radius: 0; box-shadow: 2px 0 18px rgb(20 50 38 / .1); overflow: visible; }
+  #sheet, #sheet[data-snap] { inset: 0 auto 0 0; width: 410px; height: auto !important; border-radius: 0; box-shadow: 2px 0 18px rgb(20 50 38 / .1); overflow: visible; transform: none; clip-path: none; visibility: visible; transition: none; }
   #dock { left: 50%; right: auto; translate: -50% 0; width: 480px; bottom: 16px; height: var(--dock); border-radius: 26px; padding: 0 6px; }
   #count { bottom: calc(var(--dock) + 30px); }
   #placer { bottom: calc(var(--dock) + 30px); }

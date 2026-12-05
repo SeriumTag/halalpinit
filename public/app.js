@@ -31,12 +31,37 @@ const wide = () => matchMedia('(min-width: 860px)').matches;
 const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const loved = (p) => p.worth.two * 2 + p.worth.one;
 
+/** Slides the card. It moves with transform (not height) so phones keep up while it opens and closes. */
 function snap(s) {
-  $('sheet').style.height = '';
-  $('sheet').dataset.snap = s;
+  const sheet = $('sheet');
+  const was = sheet.dataset.snap;
+  if (s === 'closed') {
+    if (was !== 'closed' && !wide()) sheet.style.height = `${sheet.offsetHeight}px`; // keep its size while it slides away
+    sheet.dataset.snap = s;
+  } else if (was === 'closed') {
+    sheet.classList.add('opening'); // take the new size at once, then slide up
+    sheet.style.height = '';
+    sheet.dataset.snap = s;
+    void sheet.offsetHeight;
+    sheet.classList.remove('opening');
+  } else {
+    sheet.style.height = '';
+    sheet.dataset.snap = s;
+  }
   document.body.classList.toggle('sheet-open', s !== 'closed'); // the Pin it button tucks into the bar
 }
-function show(...els) { $('panel').replaceChildren(...els); }
+/** Fills the card. Going from one tab to another, the new content fades in instead of flashing. */
+function show(...els) {
+  const panel = $('panel');
+  const changed = panel.dataset.view !== state.view;
+  panel.dataset.view = state.view;
+  panel.replaceChildren(...els);
+  if (changed && $('sheet').dataset.snap !== 'closed') {
+    panel.classList.remove('swap');
+    void panel.offsetWidth;
+    panel.classList.add('swap');
+  }
+}
 const head = (title, sub, { back, action } = {}) => h('div', { class: 'head' },
   back && h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Back', icon: I.back, style: { 'margin-left': '-10px' }, onclick: back }),
   h('h1', null, title, sub && h('small', null, sub)), action);
