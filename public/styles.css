@@ -263,7 +263,10 @@ dialog .x { position: absolute; top: 12px; right: 12px; }
 .claim[aria-pressed=true] { border-color: var(--leaf); background: var(--leaf-soft); }
 .claim[aria-pressed=true] .tick { background: var(--leaf); border-color: var(--leaf); color: #fff; }
 .changes { border-top: 1px solid var(--line); padding-top: 12px; }
-.changes summary { cursor: pointer; font-weight: 900; font-size: 17px; min-height: 40px; display: flex; align-items: center; }
+.changes[hidden] { display: none; }
+.changes-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.changes-head .h2 { margin: 0; }
+.changes .to-check { margin-bottom: 18px; }
 .changes > .muted { margin-bottom: 4px; }
 .changes .label { margin-top: 16px; font-weight: 800; }
 .changes .closed { margin-top: 14px; }

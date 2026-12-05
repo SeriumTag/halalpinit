@@ -66,7 +66,7 @@ const head = (title, sub, { back, action } = {}) => h('div', { class: 'head' },
   back && h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Back', icon: I.back, style: { 'margin-left': '-10px' }, onclick: back }),
   h('h1', null, title, sub && h('small', null, sub)), action);
 const close = () => h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Close', icon: I.x, onclick: closeSheet });
-function closeSheet() { clearFlagSpot(); leaveHash(); state.view = 'none'; state.current = null; mark(); if (wide()) renderList(); else snap('closed'); }
+function closeSheet() { clearFlagSpot(); leaveHash(); state.view = 'none'; state.current = null; state.flagOpenFor = null; mark(); if (wide()) renderList(); else snap('closed'); }
 
 /** Move the map so a spot sits in the part the sheet does not cover. */
 function focusOn(lat, lng, zoom = Math.max(map.getZoom(), 17)) {
@@ -353,6 +353,7 @@ function act(p, fn) {
 
 function renderPlace(p, posts, flags = []) {
   const top = state.view === 'place' && state.current?.id === p.id ? $('panel').querySelector('.scroll')?.scrollTop : 0;
+  if (state.current?.id !== p.id) state.flagOpenFor = null; // a new place starts with the flag panel hidden
   state.view = 'place';
   state.current = p;
   mark();
@@ -370,7 +371,24 @@ function renderPlace(p, posts, flags = []) {
 
   const flagBtn = (label, hint, fn) => h('button', { class: 'claim flag-opt', type: 'button', onclick: () => needLogin(fn) },
     h('span', { class: 'tick', 'aria-hidden': 'true' }, '⚑'), h('span', { class: 'mid' }, h('b', null, label), hint && h('small', null, hint)));
-  const changes = h('details', { class: 'changes', id: 'flag-box' }, h('summary', null, 'Flag a problem'),
+  // The flag panel stays hidden until the ⚑ button is tapped, and stays open while it is being used.
+  const flagBtnEl = h('button', { class: 'btn soft flag', type: 'button', 'aria-controls': 'flag-box',
+    'aria-expanded': String(state.flagOpenFor === p.id),
+    'aria-label': flags.length ? `Flag a problem (${count(flags.length, 'flag')} to check)` : 'Flag a problem',
+    onclick: () => setFlagPanel(state.flagOpenFor !== p.id, true) },
+  h('span', { 'aria-hidden': 'true' }, '⚑'), flags.length > 0 && h('b', { class: 'count', 'aria-hidden': 'true' }, String(flags.length)));
+  const setFlagPanel = (open, scroll) => {
+    state.flagOpenFor = open ? p.id : null;
+    changes.hidden = !open;
+    flagBtnEl.setAttribute('aria-expanded', String(open));
+    if (open && scroll) changes.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+  const changes = h('section', { class: 'changes', id: 'flag-box', hidden: state.flagOpenFor !== p.id },
+    h('div', { class: 'changes-head' }, h('h2', { class: 'h2' }, 'Flag a problem'),
+      h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Close flags', icon: I.x, onclick: () => setFlagPanel(false) })),
+    flags.length > 0 && h('div', { class: 'to-check' }, h('p', { class: 'label' }, 'Flags to check'),
+      h('p', { class: 'muted' }, 'Compare the old details with the new ones. Only answer what you know.'),
+      flags.map((f) => flagCard(p, f))),
     h('p', { class: 'muted' }, 'Others check what you flag, and the map updates once enough people agree.'),
     h('p', { class: 'label' }, 'Wrong details'),
     flagBtn('The address or location is wrong', 'Or it moved. Move the pin, fix the address, level or unit', () => flagLocation(p)),
@@ -388,8 +406,6 @@ function renderPlace(p, posts, flags = []) {
       h('div', { class: 'row' },
         h('button', { class: 'mini', type: 'button', 'aria-pressed': String(p.myClosed === 1), onclick: () => act(p, () => rpc('report_closed', { place_id: p.id, value: p.myClosed === 1 ? 0 : 1 })) }, 'It closed'),
         (p.closedNet > 0 || p.myClosed === -1) && h('button', { class: 'mini', type: 'button', 'aria-pressed': String(p.myClosed === -1), onclick: () => act(p, () => rpc('report_closed', { place_id: p.id, value: p.myClosed === -1 ? 0 : -1 })) }, 'Still open'))));
-  const changed = Object.keys(p.votes).some((k) => k !== 'certified' && k !== 'muslim_owned') || p.closedNet > 0;
-  if (changed) changes.open = true;
 
   const owner = p.isOwner
     ? h('button', { class: 'btn soft wide', type: 'button', icon: I.shop, onclick: () => ownerForm(p) }, 'Update as the owner')
@@ -412,10 +428,7 @@ function renderPlace(p, posts, flags = []) {
           toast(fresh.myFavourite ? 'Added to your favourites.' : 'Removed from your favourites.');
           return fresh;
         }) }, h('span', { 'aria-hidden': 'true' }, p.myFavourite ? '♥' : '♡')),
-      h('button', { class: 'btn soft flag', type: 'button',
-        'aria-label': flags.length ? `Flag a problem (${count(flags.length, 'flag')} to check)` : 'Flag a problem',
-        onclick: () => { changes.open = true; changes.scrollIntoView({ behavior: 'smooth', block: 'start' }); } },
-      h('span', { 'aria-hidden': 'true' }, '⚑'), flags.length > 0 && h('b', { class: 'count', 'aria-hidden': 'true' }, String(flags.length))),
+      flagBtnEl,
       h('button', { class: 'btn soft share', type: 'button', icon: I.share, 'aria-label': 'Share', onclick: () => share(p) }, h('span', { class: 'lbl' }, 'Share'))),
     store.get('navApp') && h('button', { class: 'link small', type: 'button', onclick: () => pickNav(p) }, 'Use a different map app'),
     p.note && h('p', { class: 'note' }, p.note),
@@ -423,9 +436,6 @@ function renderPlace(p, posts, flags = []) {
       h('div', { class: 'worths' }, worthBtn(1, "I'd come back", p.worth.one), worthBtn(2, 'Must try', p.worth.two))),
     pending.length > 0 && h('section', null, h('h2', { class: 'h2' }, 'Can you confirm?'),
       h('p', { class: 'muted' }, 'Only confirm what you know.'), pending),
-    flags.length > 0 && h('section', null, h('h2', { class: 'h2' }, 'Flags to check'),
-      h('p', { class: 'muted' }, 'Compare the old details with the new ones. Only answer what you know.'),
-      flags.map((f) => flagCard(p, f))),
     h('section', null, h('h2', { class: 'h2' }, 'From food bloggers'),
       posts.length ? posts.map((x) => h('a', { class: 'post', href: `/blog/${encodeURIComponent(x.slug)}` }, h('b', null, x.title), h('small', null, `by ${x.penName}`), h('span', null, x.excerpt)))
         : h('p', { class: 'muted' }, 'No posts yet.'),
