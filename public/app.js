@@ -5,7 +5,7 @@ import { TYPES, CERT_BODIES, levelName, navLinks, badgeText } from './shared.js'
 const RADIUS = 2000;
 const state = {
   kind: 'all', sort: 'near', mode: 'near', places: [], markers: new Map(), view: 'none', current: null,
-  here: null, settings: { confirmAt: 5, closeAt: 5 }, aiming: false, draft: null, flagDraft: null, aimAddress: '', lockAddress: false
+  here: null, openPanels: new Set(), settings: { confirmAt: 5, closeAt: 5 }, aiming: false, draft: null, flagDraft: null, aimAddress: '', lockAddress: false
 };
 let map, cluster, ring, gl = null;
 
@@ -66,7 +66,7 @@ const head = (title, sub, { back, action } = {}) => h('div', { class: 'head' },
   back && h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Back', icon: I.back, style: { 'margin-left': '-10px' }, onclick: back }),
   h('h1', null, title, sub && h('small', null, sub)), action);
 const close = () => h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Close', icon: I.x, onclick: closeSheet });
-function closeSheet() { clearFlagSpot(); leaveHash(); state.view = 'none'; state.current = null; state.flagOpenFor = null; mark(); if (wide()) renderList(); else snap('closed'); }
+function closeSheet() { clearFlagSpot(); leaveHash(); state.view = 'none'; state.current = null; state.openPanels = new Set(); mark(); if (wide()) renderList(); else snap('closed'); }
 
 /** Move the map so a spot sits in the part the sheet does not cover. */
 function focusOn(lat, lng, zoom = Math.max(map.getZoom(), 17)) {
@@ -351,9 +351,33 @@ function act(p, fn) {
   });
 }
 
+/**
+ * A part of the place card that stays hidden until its icon in the action row is tapped,
+ * and stays open while it is being used (the card re-renders after each action).
+ * Returns [button, panel]. Which panels are open is kept in state.openPanels for the current place.
+ */
+function hiddenPanel(p, key, { id, title, btnClass, btnLabel, icon, iconText, n = 0, body }) {
+  const isOpen = () => state.openPanels.has(key);
+  let panel;
+  const set = (open, scroll) => {
+    if (open) state.openPanels.add(key); else state.openPanels.delete(key);
+    panel.hidden = !open;
+    btn.setAttribute('aria-expanded', String(open));
+    if (open && scroll) panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+  const btn = h('button', { class: `btn soft ${btnClass}`, type: 'button', 'aria-controls': id, 'aria-expanded': String(isOpen()),
+    'aria-label': btnLabel, icon, onclick: () => set(!isOpen(), true) },
+  iconText && h('span', { 'aria-hidden': 'true' }, iconText), n > 0 && h('b', { class: 'count', 'aria-hidden': 'true' }, String(n)));
+  panel = h('section', { class: `panel ${key}`, id, hidden: !isOpen() },
+    h('div', { class: 'panel-head' }, h('h2', { class: 'h2' }, title),
+      h('button', { class: 'icon-btn', type: 'button', 'aria-label': `Close ${title.toLowerCase()}`, icon: I.x, onclick: () => set(false) })),
+    [body].flat(Infinity));
+  return [btn, panel];
+}
+
 function renderPlace(p, posts, flags = []) {
   const top = state.view === 'place' && state.current?.id === p.id ? $('panel').querySelector('.scroll')?.scrollTop : 0;
-  if (state.current?.id !== p.id) state.flagOpenFor = null; // a new place starts with the flag panel hidden
+  if (state.current?.id !== p.id) state.openPanels = new Set(); // a new place starts with its panels hidden
   state.view = 'place';
   state.current = p;
   mark();
@@ -371,21 +395,19 @@ function renderPlace(p, posts, flags = []) {
 
   const flagBtn = (label, hint, fn) => h('button', { class: 'claim flag-opt', type: 'button', onclick: () => needLogin(fn) },
     h('span', { class: 'tick', 'aria-hidden': 'true' }, '⚑'), h('span', { class: 'mid' }, h('b', null, label), hint && h('small', null, hint)));
-  // The flag panel stays hidden until the ⚑ button is tapped, and stays open while it is being used.
-  const flagBtnEl = h('button', { class: 'btn soft flag', type: 'button', 'aria-controls': 'flag-box',
-    'aria-expanded': String(state.flagOpenFor === p.id),
-    'aria-label': flags.length ? `Flag a problem (${count(flags.length, 'flag')} to check)` : 'Flag a problem',
-    onclick: () => setFlagPanel(state.flagOpenFor !== p.id, true) },
-  h('span', { 'aria-hidden': 'true' }, '⚑'), flags.length > 0 && h('b', { class: 'count', 'aria-hidden': 'true' }, String(flags.length)));
-  const setFlagPanel = (open, scroll) => {
-    state.flagOpenFor = open ? p.id : null;
-    changes.hidden = !open;
-    flagBtnEl.setAttribute('aria-expanded', String(open));
-    if (open && scroll) changes.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  };
-  const changes = h('section', { class: 'changes', id: 'flag-box', hidden: state.flagOpenFor !== p.id },
-    h('div', { class: 'changes-head' }, h('h2', { class: 'h2' }, 'Flag a problem'),
-      h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Close flags', icon: I.x, onclick: () => setFlagPanel(false) })),
+  const [blogBtnEl, blogBox] = hiddenPanel(p, 'blog', {
+    id: 'blog-box', title: 'From food bloggers', btnClass: 'blog', icon: I.pen, n: posts.length,
+    btnLabel: posts.length ? `Food bloggers (${count(posts.length, 'post')})` : 'Food bloggers',
+    body: [
+      posts.length ? posts.map((x) => h('a', { class: 'post', href: `/blog/${encodeURIComponent(x.slug)}` }, h('b', null, x.title), h('small', null, `by ${x.penName}`), h('span', null, x.excerpt)))
+        : h('p', { class: 'muted' }, 'No posts yet.'),
+      blogger?.status === 'approved'
+        ? h('button', { class: 'btn soft wide', type: 'button', icon: I.pen, onclick: () => postForm(p) }, 'Write about this place')
+        : h('button', { class: 'link', type: 'button', onclick: () => needLogin(bloggerView) }, blogger ? 'Your blogger application' : 'Write about food? Become a blogger')] });
+  const [flagBtnEl, changes] = hiddenPanel(p, 'changes', {
+    id: 'flag-box', title: 'Flag a problem', btnClass: 'flag', iconText: '⚑', n: flags.length,
+    btnLabel: flags.length ? `Flag a problem (${count(flags.length, 'flag')} to check)` : 'Flag a problem',
+    body: [
     flags.length > 0 && h('div', { class: 'to-check' }, h('p', { class: 'label' }, 'Flags to check'),
       h('p', { class: 'muted' }, 'Compare the old details with the new ones. Only answer what you know.'),
       flags.map((f) => flagCard(p, f))),
@@ -405,7 +427,7 @@ function renderPlace(p, posts, flags = []) {
       h('p', null, 'Has it closed for good?'),
       h('div', { class: 'row' },
         h('button', { class: 'mini', type: 'button', 'aria-pressed': String(p.myClosed === 1), onclick: () => act(p, () => rpc('report_closed', { place_id: p.id, value: p.myClosed === 1 ? 0 : 1 })) }, 'It closed'),
-        (p.closedNet > 0 || p.myClosed === -1) && h('button', { class: 'mini', type: 'button', 'aria-pressed': String(p.myClosed === -1), onclick: () => act(p, () => rpc('report_closed', { place_id: p.id, value: p.myClosed === -1 ? 0 : -1 })) }, 'Still open'))));
+        (p.closedNet > 0 || p.myClosed === -1) && h('button', { class: 'mini', type: 'button', 'aria-pressed': String(p.myClosed === -1), onclick: () => act(p, () => rpc('report_closed', { place_id: p.id, value: p.myClosed === -1 ? 0 : -1 })) }, 'Still open')))] });
 
   const owner = p.isOwner
     ? h('button', { class: 'btn soft wide', type: 'button', icon: I.shop, onclick: () => ownerForm(p) }, 'Update as the owner')
@@ -419,7 +441,7 @@ function renderPlace(p, posts, flags = []) {
     h('div', { class: 'where' },
       h('div', { class: 'lvl' }, p.level < 0 ? 'Basement' : p.level === 0 ? 'Ground' : 'Level', h('b', null, levelShort(p.level))),
       h('p', null, p.address, p.unit && h('small', null, `Unit ${p.unit}`), state.here && h('small', null, `${far(metres(p))} from you`))),
-    h('div', { class: 'row' },
+    h('div', { class: 'row actions' },
       h('button', { class: 'btn primary grow', type: 'button', icon: I.go, onclick: () => goThere(p) }, 'Go there'),
       h('button', { class: 'btn soft fav', type: 'button', 'aria-pressed': String(!!p.myFavourite),
         'aria-label': p.myFavourite ? 'Remove from favourites' : 'Add to favourites',
@@ -428,6 +450,7 @@ function renderPlace(p, posts, flags = []) {
           toast(fresh.myFavourite ? 'Added to your favourites.' : 'Removed from your favourites.');
           return fresh;
         }) }, h('span', { 'aria-hidden': 'true' }, p.myFavourite ? '♥' : '♡')),
+      blogBtnEl,
       flagBtnEl,
       h('button', { class: 'btn soft share', type: 'button', icon: I.share, 'aria-label': 'Share', onclick: () => share(p) }, h('span', { class: 'lbl' }, 'Share'))),
     store.get('navApp') && h('button', { class: 'link small', type: 'button', onclick: () => pickNav(p) }, 'Use a different map app'),
@@ -436,12 +459,7 @@ function renderPlace(p, posts, flags = []) {
       h('div', { class: 'worths' }, worthBtn(1, "I'd come back", p.worth.one), worthBtn(2, 'Must try', p.worth.two))),
     pending.length > 0 && h('section', null, h('h2', { class: 'h2' }, 'Can you confirm?'),
       h('p', { class: 'muted' }, 'Only confirm what you know.'), pending),
-    h('section', null, h('h2', { class: 'h2' }, 'From food bloggers'),
-      posts.length ? posts.map((x) => h('a', { class: 'post', href: `/blog/${encodeURIComponent(x.slug)}` }, h('b', null, x.title), h('small', null, `by ${x.penName}`), h('span', null, x.excerpt)))
-        : h('p', { class: 'muted' }, 'No posts yet.'),
-      blogger?.status === 'approved'
-        ? h('button', { class: 'btn soft wide', type: 'button', icon: I.pen, onclick: () => postForm(p) }, 'Write about this place')
-        : h('button', { class: 'link', type: 'button', onclick: () => needLogin(bloggerView) }, blogger ? 'Your blogger application' : 'Write about food? Become a blogger')),
+    blogBox,
     changes,
     h('div', { class: 'by' },
       h('span', null, `${p.muis && !p.by ? 'From the MUIS halal list' : `Pinned by ${p.by || 'someone'}`}, ${new Date(p.createdAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}`),

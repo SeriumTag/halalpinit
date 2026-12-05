@@ -262,10 +262,11 @@ dialog .x { position: absolute; top: 12px; right: 12px; }
 .claim small { display: block; font-size: 14px; color: var(--muted); }
 .claim[aria-pressed=true] { border-color: var(--leaf); background: var(--leaf-soft); }
 .claim[aria-pressed=true] .tick { background: var(--leaf); border-color: var(--leaf); color: #fff; }
-.changes { border-top: 1px solid var(--line); padding-top: 12px; }
-.changes[hidden] { display: none; }
-.changes-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.changes-head .h2 { margin: 0; }
+.panel { border-top: 1px solid var(--line); padding-top: 12px; }
+.panel[hidden] { display: none; }
+.panel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
+.panel-head .h2 { margin: 0; }
+.panel.blog .post:first-of-type { margin-top: 6px; }
 .changes .to-check { margin-bottom: 18px; }
 .changes > .muted { margin-bottom: 4px; }
 .changes .label { margin-top: 16px; font-weight: 800; }
@@ -349,7 +350,10 @@ form.local { margin-top: 18px; padding-top: 16px; border-top: 1px dashed var(--l
 
 /* flags */
 .btn.flag { position: relative; padding: 0 16px; color: var(--melon); font-size: 20px; }
-.btn.flag .count { position: absolute; top: -4px; right: -4px; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; background: var(--melon); color: #fff; font-size: 12px; line-height: 20px; text-align: center; }
+.btn.blog { position: relative; padding: 0 15px; color: var(--leaf); }
+.btn.blog svg { width: 20px; height: 20px; }
+.btn.flag .count, .btn.blog .count { position: absolute; top: -4px; right: -4px; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; background: var(--melon); color: #fff; font-size: 12px; line-height: 20px; text-align: center; }
+.btn.blog .count { background: var(--leaf); }
 .claim.flag-opt .tick { color: var(--melon); border-color: var(--melon-soft); background: var(--melon-soft); font-size: 15px; }
 .flag-card { display: grid; gap: 8px; padding: 14px; margin-top: 10px; border-radius: 16px; border: 2px solid var(--line); }
 .flag-card h3 { font-size: 16px; font-weight: 900; }
@@ -369,4 +373,8 @@ form.local { margin-top: 18px; padding-top: 16px; border-top: 1px dashed var(--l
 .form > .cmp { margin-bottom: 4px; }
 .flag-spot { display: grid; place-items: center; height: 28px; border-radius: 14px; font: 800 13px/1 system-ui, sans-serif; color: #fff; background: var(--ink); box-shadow: var(--shadow); }
 .flag-spot.new { background: var(--melon); }
-@media (max-width: 420px) { .btn.share { padding: 0 15px; } .btn.share .lbl { display: none; } }
+/* Go there plus four icon buttons must fit on a small phone and in the desktop side panel. */
+.row.actions { gap: 6px; }
+.row.actions .btn.primary { padding: 0 16px; }
+.row.actions .btn.fav, .row.actions .btn.blog, .row.actions .btn.flag, .row.actions .btn.share { min-width: 44px; padding: 0 12px; }
+.row.actions .btn.share .lbl { display: none; }
