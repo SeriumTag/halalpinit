@@ -28,7 +28,11 @@ async function render() {
     list = q.claims.length ? q.claims.map((c) => h('div', { class: 'box' },
       h('h3', null, c.placeName), h('p', { class: 'muted' }, c.address),
       h('p', null, h('b', null, `${c.user} `), `(${c.email}) · ${c.phone}`),
-      h('p', null, c.note), h('p', { class: 'muted small' }, `Sent ${when(c.createdAt)}`),
+      h('p', null, c.note),
+      c.proof
+        ? h('button', { class: 'proof-btn', type: 'button', 'aria-label': 'Open the photo full size', onclick: () => openProof(c.proof) }, h('img', { src: c.proof, alt: `Photo sent by ${c.user}` }))
+        : h('p', { class: 'muted small' }, 'No photo attached'),
+      h('p', { class: 'muted small' }, `Sent ${when(c.createdAt)}`),
       h('div', { class: 'row' },
         h('button', { class: 'btn primary', type: 'button', onclick: decide('admin_decide_claim', { claim_id: c.id, approve: true }, 'Owner approved.') }, 'Approve'),
         h('button', { class: 'btn soft', type: 'button', onclick: decide('admin_decide_claim', { claim_id: c.id, approve: false }, 'Claim rejected.') }, 'Reject'),
@@ -210,3 +214,11 @@ async function syncMuis(btn) {
 
 onAccount(render);
 startAccount();
+
+/** Opens a claim's photo full size in a new tab. */
+function openProof(dataUrl) {
+  const [head, b64] = dataUrl.split(',');
+  const bytes = Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0));
+  const blob = new Blob([bytes], { type: head.slice(5, head.indexOf(';')) });
+  window.open(URL.createObjectURL(blob), '_blank', 'noopener');
+}

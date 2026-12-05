@@ -510,24 +510,65 @@ function clearErrors(form) {
   form.querySelectorAll('.bad').forEach((x) => x.classList.remove('bad'));
 }
 
+/** Shrinks a photo to at most 1280px on its longest side and returns it as a JPEG data URL under about 500 KB. */
+async function shrinkPhoto(f) {
+  const url = URL.createObjectURL(f);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const k = Math.min(1, 1280 / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement('canvas');
+    c.width = Math.round(img.naturalWidth * k);
+    c.height = Math.round(img.naturalHeight * k);
+    const g = c.getContext('2d');
+    g.fillStyle = '#fff';
+    g.fillRect(0, 0, c.width, c.height);
+    g.drawImage(img, 0, 0, c.width, c.height);
+    for (const q of [0.8, 0.65, 0.5]) {
+      const d = c.toDataURL('image/jpeg', q);
+      if (d.length <= 680000) return d;
+    }
+    throw new Error('too big');
+  } finally { URL.revokeObjectURL(url); }
+}
+
 function claimForm(p) {
   state.view = 'form';
   const fields = {};
   const note = h('textarea', { class: 'in', rows: 4, maxlength: 500, placeholder: 'For example: I run it with my family. You can call the shop and ask for me.' });
   const phone = h('input', { class: 'in', type: 'tel', autocomplete: 'tel', maxlength: 20 });
+  // Optional photo as proof. It is shrunk here so it sends quickly, and only the admin team sees it.
+  let proof = null;
+  const file = h('input', { type: 'file', accept: 'image/*', class: 'sr-only', id: 'f-proof' });
+  const preview = h('div', { class: 'proof' });
+  const pickLabel = h('label', { for: 'f-proof', class: 'btn soft wide' }, 'Add a photo');
+  const drawProof = () => preview.replaceChildren(...(proof ? [
+    h('img', { src: proof, alt: 'Your photo' }),
+    h('button', { class: 'link danger', type: 'button', onclick: () => { proof = null; file.value = ''; drawProof(); } }, 'Remove photo')] : []));
+  file.addEventListener('change', async () => {
+    const f = file.files[0];
+    if (!f) return;
+    try { proof = await shrinkPhoto(f); } catch { proof = null; toast('That file is not a photo we can use. Try another one.'); }
+    pickLabel.textContent = proof ? 'Choose another photo' : 'Add a photo';
+    drawProof();
+  });
   const submit = h('button', { class: 'btn primary wide', type: 'submit' }, 'Send claim');
   const form = h('form', { class: 'form', novalidate: true },
     h('p', { class: 'muted' }, 'We check every claim, usually by calling the shop. Once confirmed, you can update this place yourself.'),
     formField(fields, 'note', 'How can we check you own it?', note),
-    formField(fields, 'phone', 'Phone number', phone), submit);
+    formField(fields, 'phone', 'Phone number', phone),
+    formField(fields, 'proof', 'Photo to show you own it', h('div', null, file, pickLabel, preview,
+      h('p', { class: 'muted small hint' }, 'For example your business licence, or you at the shop. Only our admin team sees it.')), '(optional)'),
+    submit);
   form.addEventListener('submit', async (e) => {
-    e.preventDefault(); clearErrors(form); submit.disabled = true;
+    e.preventDefault(); clearErrors(form); submit.disabled = true; submit.textContent = 'Sending…';
     try {
-      await rpc('submit_owner_claim', { place_id: p.id, note: note.value, phone: phone.value });
+      await rpc('submit_owner_claim', { place_id: p.id, note: note.value, phone: phone.value, proof });
       await refreshAccount();
       toast('Thanks! We will be in touch.');
       openPlace(p.id);
-    } catch (err) { submit.disabled = false; showError(fields, err); }
+    } catch (err) { submit.disabled = false; submit.textContent = 'Send claim'; showError(fields, err); }
   });
   show(head('I own this place', p.name, { back: () => openPlace(p.id) }), h('div', { class: 'scroll' }, form));
   snap('full');

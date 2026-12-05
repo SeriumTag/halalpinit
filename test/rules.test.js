@@ -15,6 +15,8 @@ before(async () => {
   unconfirmed = await sb.createUser('new@example.test', 'test-password', 'Newbie', false);
   admin = await sb.createUser('admin@example.test', 'test-password', 'Admin');
   await sb.db.query("update profiles set role = 'admin' where id = $1", [admin]);
+  assert.equal((await sb.db.query('select pins_per_day from settings')).rows[0].pins_per_day, 10);
+  await sb.db.query('update settings set pins_per_day = 1000'); // the tests pin a lot as one user
 });
 
 const ok = async (fn, args, uid) => {
@@ -221,8 +223,10 @@ test('duplicates, own-pin delete and the daily limit', async () => {
   await ok('delete_place', { place_id: p.id }, U[0]);
   await sb.db.query('update settings set pins_per_day = 1');
   await pin({}, U[7]);
-  assert.match((await bad('create_place', { place: place() }, U[7])).message, /enough pins/);
-  await sb.db.query('update settings set pins_per_day = 20');
+  assert.equal((await bad('create_place', { place: place() }, U[7])).message, 'You can pin up to 1 places a day. Come back tomorrow!');
+  // Admins can pin without a limit.
+  for (let i = 0; i < 3; i++) await pin({}, admin);
+  await sb.db.query('update settings set pins_per_day = 1000');
 });
 
 test('my profile shows blogger status, claims and posts', async () => {
@@ -468,4 +472,19 @@ test('flagged shows on the place while anything is flagged on it', async () => {
   const w = (await ok('admin_flags', {}, admin)).waiting.find((x) => x.placeId === p.id);
   await ok('admin_decide_flag', { flag_id: w.id, approve: true }, admin);
   assert.equal(await flagged(p), false);
+});
+
+test('ownership claims can carry an optional photo that only admins see', async () => {
+  const p = await pin({ name: 'Photo Proof Cafe' });
+  const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+  const args = { place_id: p.id, note: 'This is my shop, call me any time.', phone: '+65 9123 4567' };
+  assert.equal((await bad('submit_owner_claim', { ...args, proof: 'hello' }, U[6])).hint, 'proof');
+  assert.equal((await bad('submit_owner_claim', { ...args, proof: 'data:image/png;base64,' + 'A'.repeat(700001) }, U[6])).hint, 'proof');
+  await ok('submit_owner_claim', { ...args, proof: png }, U[6]);
+  let c = (await ok('admin_queue', {}, admin)).claims.find((x) => x.placeId === p.id);
+  assert.equal(c.proof, png);
+  assert.ok(!JSON.stringify(await ok('my_profile', {}, U[6])).includes('base64'));
+  await ok('submit_owner_claim', args, U[6]); // sending again without a photo still works and drops the old one
+  c = (await ok('admin_queue', {}, admin)).claims.find((x) => x.placeId === p.id);
+  assert.equal(c.proof, null);
 });
