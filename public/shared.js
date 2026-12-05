@@ -26,12 +26,12 @@ export function navLinks(p) {
 }
 
 /** Short words for what is known about a place's halal status. */
-export function badgeText(p, confirmAt) {
+export function badgeText(p) {
   const out = [];
   if (p.certified) {
     const by = p.certBody && p.certBody !== 'Other' ? ` by ${p.certBody}` : '';
     out.push({ kind: 'certified', text: `Halal certified${by}`, sure: p.certifiedConfirmed, count: p.votes?.certified || 0 });
   }
   if (p.muslimOwned) out.push({ kind: 'muslim', text: 'Muslim-owned', sure: p.muslimConfirmed, count: p.votes?.muslim_owned || 0 });
-  return out.map((b) => ({ ...b, note: p.ownerConfirmed && b.sure ? 'Owner confirmed' : b.sure ? 'Confirmed' : `${Math.min(b.count, confirmAt)} of ${confirmAt} confirmed` }));
+  return out.map((b) => ({ ...b, note: p.ownerConfirmed && b.sure ? 'Owner confirmed' : b.sure ? 'Confirmed' : 'Not confirmed yet' }));
 }

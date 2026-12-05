@@ -260,7 +260,6 @@ dialog .x { position: absolute; top: 12px; right: 12px; }
 .claim .mid { flex: 1; min-width: 0; }
 .claim b { display: block; font-weight: 800; }
 .claim small { display: block; font-size: 14px; color: var(--muted); }
-.claim .n { flex: none; font-weight: 900; color: var(--muted); }
 .claim[aria-pressed=true] { border-color: var(--leaf); background: var(--leaf-soft); }
 .claim[aria-pressed=true] .tick { background: var(--leaf); border-color: var(--leaf); color: #fff; }
 .changes { border-top: 1px solid var(--line); padding-top: 12px; }
@@ -356,7 +355,6 @@ form.local { margin-top: 18px; padding-top: 16px; border-top: 1px dashed var(--l
 .flag-card > .mini svg { width: 18px; height: 18px; }
 .flag-card .row { align-items: center; }
 .flag-card .votes .btn { flex-direction: column; gap: 2px; min-height: 58px; padding: 6px 10px; border-radius: 16px; font-size: 15px; white-space: normal; }
-.flag-card .votes .btn b { font-size: 13px; color: var(--muted); }
 .flag-card .votes .yes[aria-pressed=true] { background: var(--leaf-soft); box-shadow: inset 0 0 0 2px var(--leaf); }
 .flag-card .votes .no[aria-pressed=true] { background: var(--melon-soft); box-shadow: inset 0 0 0 2px var(--melon); }
 .cmp { padding: 8px 12px; border-radius: 12px; background: var(--mist); line-height: 1.35; }

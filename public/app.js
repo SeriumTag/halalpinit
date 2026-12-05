@@ -246,7 +246,7 @@ function nearMe({ quiet = false } = {}) {
 
 // ---------- list ----------
 function tags(p) {
-  return h('div', { class: 'tags' }, badgeText(p, state.settings.confirmAt).map((b) =>
+  return h('div', { class: 'tags' }, badgeText(p).map((b) =>
     h('span', { class: `tag ${b.kind} ${b.sure ? '' : 'unsure'}` }, b.text, h('small', null, b.note))));
 }
 
@@ -323,14 +323,12 @@ async function openPlace(id, { quiet = false } = {}) {
   }
 }
 
-/** One "I confirm" toggle with its x of 5 count. */
+/** One "I confirm" toggle. The count is kept behind the scenes. */
 function claimRow(p, claim, label, hint) {
-  const n = p.votes[claim] || 0;
   const on = p.myVotes.includes(claim);
   return h('button', { class: 'claim', type: 'button', 'aria-pressed': String(on), onclick: () => act(p, () => rpc('cast_vote', { place_id: p.id, claim, active: !on })) },
     h('span', { class: 'tick', icon: I.check }),
-    h('span', { class: 'mid' }, h('b', null, label), hint && h('small', null, hint)),
-    h('span', { class: 'n' }, `${Math.min(n, state.settings.confirmAt)}/${state.settings.confirmAt}`));
+    h('span', { class: 'mid' }, h('b', null, label), hint && h('small', null, hint)));
 }
 
 /** Runs a change on a place, then shows the result (or what happened to it). */
@@ -358,7 +356,6 @@ function renderPlace(p, posts, flags = []) {
   state.view = 'place';
   state.current = p;
   mark();
-  const { confirmAt, closeAt } = state.settings;
   const blogger = account.profile?.blogger;
   const claim = account.profile?.claims?.find((c) => c.placeId === p.id);
 
@@ -374,7 +371,7 @@ function renderPlace(p, posts, flags = []) {
   const flagBtn = (label, hint, fn) => h('button', { class: 'claim flag-opt', type: 'button', onclick: () => needLogin(fn) },
     h('span', { class: 'tick', 'aria-hidden': 'true' }, '⚑'), h('span', { class: 'mid' }, h('b', null, label), hint && h('small', null, hint)));
   const changes = h('details', { class: 'changes', id: 'flag-box' }, h('summary', null, 'Flag a problem'),
-    h('p', { class: 'muted' }, `Others check what you flag. When ${confirmAt} people say the same thing, the map updates.`),
+    h('p', { class: 'muted' }, 'Others check what you flag, and the map updates once enough people agree.'),
     h('p', { class: 'label' }, 'Wrong details'),
     flagBtn('The address or location is wrong', 'Or it moved. Move the pin, fix the address, level or unit', () => flagLocation(p)),
     flagBtn('The name is wrong', null, () => flagName(p)),
@@ -387,7 +384,7 @@ function renderPlace(p, posts, flags = []) {
     p.muslimOwned && claimRow(p, 'lost_muslim_owned', 'It is no longer Muslim-owned'),
     claimRow(p, 'not_halal', 'It is not halal at all any more', 'Not certified and not Muslim-owned. Takes it off the map'),
     h('div', { class: 'closed' },
-      h('p', null, p.closedNet ? `${p.closedNet} of ${closeAt} say it has closed` : 'Has it closed for good?'),
+      h('p', null, 'Has it closed for good?'),
       h('div', { class: 'row' },
         h('button', { class: 'mini', type: 'button', 'aria-pressed': String(p.myClosed === 1), onclick: () => act(p, () => rpc('report_closed', { place_id: p.id, value: p.myClosed === 1 ? 0 : 1 })) }, 'It closed'),
         (p.closedNet > 0 || p.myClosed === -1) && h('button', { class: 'mini', type: 'button', 'aria-pressed': String(p.myClosed === -1), onclick: () => act(p, () => rpc('report_closed', { place_id: p.id, value: p.myClosed === -1 ? 0 : -1 })) }, 'Still open'))));
@@ -425,9 +422,9 @@ function renderPlace(p, posts, flags = []) {
     h('section', null, h('h2', { class: 'h2' }, 'Worth it?'),
       h('div', { class: 'worths' }, worthBtn(1, "I'd come back", p.worth.one), worthBtn(2, 'Must try', p.worth.two))),
     pending.length > 0 && h('section', null, h('h2', { class: 'h2' }, 'Can you confirm?'),
-      h('p', { class: 'muted' }, `Needs ${confirmAt} people. Only confirm what you know.`), pending),
+      h('p', { class: 'muted' }, 'Only confirm what you know.'), pending),
     flags.length > 0 && h('section', null, h('h2', { class: 'h2' }, 'Flags to check'),
-      h('p', { class: 'muted' }, `Compare the old details with the new ones. Needs ${confirmAt} people. Only answer what you know.`),
+      h('p', { class: 'muted' }, 'Compare the old details with the new ones. Only answer what you know.'),
       flags.map((f) => flagCard(p, f))),
     h('section', null, h('h2', { class: 'h2' }, 'From food bloggers'),
       posts.length ? posts.map((x) => h('a', { class: 'post', href: `/blog/${encodeURIComponent(x.slug)}` }, h('b', null, x.title), h('small', null, `by ${x.penName}`), h('span', null, x.excerpt)))
@@ -654,7 +651,6 @@ function showFlagSpot(f) {
 }
 
 function flagCard(p, f) {
-  const { confirmAt } = state.settings;
   const cmp = (label, cls, ...kids) => h('div', { class: `cmp ${cls}` }, h('small', null, label), h('p', null, ...kids));
   let rows;
   if (f.kind === 'location') {
@@ -687,13 +683,13 @@ function flagCard(p, f) {
     ...rows,
     h('p', { class: 'muted small' }, `Flagged by ${f.by || 'someone'} · ${new Date(f.createdAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}`),
     f.mine
-      ? h('div', { class: 'row' }, h('p', { class: 'muted small grow' }, `You flagged this. ${f.yes} of ${confirmAt} agree so far.`),
+      ? h('div', { class: 'row' }, h('p', { class: 'muted small grow' }, 'You flagged this. Others will check it.'),
         h('button', { class: 'mini', type: 'button', onclick: takeBack }, 'Take back'))
       : h('div', { class: 'row votes' },
         h('button', { class: 'btn soft grow yes', type: 'button', 'aria-pressed': String(f.myVote === 1), onclick: () => answer(true) },
-          "Yes, that's right", h('b', null, `${Math.min(f.yes, confirmAt)}/${confirmAt}`)),
+          "Yes, that's right"),
         h('button', { class: 'btn soft grow no', type: 'button', 'aria-pressed': String(f.myVote === -1), onclick: () => answer(false) },
-          "No, it's wrong", h('b', null, `${Math.min(f.no, confirmAt)}/${confirmAt}`))));
+          "No, it's wrong")));
 }
 
 /** Sends a flag from one of the flag forms. */
@@ -704,7 +700,7 @@ function sendFlag(form, submit, fields, p, kind, after) {
       const list = await rpc('create_flag', { place_id: p.id, kind, after: after() });
       state.flagDraft = null;
       if (kind === 'other') toast('Sent to the admin team. Thanks!');
-      else if (list.some((x) => x.mine && x.kind === kind)) toast(`Flag sent. When ${state.settings.confirmAt} people agree, the place is updated.`);
+      else if (list.some((x) => x.mine && x.kind === kind)) toast('Flag sent. Others will check it.');
       else { celebrate(); toast('Thanks! The place is updated.'); }
       go(p.id);
       load();
@@ -715,7 +711,7 @@ function sendFlag(form, submit, fields, p, kind, after) {
     }
   };
 }
-const flagHint = () => h('p', { class: 'muted small' }, `Others will compare it with what the map shows now. When ${state.settings.confirmAt} people (you included) agree, the place is updated.`);
+const flagHint = () => h('p', { class: 'muted small' }, 'Others will compare it with what the map shows now. Once enough people agree, the place is updated.');
 const flagBack = (p) => () => { state.flagDraft = null; go(p.id); };
 
 function flagName(p) {
@@ -989,7 +985,7 @@ function renderForm() {
     field('note', 'Tip', note, '(optional)'),
     field('dineIn', '', check('dineIn', 'You can sit down and eat here. It is not catering or a factory.')),
     field('confident', '', check('confident', 'A Muslim can eat here confidently, without doubt.')),
-    h('p', { class: 'muted small' }, `Your pin shows as unconfirmed until ${state.settings.confirmAt} people (you included) confirm it.`),
+    h('p', { class: 'muted small' }, 'Your pin shows as unconfirmed (grey) until other people confirm it.'),
     choice,
     submit,
     h('button', { class: 'btn plain', type: 'button', onclick: () => { state.draft = null; closeSheet(); } }, 'Cancel'));
@@ -1108,7 +1104,6 @@ async function meView() {
   state.current = null;
   mark();
   const pr = account.profile;
-  const { confirmAt, closeAt } = state.settings;
   const line = (e, t) => h('div', null, h('span', { 'aria-hidden': 'true' }, e), h('p', null, t));
   const box = h('div', null, h('p', { class: 'muted' }, 'Loading…'));
   const favTitle = h('h2', { class: 'h2' }, 'My favourites');
@@ -1120,9 +1115,9 @@ async function meView() {
         pr.blogger ? `Blogger: ${pr.blogger.penName} (${pr.blogger.status})` : 'Become a food blogger'),
       h('div', { class: 'how' },
         line('📍', 'Pin places you can sit down and eat at.'),
-        line('✅', `${confirmAt} people confirm a badge, and the place is confirmed.`),
-        line('🔄', `${confirmAt} people say something changed, and the map follows.`),
-        line('🔒', `${closeAt} people say a shop closed, and it is taken down.`),
+        line('✅', 'When enough people confirm a badge, the place is confirmed.'),
+        line('🔄', 'When enough people say something changed, the map follows.'),
+        line('🔒', 'When enough people say a shop closed, it is taken down.'),
         line('👍', 'Tap 👍 or 👍👍 to tell others it is worth the trip.'),
         line('♥', 'Tap ♡ on a place to keep it in your favourites (up to 5).')),
       favTitle, favBox,

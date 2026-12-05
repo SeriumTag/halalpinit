@@ -28,7 +28,7 @@ test('place page: title, badges, level, worth, nav links, structured data', () =
   assert.match(html, /<title>Nasi Corner &lt;\/script&gt;.*Halal certified by MUIS, Muslim-owned \| HalalPinIt<\/title>/);
   assert.match(html, /<link rel="canonical" href="https:\/\/halal.example\/food\/nasi-corner-7">/);
   assert.match(html, /Halal certified by MUIS <small>Confirmed<\/small>/);
-  assert.match(html, /Muslim-owned <small>3 of 5 confirmed<\/small>/);
+  assert.match(html, /Muslim-owned <small>Not confirmed yet<\/small>/);
   assert.match(html, /Basement 1, unit #B1-02/);
   assert.match(html, /👍 4 would come back · 👍👍 9 say must try/);
   assert.match(html, /href="\/blog\/great-soup-3"/);
