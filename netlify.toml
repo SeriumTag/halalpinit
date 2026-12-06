@@ -39,6 +39,13 @@
   [headers.values]
     Cache-Control = "no-cache"
 
+# One address for everyone (and for the Android app): the old Netlify address forwards to the real one.
+[[redirects]]
+  from = "https://halalpinit.netlify.app/*"
+  to = "https://halalpinit.com/:splat"
+  status = 301
+  force = true
+
 [[redirects]]
   from = "/delete-account"
   to = "/delete-account.html"

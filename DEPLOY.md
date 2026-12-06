@@ -3,7 +3,7 @@
 You need free accounts at **Supabase** (database and sign-in), **Netlify** (hosting) and **Google Cloud**
 (for "Continue with Google"). Sign-in is Google only, so there is no email service to set up.
 
-Current live setup: site `https://halalpinit.netlify.app`, Supabase project `cdqrzdssackmndbvljxx` (named halalpinit).
+Current live setup: site `https://halalpinit.com` (the old `https://halalpinit.netlify.app` forwards to it), Supabase project `cdqrzdssackmndbvljxx` (named halalpinit).
 
 ## 1. Database: Supabase
 
@@ -11,8 +11,8 @@ Current live setup: site `https://halalpinit.netlify.app`, Supabase project `cdq
    own: the setup locks down every table and function in the project, so never share one with another app.
 2. In **SQL Editor**, run `supabase/migrations/20261202000001_schema.sql`, then `20261202000002_rules.sql`.
    Never run anything from `supabase/dev/`: that is for your own computer only.
-3. **Authentication > URL Configuration**: Site URL `https://halalpinit.netlify.app`, and add
-   `https://halalpinit.netlify.app/**` under Redirect URLs.
+3. **Authentication > URL Configuration**: Site URL `https://halalpinit.com`, and add
+   `https://halalpinit.com/**` (and the old `https://halalpinit.netlify.app/**`) under Redirect URLs.
 4. **Project Settings > API Keys**: note the publishable key (starts `sb_publishable_`). The project URL is
    `https://<project id>.supabase.co`. Never use the secret key anywhere in this app.
 
@@ -60,13 +60,13 @@ To change the live site, upload the changed files on GitHub into the same place 
    update public.profiles set role = 'admin'
    where id = (select id from auth.users where email = 'you@gmail.com');
    ```
-3. Open `https://halalpinit.netlify.app/admin` for owner claims, blogger applications and posts.
+3. Open `https://halalpinit.com/admin` for owner claims, blogger applications and posts.
    Before approving an owner, call the shop to check.
 
 ## 5. Tell Google Search
 
 In [Google Search Console](https://search.google.com/search-console) add the site and submit
-`https://halalpinit.netlify.app/sitemap.xml`.
+`https://halalpinit.com/sitemap.xml`.
 
 ## Changing the rules later
 
