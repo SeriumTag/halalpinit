@@ -1149,7 +1149,10 @@ async function meView() {
         line('👍', 'Tap 👍 or 👍👍 to tell others it is worth the trip.'),
         line('♥', 'Tap ♡ on a place to keep it in your favourites (up to 5).')),
       favTitle, favBox,
-      h('h2', { class: 'h2' }, 'My pins'), box));
+      h('h2', { class: 'h2' }, 'My pins'), box,
+      h('h2', { class: 'h2' }, 'My account'),
+      h('p', { class: 'muted' }, 'Deleting your account removes your name, favourites, confirmations and blog posts. Places you pinned stay on the map without your name.'),
+      h('button', { id: 'delete-account', class: 'btn soft wide danger', type: 'button', onclick: deleteAccount }, 'Delete my account')));
   snap('full');
   rpc('my_favourites').then((f) => {
     const live = f.places.filter((p) => p.status !== 'removed').length;
@@ -1164,6 +1167,30 @@ async function meView() {
     const places = await rpc('my_places');
     box.replaceChildren(...(places.length ? places.map(item) : [h('p', { class: 'muted' }, 'None yet. Know a good spot? Pin it!')]));
   } catch (e) { box.replaceChildren(h('p', null, e.message)); }
+}
+
+async function deleteAccount() {
+  if (!confirm('Delete your HalalPinIt account for good?\n\nYour name, favourites, confirmations and blog posts will be removed. This cannot be undone.')) return;
+  try {
+    await rpc('delete_my_account');
+  } catch (e) { return toast(e.message); }
+  await logout();
+  closeSheet();
+  load();
+  toast('Your account has been deleted.');
+}
+
+/** The "delete my account" link from the website (and the Play Store listing) opens the Me tab at the button. */
+function deleteRoute() {
+  if (location.hash !== '#delete-account') return false;
+  leaveHash();
+  needLogin(async () => {
+    await meView();
+    const b = $('delete-account');
+    b?.scrollIntoView({ block: 'center' });
+    b?.focus();
+  });
+  return true;
 }
 
 // ---------- search ----------
@@ -1288,6 +1315,7 @@ function dragSheet() {
 }
 
 function route() {
+  if (deleteRoute()) return;
   const id = hashId();
   if (id) openPlace(id);
   else if (state.view === 'place') closeSheet();
@@ -1327,6 +1355,9 @@ async function boot() {
   // Ask for the location straight away: the map opens on "halal near me".
   await nearMe({ quiet: true });
   if (!state.here) toast('Allow location to see halal food within 2 km of you.');
-  if (hashId()) openPlace(hashId());
+  if (!deleteRoute() && hashId()) openPlace(hashId());
 }
 boot();
+
+// Lets the phone show a friendly page when there's no internet (also needed for the Play Store app).
+if ('serviceWorker' in navigator) addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));

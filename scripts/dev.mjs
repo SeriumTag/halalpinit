@@ -13,12 +13,12 @@ const ORIGIN = `http://localhost:${PORT}`;
 const PUBLIC = join(dirname(fileURLToPath(import.meta.url)), '..', 'public');
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
-  '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json', '.txt': 'text/plain'
+  '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json', '.txt': 'text/plain'
 };
 const CSP = [
   "default-src 'self'", "script-src 'self' https://challenges.cloudflare.com", "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob: https://tiles.openfreemap.org https://tile.openstreetmap.org",
-  "connect-src 'self' https://tiles.openfreemap.org https://photon.komoot.io https://nominatim.openstreetmap.org",
+  "connect-src 'self' https://tiles.openfreemap.org https://photon.komoot.io https://nominatim.openstreetmap.org https://raw.githubusercontent.com",
   "worker-src 'self' blob:", "frame-src https://challenges.cloudflare.com", "object-src 'none'", "base-uri 'self'", "frame-ancestors 'none'"
 ].join('; ');
 
@@ -72,7 +72,7 @@ createServer(async (req, res) => {
     }
     let p;
     try { p = decodeURIComponent(path); } catch { p = '/'; }
-    const file = normalize(join(PUBLIC, p === '/' ? 'index.html' : p === '/admin' ? 'admin.html' : p === '/privacy' ? 'privacy.html' : p));
+    const file = normalize(join(PUBLIC, p === '/' ? 'index.html' : p === '/admin' ? 'admin.html' : p === '/privacy' ? 'privacy.html' : p === '/delete-account' ? 'delete-account.html' : p));
     if (!file.startsWith(PUBLIC + sep) || p.includes('\0')) { res.writeHead(404); return res.end('Not found'); }
     const body = await readFile(file).catch(() => null);
     if (!body) { res.writeHead(404); return res.end('Not found'); }

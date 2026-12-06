@@ -132,6 +132,7 @@ svg { display: block; }
 .btn:active, .chip:active, .claim:active, .worth:active, .dock-btn:active { scale: .96; }
 .btn.primary { background: var(--melon); color: #fff; }
 .btn.soft { background: var(--mist); }
+.btn.soft.danger { color: #b81634; margin-top: 10px; }
 .btn.plain { color: var(--muted); padding: 0 8px; }
 .btn.wide { width: 100%; }
 

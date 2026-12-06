@@ -1,3 +1,21 @@
-{ "name": "HalalPinIt", "short_name": "HalalPinIt", "start_url": "/", "display": "standalone",
-  "background_color": "#ffffff", "theme_color": "#0b7f52",
-  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }] }
+{
+  "id": "/",
+  "name": "HalalPinIt",
+  "short_name": "HalalPinIt",
+  "description": "Find halal certified and Muslim-owned places to eat near you, confirmed by the people who eat there.",
+  "lang": "en",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#ffffff",
+  "theme_color": "#0b7f52",
+  "categories": ["food", "travel", "lifestyle"],
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/maskable-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
+    { "src": "/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ]
+}

@@ -488,3 +488,19 @@ test('ownership claims can carry an optional photo that only admins see', async 
   c = (await ok('admin_queue', {}, admin)).claims.find((x) => x.placeId === p.id);
   assert.equal(c.proof, null);
 });
+
+test('a person can delete their own account; their pins stay without their name', async () => {
+  const gone = await sb.createUser('leaving@example.test', 'test-password', 'Leaving Soon');
+  const p = await pin({ name: 'Left Behind Diner' }, gone);
+  await ok('set_favourite', { place_id: p.id, favourite: true }, gone);
+  await ok('cast_vote', { place_id: p.id, claim: 'certified' }, U[1]);
+  assert.equal((await bad('delete_my_account', {})).code, '42501'); // guests can't
+  await ok('delete_my_account', {}, gone);
+  assert.equal((await sb.db.query('select count(*)::int as n from auth.users where id = $1', [gone])).rows[0].n, 0);
+  assert.equal((await sb.db.query('select count(*)::int as n from profiles where id = $1', [gone])).rows[0].n, 0);
+  assert.equal((await sb.db.query('select count(*)::int as n from favourites where user_id = $1', [gone])).rows[0].n, 0);
+  const left = await ok('place_detail', { place_id: p.id });
+  assert.equal(left.name, 'Left Behind Diner');
+  assert.equal(left.by, null);
+  assert.equal((await bad('delete_my_account', {}, admin)).hint, 'last_admin');
+});
