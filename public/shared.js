@@ -39,7 +39,7 @@ export function badgeText(p) {
 /** Singapore shopping malls by postal code. A place whose address ends in one of these is inside that mall. */
 export const MALLS = {
   // North
-  '738099': 'Causeway Point', '737737': 'Woods Square', '738623': 'Marsiling Mall', '769098': 'Northpoint City',
+  '738099': 'Causeway Point', '737737': 'Woods Square', '738623': 'Marsiling Mall', '769098': 'Northpoint City', '768019': 'Northpoint City South Wing',
   '750133': 'Canberra Plaza', '757713': 'Sun Plaza', '758459': 'Sembawang Shopping Centre',
   // Orchard & Central
   '238801': 'ION Orchard', '238872': 'Ngee Ann City / Takashimaya', '238873': 'Ngee Ann City / Takashimaya',

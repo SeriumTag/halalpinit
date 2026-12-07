@@ -85,3 +85,9 @@ test('the place page names the mall', () => {
   assert.match(html, /🛍️ VivoCity/);
   assert.doesNotMatch(placeHtml({ place, posts: [] }, origin), /🛍️/);
 });
+
+test('both Northpoint City wings are malls', async () => {
+  const { mallOf, mallCodes } = await import('../public/shared.js');
+  assert.equal(mallOf('1 Northpoint Drive #B2-144 Northpoint City 768019'), 'Northpoint City South Wing');
+  assert.deepEqual(mallCodes('northpoint').sort(), ['768019', '769098']);
+});
