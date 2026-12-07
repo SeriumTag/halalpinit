@@ -1,6 +1,6 @@
 /* global L, maplibregl */
 import { cfg, $, I, h, toast, debounce, store, rpc, account, onAccount, startAccount, refreshAccount, logout, needLogin, openAuth } from './core.js';
-import { TYPES, CERT_BODIES, levelName, navLinks, badgeText } from './shared.js';
+import { TYPES, CERT_BODIES, levelName, navLinks, badgeText, MALLS, mallOf, mallCodes } from './shared.js';
 
 const RADIUS = 2000;
 const state = {
@@ -252,7 +252,7 @@ function tags(p) {
 
 function item(p) {
   const gone = p.status === 'removed';
-  const bits = [far(metres(p)), levelName(p.level), p.unit].filter(Boolean).join(' · ');
+  const bits = [far(metres(p)), mallOf(p.address), levelName(p.level), p.unit].filter(Boolean).join(' · ');
   return h('button', { class: 'item', type: 'button', disabled: gone, onclick: () => go(p.id) },
     h('span', { class: `plate ${shade(p)}`, 'aria-hidden': 'true' }, iconOf(p)),
     h('span', { class: 'mid' },
@@ -440,7 +440,7 @@ function renderPlace(p, posts, flags = []) {
     p.ownerConfirmed && h('p', { class: 'muted' }, 'The owner confirmed this.'),
     h('div', { class: 'where' },
       h('div', { class: 'lvl' }, p.level < 0 ? 'Basement' : p.level === 0 ? 'Ground' : 'Level', h('b', null, levelShort(p.level))),
-      h('p', null, p.address, p.unit && h('small', null, `Unit ${p.unit}`), state.here && h('small', null, `${far(metres(p))} from you`))),
+      h('p', null, mallOf(p.address) && h('b', { class: 'mall' }, `🛍️ ${mallOf(p.address)}`), p.address, p.unit && h('small', null, `Unit ${p.unit}`), state.here && h('small', null, `${far(metres(p))} from you`))),
     h('div', { class: 'row actions' },
       h('button', { class: 'btn primary grow', type: 'button', icon: I.go, onclick: () => goThere(p) }, 'Go there'),
       h('button', { class: 'btn soft fav', type: 'button', 'aria-pressed': String(!!p.myFavourite),
@@ -1221,16 +1221,22 @@ const search = debounce(async () => {
   const q = $('q').value.trim();
   const mine = ++searchSeq;
   if (q.length < 2) return closeResults();
-  const [spots, addr] = await Promise.allSettled([
+  // A mall name finds the mall: its halal spots share the mall's postal code.
+  const malls = state.aiming ? [] : [...new Map(mallCodes(q).map((c) => [MALLS[c], c])).entries()].slice(0, 3);
+  const [spots, addr, ...inMalls] = await Promise.allSettled([
     state.aiming ? [] : rpc('search_places', { q }),
-    findAddresses(q, map.getCenter())
+    findAddresses(q, map.getCenter()),
+    ...malls.map(([, code]) => rpc('search_places', { q: code }))
   ]);
   if (mine !== searchSeq) return;
   const places = spots.value || [];
   const found = addr.value || [];
   const result = (icon, title, sub, fn) => h('button', { class: 'result', type: 'button', onclick: fn }, icon, h('span', null, h('b', null, title), h('small', null, sub)));
   const kids = [];
-  if (places.length) kids.push(h('h3', null, 'Halal spots'), ...places.map((p) => result(h('span', null, iconOf(p)), p.name, [levelName(p.level), p.address].join(' · '), () => { resetSearch(); go(p.id); })));
+  const mallHits = malls.map(([name], i) => ({ name, at: (inMalls[i].value || [])[0] })).filter((m) => m.at);
+  if (mallHits.length) kids.push(h('h3', null, 'Shopping malls'), ...mallHits.map((m) => result(h('span', { 'aria-hidden': 'true' }, '🛍️'), m.name,
+    'See the halal spots in this mall', () => pickAddress({ lat: m.at.lat, lng: m.at.lng }))));
+  if (places.length) kids.push(h('h3', null, 'Halal spots'), ...places.map((p) => result(h('span', null, iconOf(p)), p.name, [mallOf(p.address), levelName(p.level), p.address].filter(Boolean).join(' · '), () => { resetSearch(); go(p.id); })));
   if (found.length) kids.push(h('h3', null, 'Addresses'), ...found.map((a) => result(h('span', { icon: I.pin }), a.name, a.address, () => pickAddress(a))));
   if (!kids.length) kids.push(h('p', null, addr.status === 'rejected' ? 'Address search is not available right now.' : 'Nothing found. Try a street name or postal code.'));
   $('results').replaceChildren(...kids);

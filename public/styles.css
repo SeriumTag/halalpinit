@@ -170,6 +170,7 @@ svg { display: block; }
 .lvl b { display: block; font-size: 24px; font-weight: 900; color: var(--ink); line-height: 1.1; }
 .where p { min-width: 0; overflow-wrap: anywhere; line-height: 1.35; }
 .where small { display: block; font-size: 14.5px; color: var(--muted); }
+.where .mall { display: block; font-weight: 800; color: var(--leaf); margin-bottom: 2px; }
 .note { padding-left: 14px; border-left: 4px solid var(--mango); overflow-wrap: anywhere; }
 .closed { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 12px 0; border-top: 1px solid var(--line); }
 .closed p { font-size: 15px; color: var(--muted); }

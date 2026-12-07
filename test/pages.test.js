@@ -69,3 +69,19 @@ test('navigation links for each app', () => {
   assert.equal(l.apple, 'https://maps.apple.com/?daddr=1.5,103.5&q=A%20%26%20B');
   assert.equal(l.other, 'geo:1.5,103.5?q=1.5,103.5(A%20%26%20B)');
 });
+
+test('a place in a shopping mall shows the mall name', async () => {
+  const { mallOf, mallCodes } = await import('../public/shared.js');
+  assert.equal(mallOf('1 Woodlands Square #07-03 Causeway Point 738099'), 'Causeway Point');
+  assert.equal(mallOf('Singapore 038983'), 'Suntec City');
+  assert.equal(mallOf('Blk 123 Some Road 560123'), '');
+  assert.equal(mallOf(''), '');
+  assert.deepEqual(mallCodes('ngee ann'), ['238872', '238873']);
+  assert.deepEqual(mallCodes('ab'), []);
+});
+
+test('the place page names the mall', () => {
+  const html = placeHtml({ place: { ...place, address: '1 HarbourFront Walk #B2-K18 Vivo City 098585' }, posts: [] }, origin);
+  assert.match(html, /🛍️ VivoCity/);
+  assert.doesNotMatch(placeHtml({ place, posts: [] }, origin), /🛍️/);
+});

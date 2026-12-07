@@ -1,5 +1,5 @@
 // Turns place, post and blogger data into plain HTML pages that search engines can read.
-import { TYPES, levelName, navLinks, badgeText } from '../../public/shared.js';
+import { TYPES, levelName, navLinks, badgeText, mallOf } from '../../public/shared.js';
 
 const CONFIRM_AT = 5;
 
@@ -71,13 +71,13 @@ export function placeHtml({ place: p, posts }, origin) {
   return page({
     origin, path: `/food/${p.slug}`,
     title: `${p.name}: ${halal} | HalalPinIt`,
-    description: clip(`${p.name} is a ${type.label.toLowerCase()} at ${p.address} (${levelName(p.level)}). ${halal}. ${posts.length ? `${posts.length} food blog post${posts.length > 1 ? 's' : ''}.` : ''}`, 160),
+    description: clip(`${p.name} is a ${type.label.toLowerCase()} at ${mallOf(p.address) ? `${mallOf(p.address)}, ` : ''}${p.address} (${levelName(p.level)}). ${halal}. ${posts.length ? `${posts.length} food blog post${posts.length > 1 ? 's' : ''}.` : ''}`, 160),
     jsonLd: restaurantLd(p, origin),
     body: `<article>
 <p class="kicker">${type.icon} ${esc(type.label)}</p>
 <h1>${esc(p.name)}</h1>
 ${badges(p)}
-<p class="where"><b>${esc(levelName(p.level))}${p.unit ? `, unit ${esc(p.unit)}` : ''}</b><br>${esc(p.address)}</p>
+<p class="where">${mallOf(p.address) ? `<b>🛍️ ${esc(mallOf(p.address))}</b><br>` : ''}<b>${esc(levelName(p.level))}${p.unit ? `, unit ${esc(p.unit)}` : ''}</b><br>${esc(p.address)}</p>
 <p class="worth">👍 ${p.worth.one} would come back · 👍👍 ${p.worth.two} say must try</p>
 ${p.note ? `<p class="note">${esc(p.note)}</p>` : ''}
 ${goThere(p)}
@@ -107,7 +107,7 @@ export function postHtml({ post, blogger, place: p, more }, origin) {
 ${paragraphs(post.body)}
 </article>
 <aside class="author"><b>${esc(blogger.penName)}</b>${blogger.bio ? `<p>${esc(blogger.bio)}</p>` : ''}${site}</aside>
-${p ? `<section class="place"><h2>${esc(p.name)}</h2>${badges(p)}<p class="where">${esc(levelName(p.level))}${p.unit ? `, unit ${esc(p.unit)}` : ''} · ${esc(p.address)}</p>${goThere(p)}</section>`
+${p ? `<section class="place"><h2>${esc(p.name)}</h2>${badges(p)}<p class="where">${mallOf(p.address) ? `🛍️ ${esc(mallOf(p.address))} · ` : ''}${esc(levelName(p.level))}${p.unit ? `, unit ${esc(p.unit)}` : ''} · ${esc(p.address)}</p>${goThere(p)}</section>`
     : '<p class="muted">This place is no longer on the map.</p>'}
 ${more.length ? `<section><h2>More from ${esc(blogger.penName)}</h2>${more.map((x) => postCard(x)).join('\n')}</section>` : ''}`
   });

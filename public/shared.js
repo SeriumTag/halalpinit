@@ -35,3 +35,38 @@ export function badgeText(p) {
   if (p.muslimOwned) out.push({ kind: 'muslim', text: 'Muslim-owned', sure: p.muslimConfirmed, count: p.votes?.muslim_owned || 0 });
   return out.map((b) => ({ ...b, note: p.ownerConfirmed && b.sure ? 'Owner confirmed' : b.sure ? 'Confirmed' : 'Not confirmed yet' }));
 }
+
+/** Singapore shopping malls by postal code. A place whose address ends in one of these is inside that mall. */
+export const MALLS = {
+  // North
+  '738099': 'Causeway Point', '737737': 'Woods Square', '738623': 'Marsiling Mall', '769098': 'Northpoint City',
+  '750133': 'Canberra Plaza', '757713': 'Sun Plaza', '758459': 'Sembawang Shopping Centre',
+  // Orchard & Central
+  '238801': 'ION Orchard', '238872': 'Ngee Ann City / Takashimaya', '238873': 'Ngee Ann City / Takashimaya',
+  '238859': 'Paragon', '238895': '313@somerset', '238896': 'Orchard Central', '238839': 'Plaza Singapura',
+  '179105': 'Funan', '188021': 'Bugis Junction', '188067': 'Bugis+', '038983': 'Suntec City', '039594': 'Marina Square',
+  '018956': 'The Shoppes at Marina Bay Sands', '098585': 'VivoCity', '208539': 'City Square Mall', '237994': 'Great World',
+  '059413': 'Chinatown Point',
+  // West
+  '608549': 'Jem', '608532': 'Westgate', '609601': 'IMM Building', '648886': 'Jurong Point',
+  '689812': "Lot One Shoppers' Mall", '678278': 'Hillion Mall', '658713': 'West Mall',
+  // East
+  '819666': 'Jewel Changi Airport', '529510': 'Tampines Mall', '529536': 'Tampines 1', '529509': 'Century Square',
+  '467360': 'Bedok Mall', '449269': 'Parkway Parade', '486038': 'Changi City Point', '519612': 'Pasir Ris Mall',
+  '519599': 'Downtown East',
+  // North-East
+  '556083': 'NEX', '828761': 'Waterway Point', '545078': 'Compass One', '569933': 'AMK Hub', '797653': 'The Seletar Mall'
+};
+
+/** The mall a place is in, from the 6-digit postal code in its address, or ''. */
+export function mallOf(address) {
+  const codes = String(address || '').match(/\b\d{6}\b/g);
+  return (codes && MALLS[codes[codes.length - 1]]) || '';
+}
+
+/** Postal codes of the malls whose name contains the search words, e.g. "causeway" → ['738099']. */
+export function mallCodes(q) {
+  const t = String(q || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  if (t.length < 3) return [];
+  return Object.entries(MALLS).filter(([, name]) => name.toLowerCase().includes(t)).map(([code]) => code);
+}
