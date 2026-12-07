@@ -1,6 +1,6 @@
 /* global L, maplibregl */
 import { cfg, $, I, h, toast, debounce, store, rpc, account, onAccount, startAccount, refreshAccount, logout, needLogin, openAuth } from './core.js';
-import { TYPES, CERT_BODIES, levelName, navLinks, badgeText, spotOf, spotCodes } from './shared.js';
+import { TYPES, CERT_BODIES, levelName, navLinks, badgeText, spotOf, spotCodes, townsFor, MUIS_URL, inSingapore } from './shared.js';
 
 const RADIUS = 2000;
 const state = {
@@ -250,9 +250,22 @@ function tags(p) {
     h('span', { class: `tag ${b.kind} ${b.sure ? '' : 'unsure'}` }, b.text, h('small', null, b.note))));
 }
 
+/** Singapore only: let people check MUIS's own list. Its page has no link to one shop, so copy the name to paste in. */
+function muisCheck(p) {
+  if (!inSingapore(p)) return null;
+  return h('div', { class: 'muis-check' },
+    p.muis && h('p', { class: 'muted' }, "On MUIS's halal list."),
+    h('a', { class: 'btn soft muis', href: MUIS_URL, target: '_blank', rel: 'noopener', onclick: () => {
+      navigator.clipboard?.writeText(p.name)
+        .then(() => toast('Name copied: paste it in the MUIS search box.'))
+        .catch(() => toast(`Type "${p.name}" in the MUIS search box.`));
+      if (!navigator.clipboard) toast(`Type "${p.name}" in the MUIS search box.`);
+    } }, '✓ Check on MUIS'));
+}
+
 function item(p) {
   const gone = p.status === 'removed';
-  const bits = [far(metres(p)), spotOf(p.address)?.name, levelName(p.level), p.unit].filter(Boolean).join(' · ');
+  const bits = [far(metres(p)), spotOf(p)?.name, levelName(p.level), p.unit].filter(Boolean).join(' · ');
   return h('button', { class: 'item', type: 'button', disabled: gone, onclick: () => go(p.id) },
     h('span', { class: `plate ${shade(p)}`, 'aria-hidden': 'true' }, iconOf(p)),
     h('span', { class: 'mid' },
@@ -437,10 +450,11 @@ function renderPlace(p, posts, flags = []) {
 
   const scroll = h('div', { class: 'scroll' }, h('div', { class: 'place' },
     tags(p),
+    muisCheck(p),
     p.ownerConfirmed && h('p', { class: 'muted' }, 'The owner confirmed this.'),
     h('div', { class: 'where' },
       h('div', { class: 'lvl' }, p.level < 0 ? 'Basement' : p.level === 0 ? 'Ground' : 'Level', h('b', null, levelShort(p.level))),
-      h('p', null, spotOf(p.address) && h('b', { class: 'mall' }, `${spotOf(p.address).icon} ${spotOf(p.address).name}`), p.address, p.unit && h('small', null, `Unit ${p.unit}`), state.here && h('small', null, `${far(metres(p))} from you`))),
+      h('p', null, spotOf(p) && h('b', { class: 'mall' }, `${spotOf(p).icon} ${spotOf(p).name}`), p.address, p.unit && h('small', null, `Unit ${p.unit}`), state.here && h('small', null, `${far(metres(p))} from you`))),
     h('div', { class: 'row actions' },
       h('button', { class: 'btn primary grow', type: 'button', icon: I.go, onclick: () => goThere(p) }, 'Go there'),
       h('button', { class: 'btn soft fav', type: 'button', 'aria-pressed': String(!!p.myFavourite),
@@ -1222,35 +1236,40 @@ const search = debounce(async () => {
   const mine = ++searchSeq;
   if (q.length < 2) return closeResults();
   // A mall or MRT station name finds it: its halal spots share its postal code.
-  const malls = state.aiming ? [] : [...new Map(spotCodes(q).map((x) => [x.name, x])).values()].slice(0, 4);
+  const malls = state.aiming ? [] : [...new Map(spotCodes(q).map((x) => [`${x.name}|${x.town || ''}`, x])).values()].slice(0, 4);
+  // A town or its short form ("AMK", "WDL"): show the area, and search places and addresses by its full name.
+  const { towns, exact } = state.aiming ? { towns: [], exact: null } : townsFor(q);
+  const words = exact ? exact.name : q;
   const [spots, addr, ...inMalls] = await Promise.allSettled([
-    state.aiming ? [] : rpc('search_places', { q }),
-    findAddresses(q, map.getCenter()),
-    ...malls.map((x) => rpc('search_places', { q: x.code }))
+    state.aiming ? [] : rpc('search_places', { q: words }),
+    findAddresses(words, map.getCenter()),
+    ...malls.map((x) => (x.code ? rpc('search_places', { q: x.code }) : [{ lat: x.lat, lng: x.lng }]))
   ]);
   if (mine !== searchSeq) return;
   const places = spots.value || [];
   const found = addr.value || [];
   const result = (icon, title, sub, fn) => h('button', { class: 'result', type: 'button', onclick: fn }, icon, h('span', null, h('b', null, title), h('small', null, sub)));
   const kids = [];
+  if (towns.length) kids.push(h('h3', null, 'Areas'), ...towns.slice(0, 3).map((x) => result(h('span', { 'aria-hidden': 'true' }, '📍'), x.name,
+    'See the halal spots in this area', () => pickAddress({ lat: x.lat, lng: x.lng }, 15))));
   const mallHits = malls.map((x, i) => ({ ...x, at: (inMalls[i].value || [])[0] })).filter((m) => m.at);
   if (mallHits.length) kids.push(h('h3', null, 'Malls and MRT stations'), ...mallHits.map((m) => result(h('span', { 'aria-hidden': 'true' }, m.icon), m.name,
-    m.icon === '🚇' ? 'See the halal spots at this station' : 'See the halal spots in this mall', () => pickAddress({ lat: m.at.lat, lng: m.at.lng }))));
-  if (places.length) kids.push(h('h3', null, 'Halal spots'), ...places.map((p) => result(h('span', null, iconOf(p)), p.name, [spotOf(p.address)?.name, levelName(p.level), p.address].filter(Boolean).join(' · '), () => { resetSearch(); go(p.id); })));
+    m.icon === '🚇' ? 'See the halal spots at this station' : m.town ? `${m.town}, Malaysia` : 'See the halal spots in this mall', () => pickAddress({ lat: m.at.lat, lng: m.at.lng }))));
+  if (places.length) kids.push(h('h3', null, 'Halal spots'), ...places.map((p) => result(h('span', null, iconOf(p)), p.name, [spotOf(p)?.name, levelName(p.level), p.address].filter(Boolean).join(' · '), () => { resetSearch(); go(p.id); })));
   if (found.length) kids.push(h('h3', null, 'Addresses'), ...found.map((a) => result(h('span', { icon: I.pin }), a.name, a.address, () => pickAddress(a))));
   if (!kids.length) kids.push(h('p', null, addr.status === 'rejected' ? 'Address search is not available right now.' : 'Nothing found. Try a street name or postal code.'));
   $('results').replaceChildren(...kids);
   $('results').hidden = false;
 }, 350);
 function resetSearch() { searchSeq++; $('q').value = ''; $('q-clear').hidden = true; closeResults(); $('q').blur(); }
-function pickAddress(a) {
+function pickAddress(a, zoom = 17) {
   resetSearch();
   if (state.aiming) {
     aimAt(a);
   } else {
     state.mode = 'area';
     $('near').setAttribute('aria-pressed', 'false');
-    map.setView([a.lat, a.lng], 17);
+    map.setView([a.lat, a.lng], zoom);
     if (state.found) state.found.remove();
     state.found = L.circleMarker([a.lat, a.lng], { radius: 9, color: '#fff', weight: 3, fillColor: '#db2c49', fillOpacity: 1, interactive: false }).addTo(map);
   }

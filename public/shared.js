@@ -1,4 +1,5 @@
 // Shared by the app (browser) and the page functions (Netlify). No browser- or Node-only code here.
+import { MALLS_MY } from './malls-my.js';
 
 export const TYPES = {
   restaurant: { label: 'Restaurant', icon: '🍛' },
@@ -73,27 +74,109 @@ export const STATIONS = {
 
 const postal = (address) => { const c = String(address || '').match(/\b\d{6}\b/g); return c ? c[c.length - 1] : ''; };
 
-/** The mall or MRT station a place is in, from the postal code in its address: { icon, name }, or null. */
-export function spotOf(address) {
-  const c = postal(address);
+/** Metres between two points. */
+export function metresApart(a, b) {
+  const r = Math.PI / 180, dLat = (b.lat - a.lat) * r, dLng = (b.lng - a.lng) * r;
+  const s = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dLng / 2) ** 2;
+  return 12742000 * Math.asin(Math.sqrt(s));
+}
+
+const plainName = (n) => n.replace(/\s*\([^)]*\)\s*/g, ' ').trim();
+const MY = MALLS_MY.map(([name, town, state, lat, lng, formerly]) => ({ name: plainName(name), town, state, lat, lng, formerly: formerly || '' }));
+
+/**
+ * The mall or MRT station a place is in: { icon, name }, or null. Takes the place (or just its address).
+ * Singapore: by postal code (one code is one building). Malaysia: a postcode is a whole district, so a place is in a mall
+ * when it is within 120 m of it, or its address names the mall and it is within 5 km (same-name malls in other towns).
+ */
+export function spotOf(place) {
+  const p = typeof place === 'string' ? { address: place } : place || {};
+  const c = postal(p.address);
   if (MALLS[c]) return { icon: '🛍️', name: MALLS[c] };
   if (STATIONS[c]) return { icon: '🚇', name: STATIONS[c] };
-  return null;
+  if (c || !Number.isFinite(p.lat) || !Number.isFinite(p.lng) || inSingapore(p)) return null;
+  const where = squash(p.address);
+  let best = null, bestM = Infinity;
+  for (const m of MY) {
+    const d = metresApart(p, m);
+    const named = d < 5000 && squash(m.name).length >= 5 && (where.includes(squash(m.name)) || (m.formerly && where.includes(squash(m.formerly))));
+    if ((d <= 120 || named) && d < bestM) { best = m; bestM = d; }
+  }
+  return best && { icon: '🛍️', name: best.name };
 }
 
 /** Just the mall name, or ''. */
 export const mallOf = (address) => MALLS[postal(address)] || '';
 
-/** Malls and MRT stations whose name contains the search words: [{ code, icon, name }]. */
+/** Other names people type for a mall or station. */
+const ALSO = {
+  'AMK Hub': 'Ang Mo Kio Hub', VivoCity: 'Vivo City', 'Northpoint City': 'North Point', 'Northpoint City South Wing': 'North Point',
+  'Tampines 1': 'Tampines One', 'Bugis+': 'Bugis Plus', '313@somerset': '313 Somerset', "Lot One Shoppers' Mall": 'Lot 1',
+  'The Shoppes at Marina Bay Sands': 'MBS', 'Jewel Changi Airport': 'Changi Airport', 'IMM Building': 'IMM Jurong',
+  'Ngee Ann City / Takashimaya': 'Taka', NEX: 'Serangoon NEX', Jem: 'Jurong East Mall', 'one-north MRT': 'One North MRT'
+};
+/** Lower case, letters and digits only: "Ang Mo Kio Hub" and "angmokio hub" both become "angmokiohub". */
+const squash = (t) => String(t || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+
+/**
+ * Malls and MRT stations whose name (or other name) contains the search words.
+ * Singapore ones come with a postal `code` (the app looks up where its places are); Malaysian ones with `lat`/`lng` and `town`.
+ */
 export function spotCodes(q) {
-  const t = String(q || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  const t = squash(q);
   if (t.length < 3) return [];
+  const has = (...names) => names.some((n) => n && squash(n).includes(t));
   return [...Object.entries(MALLS).map(([code, name]) => ({ code, icon: '🛍️', name })),
     ...Object.entries(STATIONS).map(([code, name]) => ({ code, icon: '🚇', name }))]
-    .filter((x) => x.name.toLowerCase().includes(t));
+    .filter((x) => has(x.name, ALSO[x.name]))
+    .concat(MY.filter((m) => has(m.name, m.formerly)).map((m) => ({ icon: '🛍️', name: m.name, town: m.town, lat: m.lat, lng: m.lng })));
 }
 
 /** Postal codes of the malls whose name contains the search words, e.g. "causeway" → ['738099']. */
 export function mallCodes(q) {
   return spotCodes(q).filter((x) => x.icon === '🛍️').map((x) => x.code);
+}
+
+/**
+ * Towns and areas: the middle of the halal places whose address names them (live data, 2026-12-07),
+ * plus short forms people type. Bukit Timah uses Beauty World, since Bukit Timah Road runs into town.
+ */
+export const TOWNS = [
+  ['Woodlands', ['WDL'], 1.4360, 103.7866], ['Ang Mo Kio', ['AMK'], 1.3692, 103.8485], ['Yishun', ['YS'], 1.4282, 103.8369],
+  ['Tampines', ['TPN', 'TAMP'], 1.3532, 103.9438], ['Toa Payoh', ['TPY'], 1.3329, 103.8490], ['Choa Chu Kang', ['CCK'], 1.3850, 103.7450],
+  ['Bukit Batok', ['BB'], 1.3501, 103.7492], ['Bukit Panjang', ['BP'], 1.3802, 103.7642], ['Jurong East', ['JE'], 1.3349, 103.7452],
+  ['Jurong West', ['JW'], 1.3396, 103.7067], ['Pasir Ris', ['PR'], 1.3738, 103.9498], ['Punggol', ['PG'], 1.4065, 103.9061],
+  ['Sengkang', ['SK'], 1.3920, 103.8937], ['Sembawang', ['SBW'], 1.4482, 103.8196], ['Serangoon', ['SGN'], 1.3507, 103.8719],
+  ['Hougang', ['HG'], 1.3725, 103.8886], ['Bedok', ['BDK'], 1.3269, 103.9304], ['Bishan', ['BSH'], 1.3503, 103.8486],
+  ['Clementi', ['CTI'], 1.3152, 103.7649], ['Queenstown', ['QT'], 1.2944, 103.8061], ['Bukit Merah', ['BM'], 1.2839, 103.8175],
+  ['Geylang', ['GL'], 1.3167, 103.8925], ['Marine Parade', ['MP'], 1.3012, 103.9052], ['Kallang', [], 1.3097, 103.8709],
+  ['Whampoa', [], 1.3218, 103.8592], ['Bukit Timah', ['BT'], 1.3417, 103.7758], ['Novena', [], 1.3202, 103.8438],
+  ['Changi', [], 1.3407, 103.9836], ['Boon Lay', [], 1.3393, 103.7125], ['Admiralty', [], 1.4404, 103.8016],
+  ['Khatib', [], 1.4168, 103.8338], ['Simei', [], 1.3417, 103.9530], ['Marsiling', [], 1.4366, 103.7786],
+  ['Yew Tee', [], 1.3974, 103.7474], ['Tiong Bahru', [], 1.2864, 103.8273], ['Bugis', [], 1.2991, 103.8554],
+  ['Orchard', [], 1.3015, 103.8369], ['Kembangan', [], 1.3210, 103.9130], ['Eunos', [], 1.3190, 103.8948],
+  ['Paya Lebar', [], 1.3188, 103.8926], ['Aljunied', [], 1.3196, 103.8846], ['Potong Pasir', [], 1.3325, 103.8678],
+  ['Bendemeer', [], 1.3192, 103.8630], ['Holland Village', [], 1.3109, 103.7953], ['Pioneer', [], 1.3386, 103.6973],
+  ['Seletar', [], 1.3914, 103.8762], ['Tuas', [], 1.3216, 103.6567]
+].map(([name, short, lat, lng]) => ({ name, short, lat, lng }));
+
+/**
+ * Towns matching the search words: the full name by part ("ang mo", "angmokio"), or a short form exactly ("AMK", "wdl").
+ * `exact` is the town whose short form was typed, so the rest of the search can use its full name.
+ */
+export function townsFor(q) {
+  const t = squash(q);
+  if (t.length < 2) return { towns: [], exact: null };
+  const exact = TOWNS.find((x) => x.short.some((s) => squash(s) === t)) || null;
+  const towns = TOWNS.filter((x) => x === exact || (t.length >= 3 && squash(x.name).includes(t)));
+  return { towns, exact };
+}
+
+/** MUIS's own list of halal-certified places in Singapore, for people who want to check for themselves. */
+export const MUIS_URL = 'https://halal.muis.gov.sg/halal/establishments';
+
+/** A Singapore place: a 6-digit postal code at the end of the address, or a spot inside Singapore. */
+export function inSingapore(p) {
+  if (/\b\d{6}\s*$/.test(String(p?.address || '').trim())) return true;
+  return p?.lat >= 1.15 && p?.lat <= 1.48 && p?.lng >= 103.59 && p?.lng <= 104.1;
 }

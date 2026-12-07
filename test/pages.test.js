@@ -109,3 +109,47 @@ test('MRT stations show like malls, with a train icon', async () => {
   const html = placeHtml({ place: { ...place, address: '30 Woodlands Avenue 2 #01-22 Woodlands MRT Station 738343' }, posts: [] }, origin);
   assert.match(html, /🚇 Woodlands MRT/);
 });
+
+test('malls are found by other names, ignoring spaces', async () => {
+  const { spotCodes } = await import('../public/shared.js');
+  for (const q of ['ang mo kio hub', 'angmokio hub', 'AMK Hub', 'amkhub']) assert.deepEqual(spotCodes(q).map((x) => x.name), ['AMK Hub'], q);
+  assert.deepEqual(spotCodes('vivo city').map((x) => x.name), ['VivoCity']);
+  assert.deepEqual(spotCodes('north point').map((x) => x.name).sort(), ['Northpoint City', 'Northpoint City South Wing']);
+});
+
+test('towns: full names, short forms, and nothing for random letters', async () => {
+  const { townsFor, spotCodes } = await import('../public/shared.js');
+  for (const q of ['WDL', 'wdl', 'woodlands', 'Wood lands']) assert.deepEqual(townsFor(q).towns.map((x) => x.name), ['Woodlands'], q);
+  assert.equal(townsFor('WDL').exact.name, 'Woodlands');
+  assert.equal(townsFor('woodlands').exact, null);
+  assert.deepEqual(townsFor('AMK').towns.map((x) => x.name), ['Ang Mo Kio']);
+  assert.deepEqual(spotCodes('AMK').map((x) => x.name), ['AMK Hub']);
+  assert.deepEqual(townsFor('Yishun').towns.map((x) => x.name), ['Yishun']);
+  assert.deepEqual(townsFor('ab').towns, []);
+});
+
+test('Malaysian malls: by distance or by name nearby, and found in search with their town', async () => {
+  const { spotOf, spotCodes } = await import('../public/shared.js');
+  const { MALLS_MY } = await import('../public/malls-my.js');
+  const mv = MALLS_MY.find((m) => m[0] === 'Mid Valley Megamall');
+  assert.ok(mv, 'Mid Valley Megamall has a map position');
+  const at = { lat: mv[3], lng: mv[4] };
+  const north = (m) => ({ lat: at.lat + m / 111320, lng: at.lng });
+  assert.equal(spotOf({ ...north(50), address: 'Lingkaran Syed Putra, 59200 Kuala Lumpur' })?.name, 'Mid Valley Megamall');
+  assert.equal(spotOf({ ...north(2000), address: 'Jalan Klang Lama, 58000 Kuala Lumpur' }), null);
+  const pav = MALLS_MY.find((m) => m[0] === 'Pavilion Kuala Lumpur');
+  assert.equal(spotOf({ lat: pav[3] + 0.003, lng: pav[4], address: 'Lot 6.24, Pavilion Kuala Lumpur, 168 Jln Bukit Bintang, 55100 KL' })?.name, 'Pavilion Kuala Lumpur');
+  const mid = spotCodes('mid valley').map((x) => `${x.name} (${x.town})`);
+  assert.ok(mid.includes('Mid Valley Megamall (Kuala Lumpur)'), mid.join());
+  assert.ok(mid.includes('The Mall, Mid Valley Southkey (Johor Bahru)'), mid.join());
+  // Singapore is unchanged: postal codes still decide.
+  assert.equal(spotOf({ lat: 1.436, lng: 103.786, address: '1 Woodlands Square Causeway Point 738099' })?.name, 'Causeway Point');
+  assert.equal(spotOf({ lat: 1.30, lng: 103.85, address: 'Somewhere in Singapore' }), null);
+});
+
+test('Singapore place pages link to MUIS; Malaysian ones do not', () => {
+  const sg = placeHtml({ place: { ...place, address: '1 HarbourFront Walk #B2-K18 Vivo City 098585' }, posts: [] }, origin);
+  assert.match(sg, /href="https:\/\/halal\.muis\.gov\.sg\/halal\/establishments"/);
+  const my = placeHtml({ place: { ...place, lat: 1.5, lng: 103.76, address: 'Jalan Seladang, 80250 Johor Bahru' }, posts: [] }, origin);
+  assert.doesNotMatch(my, /halal\.muis\.gov\.sg/);
+});
