@@ -596,12 +596,23 @@ export const FIX = {
   'City Mall Shopping Centre': [5.96172, 116.09653],
   'EG Mall Penampang': [5.9283, 116.09112],
   'Sing Kwong Shopping Complex': [2.26547, 111.85956],
+  // Looked up by hand on 2026-12-07 (not in Photon/OpenStreetMap under these names).
+  'KIPMall Setapak': [3.20433, 101.72109],
+  'Banting Centro Mall (BCM)': [2.81477, 101.50302],
+  '1Plaza Kuala Selangor': [3.32137, 101.27208],
+  'Sabak Sentral Mall': [3.77025, 100.98347],
+  'U Sentral Segamat': [2.51282, 102.82144],
+  'Melaka Premier Outlet': [2.44361, 102.20584],
+  'TMG Mall Tanjung Lumpur': [3.77676, 103.32002],
+  'KSM Mall': [6.1132, 102.2499],
+  'EG Mall Inanam': [6.00614, 116.14487],
+  'Centre Point Shopping Complex Lahad Datu': [5.02224, 118.3294],
+  'Tun Jugah Shopping Center': [1.55705, 110.35323],
+  'NAIM Street Mall': [3.17048, 113.04816],
 };
 
-// Malls neither Photon nor OpenStreetMap could place reliably: left out rather than shown in the wrong spot.
-export const SKIP = new Set(['KIPMall Setapak', 'Banting Centro Mall (BCM)', '1Plaza Kuala Selangor', 'Sabak Sentral Mall',
-  'U Sentral Segamat', 'Melaka Premier Outlet', 'TMG Mall Tanjung Lumpur', 'KSM Mall', 'EG Mall Inanam',
-  'Centre Point Shopping Complex Lahad Datu', 'Tun Jugah Shopping Center', 'NAIM Street Mall']);
+// Malls to leave out rather than show in the wrong spot (none right now).
+export const SKIP = new Set([]);
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const list = malls();
