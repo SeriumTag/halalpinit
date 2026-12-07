@@ -170,7 +170,7 @@ export function openAuth(opts = {}) {
   dlg.replaceChildren(
     h('button', { class: 'icon-btn x', type: 'button', 'aria-label': 'Close', icon: I.x, onclick: () => dlg.close() }),
     h('div', { class: 'brand' }, h('img', { src: '/icon.svg', width: 56, height: 56, alt: '' }),
-      h('h2', { id: 'auth-title' }, 'Join Food Paradise'),
+      h('h2', { id: 'auth-title' }, 'Join HalalPinIt'),
       h('p', null, 'Sign in to pin spots, vote and write. Browsing is open to everyone.')),
     google,
     h('p', { class: 'fine' }, 'We use your Google name and email only. Your name shows on things you pin and vote on; your email stays private. ',

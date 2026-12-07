@@ -284,7 +284,7 @@ function renderList() {
         h('b', null, near ? 'Nothing pinned within 2 km yet' : 'No spots here yet'),
         h('p', null, 'Know a good halal place nearby? Pin it for everyone.'),
         h('button', { class: 'btn primary', type: 'button', icon: I.pin, onclick: startPin }, 'Pin a spot')));
-  show(head(list.length ? `${count(list.length, 'halal spot')}` : 'Food Paradise', near ? 'within 2 km of you' : 'in this area', { action: !wide() && close() }), scroll);
+  show(head(list.length ? `${count(list.length, 'halal spot')}` : 'HalalPinIt', near ? 'within 2 km of you' : 'in this area', { action: !wide() && close() }), scroll);
   scroll.scrollTop = was;
   if (!wide() && $('sheet').dataset.snap === 'closed') snap('half');
 }
