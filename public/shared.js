@@ -58,15 +58,42 @@ export const MALLS = {
   '556083': 'NEX', '828761': 'Waterway Point', '545078': 'Compass One', '569933': 'AMK Hub', '797653': 'The Seletar Mall'
 };
 
-/** The mall a place is in, from the 6-digit postal code in its address, or ''. */
-export function mallOf(address) {
-  const codes = String(address || '').match(/\b\d{6}\b/g);
-  return (codes && MALLS[codes[codes.length - 1]]) || '';
+/** MRT stations by postal code: the ones with halal food on the map (from the places' own addresses). */
+export const STATIONS = {
+  '048618': 'Raffles Place MRT', '138647': 'one-north MRT', '139345': 'Buona Vista MRT', '149729': 'Queenstown MRT',
+  '158792': 'Redhill MRT', '188476': 'Bugis MRT', '189562': 'Esplanade MRT', '208699': 'Lavender MRT', '238878': 'Orchard MRT',
+  '278995': 'Holland Village MRT', '347694': 'Potong Pasir MRT', '387405': 'Kallang MRT', '388310': 'Aljunied MRT',
+  '409006': 'Paya Lebar MRT', '409423': 'Eunos MRT', '416551': 'Kembangan MRT', '519634': 'Pasir Ris MRT',
+  '529538': 'Tampines MRT', '529544': 'Tampines MRT', '529888': 'Simei MRT', '545062': 'Sengkang MRT', '579827': 'Bishan MRT',
+  '609959': 'Chinese Garden MRT', '648310': 'Pioneer MRT', '649845': 'Lakeside MRT', '649846': 'Boon Lay MRT',
+  '659083': 'Bukit Gombak MRT', '659958': 'Bukit Batok MRT', '689715': 'Yew Tee MRT', '689810': 'Choa Chu Kang MRT',
+  '737736': 'Woodlands MRT', '738343': 'Woodlands MRT', '738344': 'Admiralty MRT', '738702': 'Kranji MRT',
+  '739044': 'Marsiling MRT', '759775': 'Sembawang MRT', '769092': 'Khatib MRT', '769093': 'Yishun MRT'
+};
+
+const postal = (address) => { const c = String(address || '').match(/\b\d{6}\b/g); return c ? c[c.length - 1] : ''; };
+
+/** The mall or MRT station a place is in, from the postal code in its address: { icon, name }, or null. */
+export function spotOf(address) {
+  const c = postal(address);
+  if (MALLS[c]) return { icon: '🛍️', name: MALLS[c] };
+  if (STATIONS[c]) return { icon: '🚇', name: STATIONS[c] };
+  return null;
+}
+
+/** Just the mall name, or ''. */
+export const mallOf = (address) => MALLS[postal(address)] || '';
+
+/** Malls and MRT stations whose name contains the search words: [{ code, icon, name }]. */
+export function spotCodes(q) {
+  const t = String(q || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  if (t.length < 3) return [];
+  return [...Object.entries(MALLS).map(([code, name]) => ({ code, icon: '🛍️', name })),
+    ...Object.entries(STATIONS).map(([code, name]) => ({ code, icon: '🚇', name }))]
+    .filter((x) => x.name.toLowerCase().includes(t));
 }
 
 /** Postal codes of the malls whose name contains the search words, e.g. "causeway" → ['738099']. */
 export function mallCodes(q) {
-  const t = String(q || '').trim().toLowerCase().replace(/\s+/g, ' ');
-  if (t.length < 3) return [];
-  return Object.entries(MALLS).filter(([, name]) => name.toLowerCase().includes(t)).map(([code]) => code);
+  return spotCodes(q).filter((x) => x.icon === '🛍️').map((x) => x.code);
 }

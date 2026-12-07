@@ -98,3 +98,14 @@ test('both Jurong Point postal codes are Jurong Point', async () => {
   assert.equal(mallOf('1 Jurong West Central 2 #B1-42 Jurong Point 648886'), 'Jurong Point');
   assert.deepEqual(mallCodes('jurong point').sort(), ['648331', '648886']);
 });
+
+test('MRT stations show like malls, with a train icon', async () => {
+  const { spotOf, spotCodes } = await import('../public/shared.js');
+  assert.deepEqual(spotOf('20 Tampines Central 1 #01-03 Tampines MRT Station 529538'), { icon: '🚇', name: 'Tampines MRT' });
+  assert.deepEqual(spotOf('15 Tampines Central 1 #B1-07 Tampines MRT Station (DT32) 529544'), { icon: '🚇', name: 'Tampines MRT' });
+  assert.deepEqual(spotOf('1 Woodlands Square Causeway Point 738099'), { icon: '🛍️', name: 'Causeway Point' });
+  assert.equal(spotOf('238 Thomson Road Novena Square 307683'), null);
+  assert.deepEqual(spotCodes('tampines').map((x) => x.name), ['Tampines Mall', 'Tampines 1', 'Tampines MRT', 'Tampines MRT']);
+  const html = placeHtml({ place: { ...place, address: '30 Woodlands Avenue 2 #01-22 Woodlands MRT Station 738343' }, posts: [] }, origin);
+  assert.match(html, /🚇 Woodlands MRT/);
+});
