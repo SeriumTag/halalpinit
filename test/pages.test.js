@@ -91,3 +91,10 @@ test('both Northpoint City wings are malls', async () => {
   assert.equal(mallOf('1 Northpoint Drive #B2-144 Northpoint City 768019'), 'Northpoint City South Wing');
   assert.deepEqual(mallCodes('northpoint').sort(), ['768019', '769098']);
 });
+
+test('both Jurong Point postal codes are Jurong Point', async () => {
+  const { mallOf, mallCodes } = await import('../public/shared.js');
+  assert.equal(mallOf('63 Jurong West Central 3 #01-28 Jurong Point 648331'), 'Jurong Point');
+  assert.equal(mallOf('1 Jurong West Central 2 #B1-42 Jurong Point 648886'), 'Jurong Point');
+  assert.deepEqual(mallCodes('jurong point').sort(), ['648331', '648886']);
+});

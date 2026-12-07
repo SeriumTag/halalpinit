@@ -48,7 +48,7 @@ export const MALLS = {
   '018956': 'The Shoppes at Marina Bay Sands', '098585': 'VivoCity', '208539': 'City Square Mall', '237994': 'Great World',
   '059413': 'Chinatown Point',
   // West
-  '608549': 'Jem', '608532': 'Westgate', '609601': 'IMM Building', '648886': 'Jurong Point',
+  '608549': 'Jem', '608532': 'Westgate', '609601': 'IMM Building', '648886': 'Jurong Point', '648331': 'Jurong Point',
   '689812': "Lot One Shoppers' Mall", '678278': 'Hillion Mall', '658713': 'West Mall',
   // East
   '819666': 'Jewel Changi Airport', '529510': 'Tampines Mall', '529536': 'Tampines 1', '529509': 'Century Square',
