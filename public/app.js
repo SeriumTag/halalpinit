@@ -254,13 +254,13 @@ function tags(p) {
 function muisCheck(p) {
   if (!inSingapore(p)) return null;
   return h('div', { class: 'muis-check' },
-    p.muis && h('p', { class: 'muted' }, "On MUIS's halal list."),
+    h('p', { class: 'muted' }, 'Double-check it yourself:'),
     h('a', { class: 'btn soft muis', href: MUIS_URL, target: '_blank', rel: 'noopener', onclick: () => {
       navigator.clipboard?.writeText(p.name)
         .then(() => toast('Name copied: paste it in the MUIS search box.'))
         .catch(() => toast(`Type "${p.name}" in the MUIS search box.`));
       if (!navigator.clipboard) toast(`Type "${p.name}" in the MUIS search box.`);
-    } }, '✓ Check on MUIS'));
+    } }, 'MUIS site ↗'));
 }
 
 function item(p) {

@@ -78,7 +78,7 @@ export function placeHtml({ place: p, posts }, origin) {
 <h1>${esc(p.name)}</h1>
 ${badges(p)}
 <p class="where">${spotOf(p) ? `<b>${spotOf(p).icon} ${esc(spotOf(p).name)}</b><br>` : ''}<b>${esc(levelName(p.level))}${p.unit ? `, unit ${esc(p.unit)}` : ''}</b><br>${esc(p.address)}</p>
-${inSingapore(p) ? `<p class="muis"><a href="${MUIS_URL}" rel="noopener">✓ Check on MUIS</a>: search for this place on MUIS's own list of halal-certified places.</p>
+${inSingapore(p) ? `<p class="muis">Double-check it yourself on the <a href="${MUIS_URL}" rel="noopener">MUIS site</a>: search for this place on MUIS's own list of halal-certified places.</p>
 ` : ''}<p class="worth">👍 ${p.worth.one} would come back · 👍👍 ${p.worth.two} say must try</p>
 ${p.note ? `<p class="note">${esc(p.note)}</p>` : ''}
 ${goThere(p)}
