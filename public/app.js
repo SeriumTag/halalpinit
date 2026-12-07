@@ -250,6 +250,10 @@ function tags(p) {
     h('span', { class: `tag ${b.kind} ${b.sure ? '' : 'unsure'}` }, b.text, h('small', null, b.note))));
 }
 
+/** Let search engines know about a new page now (best effort: never in the way of the person posting). */
+const announce = (path) => fetch('/api/indexnow', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ path }) }).catch(() => {});
+
 /** Singapore only: let people check MUIS's own list. Its page has no link to one shop, so copy the name to paste in. */
 function muisCheck(p) {
   if (!inSingapore(p)) return null;
@@ -667,6 +671,7 @@ function postForm(p) {
     e.preventDefault(); clearErrors(form); submit.disabled = true;
     try {
       const post = await rpc('create_post', { place_id: p.id, title: title.value, body: body.value });
+      announce(`/blog/${encodeURIComponent(post.slug)}`);
       celebrate();
       location.href = `/blog/${encodeURIComponent(post.slug)}`;
     } catch (err) { submit.disabled = false; showError(fields, err); }
@@ -1060,6 +1065,7 @@ function renderForm() {
     }
     try {
       const place = await rpc('create_place', { place: d });
+      if (place.slug) announce(`/food/${encodeURIComponent(place.slug)}`);
       state.draft = null;
       celebrate();
       toast('Pinned! Ask friends who know it to confirm.');

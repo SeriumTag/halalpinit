@@ -172,6 +172,60 @@ export function townsFor(q) {
   return { towns, exact };
 }
 
+/** Web address form of a name: "AMK Hub" → "amk-hub", "Lot One Shoppers' Mall" → "lot-one-shoppers-mall". */
+export const slugOf = (name) => String(name).toLowerCase().replace(/&/g, ' and ').replace(/['’]/g, '')
+  .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+
+/**
+ * Every area with its own page at /halal/<slug>: Singapore towns, malls and MRT stations, and Malaysian malls.
+ * Singapore malls and stations are found by postal code (one mall can have several); the rest by map position.
+ */
+export const AREAS = (() => {
+  const list = [], taken = new Set();
+  const add = (a, also) => {
+    let slug = slugOf(a.name);
+    if (taken.has(slug) && also) slug = `${slug}-${slugOf(also)}`;
+    if (taken.has(slug)) return;
+    taken.add(slug);
+    list.push({ ...a, slug });
+  };
+  for (const t of TOWNS) add({ kind: 'town', icon: '📍', name: t.name, lat: t.lat, lng: t.lng });
+  const byName = (codes, kind, icon) => {
+    const groups = new Map();
+    for (const [code, name] of Object.entries(codes)) groups.set(name, [...(groups.get(name) || []), code]);
+    for (const [name, list] of groups) add({ kind, icon, name, codes: list });
+  };
+  byName(MALLS, 'mall', '🛍️');
+  byName(STATIONS, 'station', '🚇');
+  const twice = new Set(MY.map((m) => m.name).filter((n, i, all) => all.indexOf(n) !== i));
+  for (const m of MY) add({ kind: 'my', icon: '🛍️', name: twice.has(m.name) ? `${m.name} ${m.town}` : m.name, mall: m.name, town: m.town, state: m.state, lat: m.lat, lng: m.lng }, m.town);
+  return list;
+})();
+export const areaBySlug = (slug) => AREAS.find((a) => a.slug === slug) || null;
+
+/** The Singapore town a place is in: the nearest town centre within 2.5 km. */
+export function townOf(p) {
+  if (!inSingapore(p) || !Number.isFinite(p?.lat)) return null;
+  let best = null, bestM = 2500;
+  for (const t of TOWNS) { const d = metresApart(p, t); if (d < bestM) { best = t; bestM = d; } }
+  return best && AREAS.find((a) => a.kind === 'town' && a.name === best.name);
+}
+
+/** The area page for the mall or station a place is in, if any. */
+export function spotAreaOf(p) {
+  const s = spotOf(p);
+  if (!s) return null;
+  const c = postal(p.address);
+  return AREAS.find((a) => (a.codes ? a.codes.includes(c) : a.kind === 'my' && a.mall === s.name && metresApart(p, a) < 5000)) || null;
+}
+
+/** Does this place belong on that area's page? */
+export function inArea(p, a) {
+  if (a.kind === 'town') return townOf(p)?.slug === a.slug;
+  if (a.codes) return a.codes.includes(postal(p.address));
+  return spotAreaOf(p)?.slug === a.slug;
+}
+
 /** MUIS's own list of halal-certified places in Singapore, for people who want to check for themselves. */
 export const MUIS_URL = 'https://halal.muis.gov.sg/halal/establishments';
 

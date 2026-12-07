@@ -153,3 +153,55 @@ test('Singapore place pages link to MUIS; Malaysian ones do not', () => {
   const my = placeHtml({ place: { ...place, lat: 1.5, lng: 103.76, address: 'Jalan Seladang, 80250 Johor Bahru' }, posts: [] }, origin);
   assert.doesNotMatch(my, /halal\.muis\.gov\.sg/);
 });
+
+test('area pages: places listed with links, breadcrumbs, empty areas kept out of search', async () => {
+  const { areaHtml, areaIndexHtml } = await import('../netlify/lib/render.mjs');
+  const { areaBySlug, inArea } = await import('../public/shared.js');
+  const { areaPlaces } = await import('../netlify/functions/pages.mjs');
+  const hub = areaBySlug('amk-hub');
+  const inHub = { ...place, slug: 'kubis-828', name: 'Kubis <b>', lat: 1.3693, lng: 103.8483, address: '53 Ang Mo Kio Avenue 3 #03-12 Amk Hub 569933', status: 'confirmed' };
+  const outside = { ...inHub, slug: 'other-1', name: 'Other', address: '1 Ang Mo Kio Street 1 560001' };
+  assert.ok(inArea(inHub, hub) && !inArea(outside, hub));
+  // A Singapore mall: found by postal code, then neighbours with the same code only.
+  const calls = [];
+  const fake = async (fn, args) => { calls.push(fn); return fn === 'search_places' ? [inHub] : [inHub, outside]; };
+  assert.deepEqual((await areaPlaces(hub, fake)).map((p) => p.slug), ['kubis-828']);
+  assert.deepEqual(calls, ['search_places', 'places_near']);
+
+  const html = areaHtml({ area: hub, places: [inHub] }, origin);
+  noRawUserHtml(html);
+  assert.match(html, /<title>Halal food at AMK Hub, Singapore \| HalalPinIt<\/title>/);
+  assert.match(html, /href="\/food\/kubis-828"/);
+  assert.match(html, /<a href="\/halal">Areas<\/a> › <a href="\/halal\/ang-mo-kio">Ang Mo Kio<\/a> › <span>AMK Hub<\/span>/);
+  assert.doesNotMatch(html, /noindex/);
+  assert.match(areaHtml({ area: hub, places: [] }, origin), /<meta name="robots" content="noindex">/);
+  // A town page links on to the malls inside it.
+  assert.match(areaHtml({ area: areaBySlug('ang-mo-kio'), places: [inHub] }, origin), /href="\/halal\/amk-hub"/);
+
+  const index = areaIndexHtml(origin);
+  for (const slug of ['woodlands', 'amk-hub', 'woodlands-mrt', 'mid-valley-megamall']) assert.match(index, new RegExp(`href="/halal/${slug}"`));
+});
+
+test('place pages have a breadcrumb up to their town and mall', () => {
+  const html = placeHtml({ place: { ...place, lat: 1.3693, lng: 103.8483, address: '53 Ang Mo Kio Avenue 3 #03-12 Amk Hub 569933' }, posts: [] }, origin);
+  assert.match(html, /<a href="\/">HalalPinIt<\/a> › <a href="\/halal\/ang-mo-kio">Ang Mo Kio<\/a> › <a href="\/halal\/amk-hub">AMK Hub<\/a>/);
+  assert.match(html, /"@type":"BreadcrumbList"/);
+  assert.match(html, /og:image" content="https:\/\/halal.example\/icon-512.png"/);
+  assert.match(html, /href="\/halal">Browse by area/);
+});
+
+test('sitemap: area pages, with Malaysian malls only once they have places', () => {
+  const xml = sitemapXml({ places: [], posts: [], bloggers: [] }, origin, ['mid-valley-megamall']);
+  for (const p of ['/halal', '/halal/woodlands', '/halal/amk-hub', '/halal/woodlands-mrt', '/halal/mid-valley-megamall']) assert.ok(xml.includes(`<loc>${origin}${p}</loc>`), p);
+  assert.ok(!xml.includes('/halal/pavilion-kuala-lumpur<'));
+});
+
+test('IndexNow only announces real place and post pages', async () => {
+  const { pageToAnnounce } = await import('../netlify/functions/indexnow.mjs');
+  const fake = async (fn, { slug }) => (slug === 'real-1' ? { ok: true } : null);
+  assert.equal(await pageToAnnounce('/food/real-1', fake), '/food/real-1');
+  assert.equal(await pageToAnnounce('/blog/real-1', fake), '/blog/real-1');
+  assert.equal(await pageToAnnounce('/food/missing-2', fake), null);
+  assert.equal(await pageToAnnounce('https://evil.example/food/real-1', fake), null);
+  assert.equal(await pageToAnnounce('/admin', fake), null);
+});

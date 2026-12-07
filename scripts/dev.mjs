@@ -6,7 +6,7 @@ import { join, dirname, extname, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomBytes } from 'node:crypto';
 import { createLocalSupabase } from './local-supabase.mjs';
-import { copyVendor, writeConfig, writeRobots } from './build.mjs';
+import { copyVendor, writeConfig, writeRobots, writeLlms } from './build.mjs';
 
 const PORT = Number(process.env.PORT) || 3100;
 const ORIGIN = `http://localhost:${PORT}`;
@@ -27,8 +27,10 @@ process.env.SUPABASE_ANON_KEY = 'local-anon-key';
 copyVendor();
 writeConfig({ ...process.env, MAP_LAT: '1.3008', MAP_LNG: '103.8555', MAP_ZOOM: '16', TURNSTILE_SITE_KEY: '', LOCAL_TEST_LOGIN: '1' });
 writeRobots(ORIGIN);
+writeLlms(ORIGIN);
 const { default: pages } = await import('../netlify/functions/pages.mjs');
 const { default: sitemap } = await import('../netlify/functions/sitemap.mjs');
+const { default: indexnow } = await import('../netlify/functions/indexnow.mjs');
 
 const local = await createLocalSupabase({ seed: true });
 const adminPassword = process.env.DEV_ADMIN_PASSWORD || randomBytes(6).toString('hex');
@@ -65,8 +67,9 @@ createServer(async (req, res) => {
       if (r.status === 204) { res.writeHead(204); return res.end(); }
       return json(res, r.status, r.body);
     }
-    if (/^\/(food|blog|b)\/[^/]+$/.test(path) || path === '/sitemap.xml') {
-      const out = await (path === '/sitemap.xml' ? sitemap : pages)(new Request(url));
+    if (/^\/(food|blog|b|halal)\/[^/]+$/.test(path) || ['/halal', '/sitemap.xml', '/api/indexnow'].includes(path)) {
+      const fn = path === '/sitemap.xml' ? sitemap : path === '/api/indexnow' ? indexnow : pages;
+      const out = await fn(req.method === 'POST' ? new Request(url, { method: 'POST', body: JSON.stringify(await readBody(req)) }) : new Request(url));
       res.writeHead(out.status, Object.fromEntries(out.headers));
       return res.end(await out.text());
     }

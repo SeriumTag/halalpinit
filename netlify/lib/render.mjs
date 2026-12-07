@@ -1,5 +1,5 @@
 // Turns place, post and blogger data into plain HTML pages that search engines can read.
-import { TYPES, levelName, navLinks, badgeText, spotOf, MUIS_URL, inSingapore } from '../../public/shared.js';
+import { TYPES, levelName, navLinks, badgeText, spotOf, MUIS_URL, inSingapore, AREAS, townOf, spotAreaOf } from '../../public/shared.js';
 
 const CONFIRM_AT = 5;
 
@@ -13,8 +13,9 @@ const clip = (s, n) => { const t = String(s).replace(/\s+/g, ' ').trim(); return
 /** Blog text: blank lines start paragraphs, single newlines are line breaks. Everything is escaped. */
 const paragraphs = (body) => body.split(/\n{2,}/).map((p) => `<p>${esc(p.trim()).replace(/\n/g, '<br>')}</p>`).join('\n');
 
-function page({ origin, path, title, description, type = 'website', jsonLd, body }) {
+function page({ origin, path, title, description, type = 'website', jsonLd, body, noindex = false }) {
   const url = origin + path;
+  const blocks = [jsonLd].flat().filter(Boolean);
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -28,19 +29,19 @@ function page({ origin, path, title, description, type = 'website', jsonLd, body
 <meta property="og:title" content="${esc(title)}">
 <meta property="og:description" content="${esc(description)}">
 <meta property="og:url" content="${esc(url)}">
-<meta property="og:image" content="${esc(origin)}/icon.svg">
-<meta name="twitter:card" content="summary">
+<meta property="og:image" content="${esc(origin)}/icon-512.png">
+<meta name="twitter:card" content="summary">${noindex ? '\n<meta name="robots" content="noindex">' : ''}
 <meta name="theme-color" content="#0b7f52">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/page.css">
-${jsonLd ? `<script type="application/ld+json">${ld(jsonLd)}</script>` : ''}
+${blocks.map((o) => `<script type="application/ld+json">${ld(o)}</script>`).join('\n')}
 </head>
 <body>
 <header class="bar"><a class="brand" href="/"><img src="/icon.svg" alt="" width="30" height="30">HalalPinIt</a><a class="btn" href="/">Open the map</a></header>
 <main>
 ${body}
 </main>
-<footer>Pinned and confirmed by the community. <a href="/">Find halal food near you</a> · <a href="/privacy">Privacy</a></footer>
+<footer>Pinned and confirmed by the community. <a href="/">Find halal food near you</a> · <a href="/halal">Browse by area</a> · <a href="/privacy">Privacy</a></footer>
 </body>
 </html>`;
 }
@@ -65,15 +66,30 @@ const restaurantLd = (p, origin) => ({
   geo: { '@type': 'GeoCoordinates', latitude: p.lat, longitude: p.lng }
 });
 
+/** "HalalPinIt › Ang Mo Kio › AMK Hub › Here": links back up to the area pages, as HTML and as structured data. */
+function crumbs(trail, origin) {
+  const all = [['HalalPinIt', '/'], ...trail];
+  return {
+    html: `<nav class="crumbs" aria-label="Breadcrumb">${all.map(([name, path], i) =>
+      (i < all.length - 1 ? `<a href="${esc(path)}">${esc(name)}</a>` : `<span>${esc(name)}</span>`)).join(' › ')}</nav>`,
+    ld: { '@context': 'https://schema.org', '@type': 'BreadcrumbList', itemListElement: all.map(([name, path], i) =>
+      ({ '@type': 'ListItem', position: i + 1, name, item: origin + path })) }
+  };
+}
+const areaLink = (a) => a && [a.name, `/halal/${a.slug}`];
+const placeTrail = (p) => [areaLink(townOf(p)), areaLink(spotAreaOf(p))].filter(Boolean);
+
 export function placeHtml({ place: p, posts }, origin) {
   const type = TYPES[p.type] || { label: 'Restaurant', icon: '🍽️' };
   const halal = badgeText(p, CONFIRM_AT).map((b) => b.text).join(', ');
+  const trail = crumbs([...placeTrail(p), [p.name, `/food/${p.slug}`]], origin);
   return page({
     origin, path: `/food/${p.slug}`,
     title: `${p.name}: ${halal} | HalalPinIt`,
     description: clip(`${p.name} is a ${type.label.toLowerCase()} at ${spotOf(p) ? `${spotOf(p).name}, ` : ''}${p.address} (${levelName(p.level)}). ${halal}. ${posts.length ? `${posts.length} food blog post${posts.length > 1 ? 's' : ''}.` : ''}`, 160),
-    jsonLd: restaurantLd(p, origin),
-    body: `<article>
+    jsonLd: [restaurantLd(p, origin), trail.ld],
+    body: `${trail.html}
+<article>
 <p class="kicker">${type.icon} ${esc(type.label)}</p>
 <h1>${esc(p.name)}</h1>
 ${badges(p)}
@@ -101,7 +117,8 @@ export function postHtml({ post, blogger, place: p, more }, origin) {
       author: { '@type': 'Person', name: blogger.penName, url: blogger.site || `${origin}/b/${encodeURIComponent(blogger.penName)}` },
       ...(p ? { about: restaurantLd(p, origin) } : {})
     },
-    body: `<article class="post">
+    body: `${p ? crumbs([...placeTrail(p), [p.name, `/food/${p.slug}`]], origin).html : ''}
+<article class="post">
 <p class="kicker"><a href="${p ? `/food/${esc(p.slug)}` : '/'}">${esc(post.placeName)}</a></p>
 <h1>${esc(post.title)}</h1>
 <p class="byline">by <a href="/b/${esc(encodeURIComponent(blogger.penName))}">${esc(blogger.penName)}</a> · ${date(post.createdAt)}</p>
@@ -127,16 +144,77 @@ ${b.site ? `<p><a href="${esc(b.site)}" rel="noopener">${esc(b.site)}</a></p>` :
   });
 }
 
+const where = (a) => (a.kind === 'my' ? `${a.town}, Malaysia` : 'Singapore');
+const areaTitle = (a) => (a.kind === 'town' ? `Halal food in ${a.name}, Singapore` : `Halal food at ${a.name}, ${where(a)}`);
+const SHOW = 200;
+
+/** One area's page: every halal place there, linking to each place's own page. */
+export function areaHtml({ area: a, places }, origin) {
+  const path = `/halal/${a.slug}`;
+  const town = a.kind === 'town' ? null : places.map(townOf).find(Boolean);
+  const trail = crumbs([['Areas', '/halal'], ...(town ? [areaLink(town)] : []), [a.name, path]], origin);
+  const count = (f) => places.filter(f).length;
+  const certified = count((p) => p.certified), muslim = count((p) => p.muslimOwned);
+  const n = places.length;
+  const spots = a.kind === 'town'
+    ? [...new Map(places.map(spotAreaOf).filter(Boolean).map((s) => [s.slug, s])).values()].sort((x, y) => x.name.localeCompare(y.name)) : [];
+  const row = (p) => {
+    const type = TYPES[p.type] || { label: 'Restaurant', icon: '🍽️' };
+    const bits = [type.label, a.kind === 'town' && spotOf(p)?.name, `${levelName(p.level)}${p.unit ? `, unit ${p.unit}` : ''}`,
+      badgeText(p, CONFIRM_AT).map((b) => b.text).join(', ')].filter(Boolean);
+    return `<a class="card" href="/food/${esc(p.slug)}"><b>${type.icon} ${esc(p.name)}</b><small>${esc(bits.join(' · '))}</small></a>`;
+  };
+  return page({
+    origin, path, noindex: n === 0,
+    title: `${areaTitle(a)} | HalalPinIt`,
+    description: clip(n
+      ? `${n} halal place${n > 1 ? 's' : ''} ${a.kind === 'town' ? 'in' : 'at'} ${a.name}${a.kind === 'my' ? `, ${a.town}` : ''}: ${certified} halal certified, ${muslim} Muslim-owned. Including ${places.slice(0, 3).map((p) => p.name).join(', ')}.`
+      : `Halal places at ${a.name} will show here once someone pins them on HalalPinIt.`, 160),
+    jsonLd: [n ? { '@context': 'https://schema.org', '@type': 'ItemList', name: areaTitle(a), numberOfItems: n,
+      itemListElement: places.slice(0, SHOW).map((p, i) => ({ '@type': 'ListItem', position: i + 1, url: `${origin}/food/${p.slug}`, name: p.name })) } : null, trail.ld],
+    body: `${trail.html}
+<h1>${a.icon} ${esc(areaTitle(a))}</h1>
+<p>${n ? `${n} halal place${n > 1 ? 's' : ''} pinned by the community: ${certified} halal certified, ${muslim} Muslim-owned.` : 'No halal places pinned here yet. Know one? Pin it on the map for everyone.'}</p>
+${spots.length ? `<section><h2>Malls and MRT stations</h2><p>${spots.map((s) => `<a href="/halal/${esc(s.slug)}">${esc(s.name)}</a>`).join(' · ')}</p></section>` : ''}
+${n ? `<section><h2>Places</h2>\n${places.slice(0, SHOW).map(row).join('\n')}${n > SHOW ? `\n<p class="muted">And ${n - SHOW} more on the map.</p>` : ''}</section>` : ''}
+<div class="go"><a class="btn primary" href="/">Open the map</a></div>`
+  });
+}
+
+/** /halal: every area, so search engines (and people) can reach each area page. */
+export function areaIndexHtml(origin) {
+  const links = (list) => list.map((a) => `<a href="/halal/${esc(a.slug)}">${esc(a.name)}</a>`).join(' · ');
+  const of = (kind) => AREAS.filter((a) => a.kind === kind).sort((x, y) => x.name.localeCompare(y.name));
+  const states = [...new Set(of('my').map((a) => a.state))].sort();
+  return page({
+    origin, path: '/halal',
+    title: 'Halal food by area: Singapore towns, malls, MRT stations and Malaysian malls | HalalPinIt',
+    description: 'Find halal certified and Muslim-owned places to eat in every Singapore town, mall and MRT station, and in Malaysian malls.',
+    jsonLd: crumbs([['Areas', '/halal']], origin).ld,
+    body: `<h1>Halal food by area</h1>
+<section><h2>Singapore towns</h2><p>${links(of('town'))}</p></section>
+<section><h2>Singapore malls</h2><p>${links(of('mall'))}</p></section>
+<section><h2>Singapore MRT stations</h2><p>${links(of('station'))}</p></section>
+<section><h2>Malaysian malls</h2>${states.map((s) => `<h3>${esc(s)}</h3><p>${links(of('my').filter((a) => a.state === s))}</p>`).join('\n')}</section>`
+  });
+}
+
 export function notFoundHtml(origin) {
   return page({ origin, path: '/', title: 'Not found | HalalPinIt', description: 'This page is not here any more.',
     body: '<h1>Not here any more</h1><p>It may have been removed or renamed. <a href="/">Find halal food near you</a>.</p>' });
 }
 
-export function sitemapXml({ places, posts, bloggers }, origin) {
+/**
+ * Every public page. Area pages: all Singapore towns, malls and stations; Malaysian malls only once a place is pinned
+ * there (`myAreas` is their slugs), so search engines never get an empty page.
+ */
+export function sitemapXml({ places, posts, bloggers }, origin, myAreas = []) {
   const url = (path, at) => `<url><loc>${esc(origin + path)}</loc>${at ? `<lastmod>${new Date(at).toISOString().slice(0, 10)}</lastmod>` : ''}</url>`;
+  const areas = AREAS.filter((a) => a.kind !== 'my' || myAreas.includes(a.slug));
   return `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-${[url('/'), ...places.map((p) => url(`/food/${p.slug}`, p.at)), ...posts.map((p) => url(`/blog/${p.slug}`, p.at)),
+${[url('/'), url('/halal'), ...areas.map((a) => url(`/halal/${a.slug}`)),
+    ...places.map((p) => url(`/food/${p.slug}`, p.at)), ...posts.map((p) => url(`/blog/${p.slug}`, p.at)),
     ...bloggers.map((b) => url(`/b/${encodeURIComponent(b.pen)}`))].join('\n')}
 </urlset>`;
 }

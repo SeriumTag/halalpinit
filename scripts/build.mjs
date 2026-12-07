@@ -44,6 +44,32 @@ export function writeRobots(siteUrl) {
   writeFileSync(join(ROOT, 'public/robots.txt'), `${lines.join('\n')}\n`);
 }
 
+/** /llms.txt: a short guide for AI assistants that read the site (see llmstxt.org). */
+export function writeLlms(siteUrl) {
+  const site = (siteUrl || 'https://halalpinit.com').replace(/\/$/, '');
+  writeFileSync(join(ROOT, 'public/llms.txt'), `# HalalPinIt
+
+> A free community map of halal certified and Muslim-owned places to eat in Singapore and Malaysia. People pin places,
+> and other diners confirm whether each one is halal certified (and by whom, e.g. MUIS or JAKIM) or Muslim-owned.
+
+Every page below is plain HTML and needs no JavaScript.
+
+## Pages
+
+- [Halal food by area](${site}/halal): every Singapore town, mall and MRT station, and Malaysian malls, each with its list of halal places.
+- [Example area: Woodlands](${site}/halal/woodlands)
+- [Example mall: AMK Hub](${site}/halal/amk-hub)
+- Each place has its own page at ${site}/food/<name>: address, mall, floor and unit, halal status, and how many people confirmed it.
+- Food bloggers' reviews are at ${site}/blog/<title>, linked from the place they write about.
+- [Sitemap of every page](${site}/sitemap.xml)
+
+## Notes
+
+- Halal status is confirmed by the community; for Singapore, people can double-check on MUIS's own list: https://halal.muis.gov.sg/halal/establishments
+- [Privacy](${site}/privacy)
+`);
+}
+
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const env = process.env;
   if (env.NETLIFY && (!env.SUPABASE_URL || !env.SUPABASE_ANON_KEY)) {
@@ -53,5 +79,6 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   copyVendor();
   writeConfig(env);
   writeRobots(env.URL);
+  writeLlms(env.URL);
   console.log('Build ready in public/');
 }

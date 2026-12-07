@@ -3,3 +3,4 @@ public/config.js
 public/robots.txt
 public/vendor/
 .env
+public/llms.txt

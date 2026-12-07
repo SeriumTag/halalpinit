@@ -11,7 +11,8 @@ export async function rpc(fn, args = {}) {
     signal: AbortSignal.timeout(8000)
   });
   if (!r.ok) throw new Error(`${fn} failed: ${r.status}`);
-  return r.json();
+  const text = await r.text();
+  return text ? JSON.parse(text) : null;
 }
 
 /** The public address of the site, for canonical links and the sitemap. */

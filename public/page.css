@@ -10,6 +10,9 @@ main { max-width: 720px; margin: 0 auto; padding: 24px 16px 40px; }
 h1 { font-size: clamp(28px, 6vw, 40px); line-height: 1.15; margin: 4px 0 14px; font-weight: 900; overflow-wrap: anywhere; }
 h2 { font-size: 22px; margin: 36px 0 8px; font-weight: 900; }
 .kicker, .byline, .muted, footer { color: var(--muted); font-size: 16px; }
+.crumbs { margin: 0 0 12px; color: var(--muted); font-size: 15px; line-height: 1.5; overflow-wrap: anywhere; }
+.crumbs a { font-weight: 700; }
+h3 { font-size: 18px; margin: 20px 0 4px; font-weight: 900; }
 .kicker { margin: 0; font-weight: 800; }
 .tags { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
 .tag { padding: 4px 12px; border-radius: 14px; font-size: 15px; font-weight: 800; background: var(--mist); }
