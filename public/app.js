@@ -210,7 +210,7 @@ function updateCount() {
   const n = state.places.length;
   $('count').textContent = state.mode === 'near' && state.here
     ? (n ? `${n >= 500 ? '500+' : n} halal ${n === 1 ? 'spot' : 'spots'} within 2 km` : 'No spots within 2 km yet')
-    : `${n >= 500 ? '500+' : n} halal ${n === 1 ? 'spot' : 'spots'} here`;
+    : n >= 500 ? '500+ halal spots here, zoom in to see more' : `${n} halal ${n === 1 ? 'spot' : 'spots'} here`;
   $('count').hidden = state.aiming;
 }
 
