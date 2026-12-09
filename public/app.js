@@ -279,10 +279,11 @@ function muisCheck(p) {
     } }, 'MUIS site ↗'));
 }
 
-function item(p) {
+function item(p, opts) {
+  const pick = typeof opts === 'object' ? opts?.pick : null;
   const gone = p.status === 'removed';
   const bits = [far(metres(p)), spotOf(p)?.name, levelName(p.level), p.unit].filter(Boolean).join(' · ');
-  return h('button', { class: 'item', type: 'button', disabled: gone, onclick: () => go(p.id) },
+  return h('button', { class: 'item', type: 'button', disabled: gone, onclick: () => (pick ? pick(p) : go(p.id)) },
     h('span', { class: `plate ${shade(p)}`, 'aria-hidden': 'true' }, iconOf(p)),
     h('span', { class: 'mid' },
       h('b', null, p.name, p.myFavourite && h('span', { class: 'fav-mark', 'aria-label': 'Favourite' }, ' ♥')),
@@ -1114,9 +1115,7 @@ async function postsView() {
   mark();
   const box = h('div', null, h('p', { class: 'muted' }, 'Loading…'));
   const blogger = account.profile?.blogger;
-  const action = blogger?.status === 'approved'
-    ? h('p', { class: 'muted' }, 'To write, open a place and tap "Write about this place".')
-    : h('button', { class: 'btn soft wide', type: 'button', icon: I.pen, onclick: () => needLogin(bloggerView) }, blogger ? 'Your blogger application' : 'Become a food blogger');
+  const action = bloggerButton();
   show(head('Food blog', 'Written by our bloggers', { action: !wide() && close() }), h('div', { class: 'scroll' }, action, box));
   snap('full');
   let last = null;
@@ -1189,7 +1188,7 @@ async function meView() {
       h('div', { class: 'me-name' }, h('b', null, pr.name), h('small', null, account.user.email),
         (pr.role === 'admin' || pr.blogger) && h('div', { class: 'me-badges' },
           pr.role === 'admin' && h('span', { class: 'me-badge' }, 'Admin'),
-          pr.blogger && h('span', { class: 'me-badge' }, `✍️ ${pr.blogger.penName} · ${pr.blogger.status}`)))),
+          pr.blogger && h('span', { class: 'me-badge' }, pr.blogger.status === 'approved' ? '✍️ Blogger' : `✍️ Blogger (${pr.blogger.status})`)))),
     h('div', { class: 'me-stats' }, stat('fav', favN, '♥ Favourites'), stat('pins', pinN, '📍 My pins')));
 
   const tabs = h('div', { class: 'seg me-tabs', role: 'tablist', 'aria-label': 'Me' },
@@ -1227,9 +1226,24 @@ async function meView() {
   } else if (tab === 'pins') {
     try {
       const ps = await pins;
-      body.replaceChildren(...(ps.length ? ps.map(item) : [h('div', { class: 'empty empty-card' }, h('div', { class: 'big', 'aria-hidden': 'true' }, '📍'),
+      if (ps.length) {
+        // 10 at a time, so a long list stays short; "Show more" adds the next 10 in place.
+        let shown = 0;
+        const more = h('button', { class: 'btn soft wide', type: 'button', style: { 'margin-top': '10px' } });
+        const next = () => {
+          more.before(...ps.slice(shown, shown + 10).map((p) => item(p)));
+          shown = Math.min(ps.length, shown + 10);
+          more.textContent = `Show more (${ps.length - shown} more)`;
+          more.hidden = shown >= ps.length;
+        };
+        more.onclick = next;
+        body.replaceChildren(more);
+        next();
+        return;
+      }
+      body.replaceChildren(...[h('div', { class: 'empty empty-card' }, h('div', { class: 'big', 'aria-hidden': 'true' }, '📍'),
         h('b', null, 'Know a good spot?'), h('p', null, 'Places you pin show up here.'),
-        h('button', { class: 'btn primary', type: 'button', icon: I.pin, onclick: startPin }, 'Pin a spot'))]));
+        h('button', { class: 'btn primary', type: 'button', icon: I.pin, onclick: startPin }, 'Pin a spot'))]);
     } catch (e) { body.replaceChildren(h('p', null, e.message)); }
   }
 }
@@ -1239,8 +1253,7 @@ function accountTab(pr, line) {
   return [
     h('section', { class: 'me-section' }, h('h2', null, 'Your roles'),
       pr.role === 'admin' && h('a', { class: 'btn soft wide', href: '/admin' }, 'Admin: claims, bloggers, posts'),
-      h('button', { class: 'btn soft wide', type: 'button', icon: I.pen, onclick: bloggerView },
-        pr.blogger ? `Blogger: ${pr.blogger.penName} (${pr.blogger.status})` : 'Become a food blogger')),
+      bloggerButton()),
     h('details', { class: 'me-section me-how' }, h('summary', null, 'How HalalPinIt works'),
       h('div', { class: 'how' },
         line('📍', 'Pin places you can sit down and eat at.'),
@@ -1256,6 +1269,38 @@ function accountTab(pr, line) {
       h('p', { class: 'muted' }, 'Deleting your account removes your name, favourites, confirmations and blog posts. Places you pinned stay on the map without your name.'),
       h('button', { id: 'delete-account', class: 'btn soft wide danger', type: 'button', onclick: deleteAccount }, 'Delete my account'))
   ];
+}
+
+/** Approved bloggers get "Write a blog"; everyone else applies, or checks their application. */
+function bloggerButton() {
+  const b = account.profile?.blogger;
+  return b?.status === 'approved'
+    ? h('button', { class: 'btn soft wide', type: 'button', icon: I.pen, onclick: writeBlogView }, 'Write a blog')
+    : h('button', { class: 'btn soft wide', type: 'button', icon: I.pen, onclick: () => needLogin(bloggerView) }, b ? 'Your blogger application' : 'Become a food blogger');
+}
+
+/** Every post is about a place, so first pick one: a favourite, one of your pins, or any place on the map. */
+async function writeBlogView() {
+  const from = state.view;
+  state.view = 'write';
+  const back = () => (from === 'posts' ? postsView() : meView());
+  const box = h('div', null, h('p', { class: 'muted' }, 'Loading…'));
+  const other = h('button', { class: 'btn soft wide', type: 'button', style: { 'margin-top': '14px' }, onclick: () => {
+    closeSheet();
+    $('q').focus();
+    toast('Open the place, then tap "Write about this place".');
+  } }, 'Another place? Find it on the map');
+  show(head('Write a blog', 'Which place is it about?', { back }), h('div', { class: 'scroll' }, box, other));
+  snap('full');
+  const pick = { pick: postForm };
+  const [f, ps] = await Promise.all([rpc('my_favourites').catch(() => ({ places: [] })), rpc('my_places').catch(() => [])]);
+  const favs = f.places.filter((p) => p.status !== 'removed');
+  const pins = ps.filter((p) => p.status !== 'removed' && !favs.some((x) => x.id === p.id)).slice(0, 10);
+  box.replaceChildren(...[
+    favs.length && h('h2', { class: 'h2' }, 'Your favourites'), ...favs.map((p) => item(p, pick)),
+    pins.length && h('h2', { class: 'h2' }, 'Your pins'), ...pins.map((p) => item(p, pick)),
+    !favs.length && !pins.length && h('p', { class: 'muted' }, 'Find the place on the map, open it, and tap "Write about this place".')
+  ].filter(Boolean));
 }
 
 async function deleteAccount() {
