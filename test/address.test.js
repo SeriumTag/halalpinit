@@ -1,0 +1,20 @@
+// Tidying long pasted addresses so the address search can find them (public/shared.js).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { addressTries } from '../public/shared.js';
+
+test('a long Malaysian company address loses the company, unit, level and repeats', () => {
+  const q = 'Al\u00ADMaidah Global SDN. BHD UNIT C\u00AD12\u00AD4, LEVEL 12, BLOCK C, MEGAN AVENUE II, NO. 12, JALAN YAP KWAN SENG, 50450 KUALA LUMPUR W.P. KUALA LUMPUR MALAYSIA, 50450, KUALA LUMPUR, Wilayah Persekutuan';
+  const tries = addressTries(q);
+  assert.ok(!tries[0].includes('\u00AD'), 'hidden soft hyphens are gone');
+  assert.deepEqual(tries.slice(1), ['MEGAN AVENUE II, 12 JALAN YAP KWAN SENG, 50450 KUALA LUMPUR', 'MEGAN AVENUE II 50450', '12 JALAN YAP KWAN SENG, 50450 KUALA LUMPUR', '50450']);
+});
+
+test('a Singapore HDB address keeps the block number', () => {
+  assert.deepEqual(addressTries('Blk 123 #01-45, Ang Mo Kio Ave 3, Singapore 560123').slice(1, 2), ['123 Ang Mo Kio Ave 3, 560123']);
+});
+
+test('a short search is tried as typed only', () => {
+  assert.deepEqual(addressTries('Jalan Yap Kwan Seng'), ['Jalan Yap Kwan Seng']);
+  assert.deepEqual(addressTries('  nasi\u200B lemak '), ['nasi lemak']);
+});

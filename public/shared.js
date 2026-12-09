@@ -234,3 +234,37 @@ export function inSingapore(p) {
   if (/\b\d{6}\s*$/.test(String(p?.address || '').trim())) return true;
   return p?.lat >= 1.15 && p?.lat <= 1.48 && p?.lng >= 103.59 && p?.lng <= 104.1;
 }
+
+/**
+ * The searches to try for a typed or pasted address, best first. A long formal address
+ * ("Abc Sdn. Bhd. Unit C-12-4, Level 12, Block C, Megan Avenue II, No. 12, Jalan ..., 50450 Kuala Lumpur W.P. ...")
+ * finds nothing as it is, so also try it without the company, unit, level and repeated words, then shorter forms.
+ */
+export function addressTries(q) {
+  const clean = String(q).replace(/[\u200B-\u200D\u2060\uFEFF]/g, '').replace(/[\u00AD\u2010-\u2013]/g, '-').replace(/\s+/g, ' ').trim();
+  const tries = [clean];
+  if (!/,/.test(clean) && clean.split(' ').length <= 6) return tries;
+  let parts = clean.split(',').map((part) => part
+    .replace(/^.*?\b(sdn\.?\s*bhd|pte\.?\s*ltd|bhd|ltd|plc|enterprise|trading|restaurant sdn)\b\.?/i, '')
+    .replace(/#\s*[a-z]?\d+-\d+[a-z]?/gi, '')
+    .replace(/\b(unit|level|lvl|floor|flr|tingkat|aras|suite|lot|shop)\s*[a-z]?[\d-]*[a-z]?\b\.?/gi, '')
+    .replace(/\b(block|blok|blk)\s*([a-z]?\d*[a-z]?)\b\.?/gi, (m, w, v) => (/^\d+[a-z]?$/i.test(v) ? v : ''))
+    .replace(/\bno\.?\s*(?=\d)/gi, '')
+    .replace(/\b(w\.\s*p\.?|wilayah persekutuan|federal territory|malaysia|singapore)(?=\s|$)/gi, '')
+    .replace(/\s+/g, ' ').trim());
+  // A part that is only a house number belongs to the street after it.
+  parts = parts.reduce((out, part, i, all) => {
+    if (/^\d+[a-z]?$/i.test(part) && all[i + 1]) all[i + 1] = `${part} ${all[i + 1]}`;
+    else if (part) out.push(part);
+    return out;
+  }, []);
+  // The same word twice ("Kuala Lumpur ... Kuala Lumpur", "50450 ... 50450") is said once.
+  const seen = new Set();
+  parts = parts.map((part) => part.split(' ').filter((w) => { const k = w.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; }).join(' ')).filter(Boolean);
+  const code = clean.match(/\b\d{5,6}\b/)?.[0];
+  tries.push(parts.join(', '));
+  if (parts.length > 1 && code) tries.push(`${parts[0]}${parts[0].includes(code) ? '' : ` ${code}`}`); // building and postcode
+  if (parts.length > 2) tries.push(parts.slice(1).join(', '));                     // without the building name
+  if (code) tries.push(code);
+  return [...new Set(tries.filter((t) => t.length > 1))];
+}

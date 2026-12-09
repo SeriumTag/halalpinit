@@ -1,6 +1,6 @@
 /* global L, maplibregl */
 import { cfg, $, I, h, toast, debounce, store, rpc, account, onAccount, startAccount, refreshAccount, logout, needLogin, openAuth } from './core.js';
-import { TYPES, CERT_BODIES, levelName, navLinks, badgeText, spotOf, spotCodes, townsFor, MUIS_URL, inSingapore } from './shared.js';
+import { TYPES, CERT_BODIES, levelName, navLinks, badgeText, spotOf, spotCodes, townsFor, MUIS_URL, inSingapore, addressTries } from './shared.js';
 
 const RADIUS = 2000;
 const state = {
@@ -1410,21 +1410,55 @@ function closeResults() { $('results').hidden = true; }
 
 /** Looks up an address or place name, nearest to `near` first. Returns [{ name, address, lat, lng }]. */
 async function findAddresses(q, near) {
-  // A slow or down address service must not hold up the halal spots, so give up after a few seconds.
-  let r;
-  try {
-    r = await fetch(`https://photon.komoot.io/api/?limit=6&lang=en&lat=${near.lat.toFixed(4)}&lon=${near.lng.toFixed(4)}&q=${encodeURIComponent(q)}`, { signal: AbortSignal.timeout(6000) });
-  } catch { throw new Error('Address search is not available right now.'); }
-  if (!r.ok) throw new Error('Address search is not available right now.');
-  const j = await r.json();
+  // A long pasted address may find nothing as it is: then try tidier, shorter forms of it, one at a time.
+  const tries = addressTries(q);
+  for (const [i, t] of tries.entries()) {
+    let found;
+    try { found = await findAddress(t, near); } catch (e) { if (i === 0) throw e; return []; }
+    if (found.length || i === tries.length - 1) return found;
+  }
+  return [];
+}
+
+// Photon finds addresses; when it is down, Nominatim (slower, one lookup a second) stands in for a few minutes.
+let photonDownUntil = 0;
+let nominatimAt = 0;
+const NOT_AVAILABLE = 'Address search is not available right now.';
+
+async function findAddress(q, near) {
   // A bare number is a postal code: keep exact matches only, not look-alikes from other countries.
   const code = /^[0-9]+$/.test(q.trim()) ? q.trim() : null;
-  const features = (j.features || []).filter((f) => !code || f.properties.name === code || f.properties.postcode === code);
-  return features.map((f) => {
-    const p = f.properties;
-    const street = [p.housenumber, p.street].filter(Boolean).join(' ');
-    const parts = [...new Set([p.name, street, p.city || p.town || p.village, p.postcode, p.country].filter(Boolean))];
-    return { name: parts[0] || q, address: parts.join(', '), lat: f.geometry.coordinates[1], lng: f.geometry.coordinates[0] };
+  let found = null;
+  if (Date.now() > photonDownUntil) {
+    // A slow or down address service must not hold up the halal spots, so give up after a few seconds.
+    try {
+      const r = await fetch(`https://photon.komoot.io/api/?limit=6&lang=en&lat=${near.lat.toFixed(4)}&lon=${near.lng.toFixed(4)}&q=${encodeURIComponent(q)}`, { signal: AbortSignal.timeout(6000) });
+      if (r.ok) found = ((await r.json()).features || []).map((f) => {
+        const p = f.properties;
+        return { name: p.name, number: p.housenumber, street: p.street, town: p.city || p.town || p.village, postcode: p.postcode, country: p.country,
+          lat: f.geometry.coordinates[1], lng: f.geometry.coordinates[0] };
+      });
+    } catch { /* down: try Nominatim */ }
+    if (!found) photonDownUntil = Date.now() + 5 * 60e3;
+  }
+  if (!found) {
+    const wait = nominatimAt + 1100 - Date.now();
+    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+    nominatimAt = Date.now();
+    try {
+      const r = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=6&accept-language=en&countrycodes=sg,my&q=${encodeURIComponent(q)}`, { signal: AbortSignal.timeout(8000) });
+      if (!r.ok) throw new Error();
+      found = (await r.json()).map((x) => {
+        const p = x.address || {};
+        return { name: x.name, number: p.house_number, street: p.road, town: p.city || p.town || p.village || p.suburb, postcode: p.postcode, country: p.country,
+          lat: Number(x.lat), lng: Number(x.lon) };
+      });
+    } catch { throw new Error(NOT_AVAILABLE); }
+  }
+  return found.filter((p) => !code || p.name === code || p.postcode === code).map((p) => {
+    const street = [p.number, p.street].filter(Boolean).join(' ');
+    const parts = [...new Set([p.name, street, p.town, p.postcode, p.country].filter(Boolean))];
+    return { name: parts[0] || q, address: parts.join(', '), lat: p.lat, lng: p.lng };
   }).filter((a, i, all) => all.findIndex((b) => b.address === a.address) === i); // same address twice is one choice
 }
 
