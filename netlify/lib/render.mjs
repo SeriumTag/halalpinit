@@ -106,7 +106,7 @@ ${posts.length ? posts.map((x) => postCard(x, false)).join('\n') : '<p class="mu
 }
 
 export function postHtml({ post, blogger, place: p, more }, origin) {
-  const site = blogger.site ? `<a href="${esc(blogger.site)}" rel="noopener">${esc(blogger.site.replace(/^https?:\/\//, '').replace(/\/$/, ''))}</a>` : '';
+  const site = blogger.site ? `<a href="${esc(blogger.site)}" rel="noopener nofollow ugc">${esc(blogger.site.replace(/^https?:\/\//, '').replace(/\/$/, ''))}</a>` : '';
   return page({
     origin, path: `/blog/${post.slug}`, type: 'article',
     title: `${post.title} | ${post.placeName} | HalalPinIt`,
@@ -123,6 +123,7 @@ export function postHtml({ post, blogger, place: p, more }, origin) {
 <h1>${esc(post.title)}</h1>
 <p class="byline">by <a href="/b/${esc(encodeURIComponent(blogger.penName))}">${esc(blogger.penName)}</a> · ${date(post.createdAt)}</p>
 ${paragraphs(post.body)}
+<p class="report"><a href="/#/report/${post.id}" rel="nofollow">⚑ Report this post</a></p>
 </article>
 <aside class="author"><b>${esc(blogger.penName)}</b>${blogger.bio ? `<p>${esc(blogger.bio)}</p>` : ''}${site}</aside>
 ${p ? `<section class="place"><h2>${esc(p.name)}</h2>${badges(p)}<p class="where">${spotOf(p) ? `${spotOf(p).icon} ${esc(spotOf(p).name)} · ` : ''}${esc(levelName(p.level))}${p.unit ? `, unit ${esc(p.unit)}` : ''} · ${esc(p.address)}</p>${goThere(p)}</section>`
@@ -139,7 +140,7 @@ export function bloggerHtml(b, origin) {
     jsonLd: { '@context': 'https://schema.org', '@type': 'ProfilePage', mainEntity: { '@type': 'Person', name: b.penName, ...(b.site ? { url: b.site } : {}) } },
     body: `<h1>${esc(b.penName)}</h1>
 ${b.bio ? `<p>${esc(b.bio)}</p>` : ''}
-${b.site ? `<p><a href="${esc(b.site)}" rel="noopener">${esc(b.site)}</a></p>` : ''}
+${b.site ? `<p><a href="${esc(b.site)}" rel="noopener nofollow ugc">${esc(b.site)}</a></p>` : ''}
 <section><h2>Posts</h2>${b.posts.length ? b.posts.map((x) => postCard(x)).join('\n') : '<p class="muted">No posts yet.</p>'}</section>`
   });
 }

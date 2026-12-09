@@ -33,3 +33,5 @@ h3 { font-size: 18px; margin: 20px 0 4px; font-weight: 900; }
 .author p { margin: 4px 0; }
 .place { margin-top: 28px; padding-top: 4px; border-top: 1px solid var(--line); }
 footer { max-width: 720px; margin: 0 auto; padding: 20px 16px 40px; border-top: 1px solid var(--line); }
+.post .report { margin-top: 1.6em; font-size: 15px; }
+.post .report a { color: var(--muted); }

@@ -2,6 +2,8 @@
 import { $, h, toast, rpc, account, onAccount, startAccount, openAuth, logout } from './core.js';
 
 let tab = 'claims';
+// Tell search engines about a post the moment it goes up.
+const announce = (path) => fetch('/api/indexnow', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path }) }).catch(() => {});
 const when = (d) => new Date(d).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 
 async function render() {
@@ -17,7 +19,7 @@ async function render() {
   }
   let q, fl, out;
   try { [q, fl, out] = await Promise.all([rpc('admin_queue'), rpc('admin_flags'), rpc('admin_flagged_out')]); } catch (e) { root.replaceChildren(h('p', null, e.message)); return; }
-  const pendingBloggers = q.bloggers.filter((b) => b.status === 'pending');
+  const toCheck = q.review.length;
   const tabBtn = (id, label) => h('button', { class: 'chip', type: 'button', 'aria-pressed': String(tab === id), onclick: () => { tab = id; render(); } }, label);
   const decide = (fn, args, msg) => async () => {
     try { await rpc(fn, args); toast(msg); render(); } catch (e) { toast(e.message); }
@@ -39,35 +41,69 @@ async function render() {
         h('a', { class: 'btn soft', href: `/food/${encodeURIComponent(c.placeSlug)}`, target: '_blank', rel: 'noopener' }, 'View place'))))
       : [h('p', { class: 'muted' }, 'No owner claims waiting. Before approving one, call the shop to check.')];
   } else if (tab === 'bloggers') {
-    list = q.bloggers.length ? q.bloggers.map((b) => h('div', { class: 'box' },
-      h('h3', null, b.penName, ' ', h('span', { class: `pill ${b.status}` }, b.status)),
-      h('p', null, `${b.user} (${b.email})`),
-      b.bio && h('p', null, b.bio),
-      b.site && h('p', null, h('a', { href: b.site, target: '_blank', rel: 'noopener nofollow' }, b.site)),
-      h('div', { class: 'row' },
-        b.status !== 'approved' && h('button', { class: 'btn primary', type: 'button', onclick: decide('admin_decide_blogger', { user_id: b.userId, approve: true }, 'Blogger approved.') }, 'Approve'),
-        b.status !== 'rejected' && h('button', { class: 'btn soft', type: 'button', onclick: decide('admin_decide_blogger', { user_id: b.userId, approve: false }, b.status === 'approved' ? 'Blogger revoked. Their posts are hidden.' : 'Application rejected.') },
-          b.status === 'approved' ? 'Revoke' : 'Reject'))))
-      : [h('p', { class: 'muted' }, 'No blogger applications yet.')];
+    const state = (b) => (b.status === 'rejected' ? ['rejected', 'stopped'] : b.trusted ? ['approved', 'trusted'] : ['pending', 'new writer']);
+    list = [h('p', { class: 'muted' }, `Anyone can pick a pen name and write. A new writer's posts wait in Posts → To check; after ${q.settings.trustAfter} approved posts they are trusted and go up at once.`),
+      ...(q.bloggers.length ? q.bloggers.map((b) => h('div', { class: 'box' },
+        h('h3', null, b.penName, ' ', h('span', { class: `pill ${state(b)[0]}` }, state(b)[1])),
+        h('p', null, `${b.user} (${b.email})`),
+        h('p', { class: 'muted small' }, `${b.live} up · ${b.waiting} waiting · since ${when(b.createdAt)}`),
+        b.bio && h('p', null, b.bio),
+        b.site && h('p', null, h('a', { href: b.site, target: '_blank', rel: 'noopener nofollow' }, b.site)),
+        h('div', { class: 'row' },
+          b.status !== 'rejected' && h('button', { class: 'btn soft', type: 'button', onclick: decide('admin_set_trusted', { user_id: b.userId, trusted: !b.trusted }, b.trusted ? 'No longer trusted: new posts will wait for a check.' : 'Trusted: their posts now go up at once.') },
+            b.trusted ? 'Remove trust' : 'Make trusted'),
+          b.status === 'rejected'
+            ? h('button', { class: 'btn soft', type: 'button', onclick: decide('admin_decide_blogger', { user_id: b.userId, approve: true }, 'Writer can write again. Their posts are back.') }, 'Let them write again')
+            : h('button', { class: 'btn soft', type: 'button', onclick: () => {
+              if (confirm(`Stop ${b.penName} from writing? All their posts are hidden at once.`)) decide('admin_decide_blogger', { user_id: b.userId, approve: false }, 'Writer stopped. Their posts are hidden.')();
+            } }, 'Stop this writer'))))
+        : [h('p', { class: 'muted' }, 'No writers yet.')])];
   } else if (tab === 'muis') {
     list = [muisBox()];
   } else if (tab === 'flags') {
     list = flagsList(fl, out, decide);
   } else {
-    list = q.posts.length ? q.posts.map((p) => h('div', { class: 'box' },
-      h('h3', null, p.title, ' ', p.hidden && h('span', { class: 'pill hidden' }, 'hidden')),
+    const review = (p, approve) => async () => {
+      try {
+        const r = await rpc('admin_review_post', { post_id: p.id, approve });
+        if (approve) announce(`/blog/${encodeURIComponent(r.slug)}`);
+        toast(approve ? 'Post is up.' : p.review === 'waiting' ? 'Post not approved. It stays hidden.' : 'Post hidden.');
+        render();
+      } catch (e) { toast(e.message); }
+    };
+    const check = q.review.map((p) => h('div', { class: 'box' },
+      h('h3', null, p.title, ' ', h('span', { class: `pill ${p.review === 'waiting' ? 'pending' : 'rejected'}` }, p.review === 'waiting' ? 'new writer' : `reported ${p.reports.length}×`)),
       h('p', { class: 'muted' }, `${p.placeName} · by ${p.penName} · ${when(p.createdAt)}`),
+      p.reports.length > 0 && h('p', null, h('b', null, 'Reports: '), p.reports.join(' · ')),
+      h('details', { open: p.review === 'waiting' }, h('summary', null, 'Read the post'), h('p', { style: { 'white-space': 'pre-line' } }, p.body)),
+      h('div', { class: 'row' },
+        h('button', { class: 'btn primary', type: 'button', onclick: review(p, true) }, p.review === 'waiting' ? 'Approve' : 'Keep it up'),
+        h('button', { class: 'btn soft', type: 'button', onclick: review(p, false) }, p.review === 'waiting' ? 'Reject' : 'Hide it'))));
+    const words = h('textarea', { class: 'in', rows: 4, value: q.bannedWords, placeholder: 'One word or phrase per line' });
+    const wordsBox = h('details', { class: 'box' }, h('summary', null, h('b', null, 'Banned words'), ` (${q.bannedWords ? q.bannedWords.split('\n').length : 0})`),
+      h('p', { class: 'muted small' }, 'Posts with any of these whole words or phrases are refused. One per line.'),
+      words,
+      h('div', { class: 'row' }, h('button', { class: 'btn primary', type: 'button', onclick: decide('admin_set_banned_words', { get words() { return words.value; } }, 'Banned words saved.') }, 'Save')));
+    const PILL = { live: null, waiting: ['pending', 'waiting'], reported: ['rejected', 'reported'], rejected: ['rejected', 'not approved'], hidden: ['hidden', 'hidden'] };
+    const all = q.posts.map((p) => h('div', { class: 'box' },
+      h('h3', null, p.title, ' ', PILL[p.review] && h('span', { class: `pill ${PILL[p.review][0]}` }, PILL[p.review][1])),
+      h('p', { class: 'muted' }, `${p.placeName} · by ${p.penName} · ${when(p.createdAt)}${p.reports ? ` · ${p.reports} report${p.reports > 1 ? 's' : ''}` : ''}`),
       h('p', null, p.excerpt),
       h('div', { class: 'row' },
-        h('a', { class: 'btn soft', href: `/blog/${encodeURIComponent(p.slug)}`, target: '_blank', rel: 'noopener' }, 'Read'),
-        h('button', { class: 'btn soft', type: 'button', onclick: decide('admin_set_post_hidden', { post_id: p.id, hidden: !p.hidden }, p.hidden ? 'Post shown.' : 'Post hidden.') }, p.hidden ? 'Show' : 'Hide'))))
-      : [h('p', { class: 'muted' }, 'No posts yet.')];
+        p.review === 'live' && h('a', { class: 'btn soft', href: `/blog/${encodeURIComponent(p.slug)}`, target: '_blank', rel: 'noopener' }, 'Read'),
+        ['live', 'hidden', 'rejected'].includes(p.review) && h('button', { class: 'btn soft', type: 'button', onclick: decide('admin_set_post_hidden', { post_id: p.id, hidden: p.review === 'live' }, p.review === 'live' ? 'Post hidden.' : 'Post is up.') }, p.review === 'live' ? 'Hide' : 'Put it up'))));
+    list = [
+      h('h2', { class: 'h2' }, `To check (${check.length})`),
+      ...(check.length ? check : [h('p', { class: 'muted' }, 'Nothing to check. New writers\' posts and reported posts show up here.')]),
+      wordsBox,
+      h('h2', { class: 'h2' }, 'All posts'),
+      ...(all.length ? all : [h('p', { class: 'muted' }, 'No posts yet.')])];
   }
   root.replaceChildren(
     h('div', { class: 'top' }, h('img', { src: '/icon.svg', width: 36, height: 36, alt: '' }), h('h1', null, 'Admin'),
       h('a', { class: 'mini', href: '/', style: { 'text-decoration': 'none', display: 'inline-grid', 'place-items': 'center' } }, 'Map'),
       h('button', { class: 'mini', type: 'button', onclick: logout }, 'Log out')),
-    h('div', { class: 'tabs' }, tabBtn('claims', `Owner claims (${q.claims.length})`), tabBtn('bloggers', `Bloggers (${pendingBloggers.length} new)`), tabBtn('flags', `Flags (${fl.waiting.length} new)`), tabBtn('posts', 'Posts'), tabBtn('muis', 'MUIS list')),
+    h('div', { class: 'tabs' }, tabBtn('claims', `Owner claims (${q.claims.length})`), tabBtn('bloggers', `Writers (${q.bloggers.length})`), tabBtn('flags', `Flags (${fl.waiting.length} new)`), tabBtn('posts', toCheck ? `Posts (${toCheck} to check)` : 'Posts'), tabBtn('muis', 'MUIS list')),
     ...list);
 }
 

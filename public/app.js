@@ -441,9 +441,7 @@ function renderPlace(p, posts, flags = []) {
     body: [
       posts.length ? posts.map((x) => h('a', { class: 'post', href: `/blog/${encodeURIComponent(x.slug)}` }, h('b', null, x.title), h('small', null, `by ${x.penName}`), h('span', null, x.excerpt)))
         : h('p', { class: 'muted' }, 'No posts yet.'),
-      blogger?.status === 'approved'
-        ? h('button', { class: 'btn soft wide', type: 'button', icon: I.pen, onclick: () => postForm(p) }, 'Write about this place')
-        : h('button', { class: 'link', type: 'button', onclick: () => needLogin(bloggerView) }, blogger ? 'Your blogger application' : 'Write about food? Become a blogger')] });
+      blogger?.status !== 'rejected' && h('button', { class: 'btn soft wide', type: 'button', icon: I.pen, onclick: () => writeAbout(p) }, 'Write about this place')] });
   const [flagBtnEl, changes] = hiddenPanel(p, 'changes', {
     id: 'flag-box', title: 'Flag a problem', btnClass: 'flag', iconText: '⚑', n: flags.length,
     btnLabel: flags.length ? `Flag a problem (${count(flags.length, 'flag')} to check)` : 'Flag a problem',
@@ -688,18 +686,81 @@ function postForm(p) {
   body.addEventListener('input', tally);
   tally();
   const submit = h('button', { class: 'btn primary wide', type: 'submit', icon: I.pen }, 'Publish');
+  const w = account.profile?.blogger;
   const form = h('form', { class: 'form', novalidate: true },
-    formField(fields, 'title', 'Title', title), formField(fields, 'body', 'Your post', body), left, submit);
+    formField(fields, 'title', 'Title', title), formField(fields, 'body', 'Your post', body), left,
+    w && !w.trusted && h('p', { class: 'muted small' }, `To keep HalalPinIt friendly, a new writer's first ${w.trustAfter || 3} posts are checked before they appear. Please write about the food, in your own words, with at most 2 links.`),
+    submit);
   form.addEventListener('submit', async (e) => {
     e.preventDefault(); clearErrors(form); submit.disabled = true;
     try {
       const post = await rpc('create_post', { place_id: p.id, title: title.value, body: body.value });
-      announce(`/blog/${encodeURIComponent(post.slug)}`);
       celebrate();
+      refreshAccount().catch(() => {});
+      if (post.review === 'waiting') return postWaiting(p);
+      announce(`/blog/${encodeURIComponent(post.slug)}`);
       location.href = `/blog/${encodeURIComponent(post.slug)}`;
     } catch (err) { submit.disabled = false; showError(fields, err); }
   });
   show(head('Write about it', p.name, { back: () => openPlace(p.id) }), h('div', { class: 'scroll' }, form));
+  snap('full');
+}
+
+function postWaiting(p) {
+  state.view = 'form';
+  const n = account.profile?.blogger?.trustAfter || 3;
+  show(head('Thank you!', p.name, { back: () => openPlace(p.id) }), h('div', { class: 'scroll' },
+    h('div', { class: 'empty empty-card' }, h('div', { class: 'big', 'aria-hidden': 'true' }, '⏳'),
+      h('b', null, 'Your post is waiting for a quick check'),
+      h('p', null, `A new writer's first ${n} posts are read by us before they appear, usually within a day. After that, your posts go up straight away.`),
+      h('button', { class: 'btn primary', type: 'button', onclick: () => openPlace(p.id) }, 'Back to the place'))));
+  snap('full');
+}
+
+/** "Write about this place": sign in, pick a pen name if there is none yet, then the post form. */
+function writeAbout(p) {
+  needLogin(() => (account.profile?.blogger ? postForm(p) : bloggerView({ next: () => postForm(p) })));
+}
+
+// ---------- report a post ----------
+// Links from other pages land here before the sign-in has loaded, so wait for it before asking anyone to sign in.
+let accountReady = Promise.resolve();
+// Post pages link to /#/report/<id>. Three reports from different people hide a post until an admin looks.
+const REPORT_WHY = ['Spam or advertising', 'Rude or hurtful', 'Not about food', 'Wrong place', 'Something else'];
+function reportRoute() {
+  const id = Number((location.hash.match(/^#\/report\/(\d+)$/) || [])[1]);
+  if (!id) return false;
+  leaveHash();
+  accountReady.then(() => needLogin(() => reportView(id)));
+  return true;
+}
+function reportView(postId) {
+  state.view = 'form';
+  state.current = null;
+  const fields = {};
+  let why = '';
+  const opts = REPORT_WHY.map((r) => h('label', { class: 'report-opt' },
+    h('input', { type: 'radio', name: 'why', value: r, onchange: () => { why = r; } }), h('span', null, r)));
+  const note = h('textarea', { class: 'in', rows: 3, maxlength: 200, placeholder: 'Anything else we should know? (optional)' });
+  const submit = h('button', { class: 'btn primary wide', type: 'submit' }, 'Send report');
+  const form = h('form', { class: 'form', novalidate: true },
+    h('p', { class: 'muted' }, 'Thanks for helping keep HalalPinIt friendly. When a few people report a post, it is hidden until we check it.'),
+    formField(fields, 'reason', 'What is wrong with it?', h('div', { role: 'radiogroup' }, ...opts)),
+    formField(fields, 'note', 'Details', note, '(optional)'),
+    submit);
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault(); clearErrors(form); submit.disabled = true;
+    try {
+      await rpc('report_post', { post_id: postId, reason: why && note.value.trim() ? `${why}: ${note.value.trim()}` : why });
+      toast('Thanks for telling us. We will take a look.');
+      closeSheet();
+    } catch (err) {
+      submit.disabled = false;
+      if (err.hint === 'reason') showError(fields, { ...err, message: 'Pick what is wrong with it.' });
+      else { toast(err.message); if (err.hint === 'gone') closeSheet(); }
+    }
+  });
+  show(head('Report a post', null, { action: close() }), h('div', { class: 'scroll' }, form));
   snap('full');
 }
 
@@ -1133,35 +1194,50 @@ async function postsView() {
   more();
 }
 
-function bloggerView() {
+/** The writer profile: a pen name to start writing, the ladder explained, and how each post is doing. */
+function bloggerView(opts) {
+  const next = typeof opts?.next === 'function' ? opts.next : null;
   state.view = 'form';
   const b = account.profile?.blogger;
+  const n = b?.trustAfter || 3;
   const fields = {};
   const pen = h('input', { class: 'in', maxlength: 30, value: b?.penName || '', autocomplete: 'off' });
   const bio = h('textarea', { class: 'in', rows: 3, maxlength: 300, value: b?.bio || '', placeholder: 'A line or two about you and the food you love.' });
   const site = h('input', { class: 'in', type: 'url', maxlength: 200, value: b?.site || '', placeholder: 'https://', inputmode: 'url' });
-  const submit = h('button', { class: 'btn primary wide', type: 'submit' }, b ? 'Save' : 'Apply');
-  const status = {
-    pending: 'Thanks for applying! We will review it soon.',
-    approved: `You are a blogger. Your page: ${location.origin}/b/${encodeURIComponent(b?.penName || '')}`,
-    rejected: 'Your application was not approved. You can update it and apply again.'
-  }[b?.status];
+  const submit = h('button', { class: 'btn primary wide', type: 'submit', icon: I.pen }, b ? 'Save' : 'Save and start writing');
+  const back = () => (state.meTab && state.view !== 'posts' ? meView() : postsView());
+  if (b?.status === 'rejected') {
+    show(head('Writing paused', null, { back }), h('div', { class: 'scroll' },
+      h('p', { class: 'status rejected' }, 'Your writing on HalalPinIt has been paused, so your posts are hidden. If you think this is a mistake, write to us from the Privacy page.')));
+    snap('full');
+    return;
+  }
+  const status = !b ? null : b.trusted
+    ? `Trusted writer: your posts go up straight away. Your page: ${location.origin}/b/${encodeURIComponent(b.penName)}`
+    : `You can write now. Your first ${n} posts are checked by us before they appear; after that they go up straight away.`;
+  const REVIEW = { live: 'Up', waiting: 'Waiting for a check', reported: 'Being checked', rejected: 'Not approved', hidden: 'Hidden' };
+  const mine = account.profile?.posts || [];
   const form = h('form', { class: 'form', novalidate: true },
-    status && h('p', { class: `status ${b.status}` }, status),
-    !b && h('p', { class: 'muted' }, 'Bloggers write about the halal places on the map, under a pen name, with a link to their own blog or site.'),
+    status && h('p', { class: `status ${b.trusted ? 'approved' : 'pending'}` }, status),
+    !b && h('p', { class: 'muted' }, `Anyone can write about the halal places on the map, under a pen name. To keep it friendly, your first ${n} posts are read by us before they appear. After that, your posts go up straight away.`),
     formField(fields, 'penName', 'Pen name', pen),
     formField(fields, 'bio', 'About you', bio, '(optional)'),
     formField(fields, 'site', 'Your blog or site', site, '(optional)'),
-    submit);
+    submit,
+    mine.length > 0 && h('h2', { class: 'h2' }, 'Your posts'),
+    ...mine.map((x) => h('div', { class: 'my-post' }, h('b', null, x.title),
+      h('small', null, `${x.placeName} · `, h('span', { class: `review ${x.review || 'live'}` }, REVIEW[x.review] || 'Up')))));
   form.addEventListener('submit', async (e) => {
     e.preventDefault(); clearErrors(form); submit.disabled = true;
     try {
       account.profile = await rpc('apply_blogger', { pen_name: pen.value, bio: bio.value, site_url: site.value });
-      toast(b?.status === 'approved' ? 'Saved.' : 'Application sent!');
+      showAccount();
+      if (!b) { toast('You are all set. Happy writing!'); return next ? next() : writeBlogView(); }
+      toast('Saved.');
       bloggerView();
     } catch (err) { submit.disabled = false; showError(fields, err); }
   });
-  show(head(b ? 'Blogger profile' : 'Become a food blogger', null, { back: postsView }), h('div', { class: 'scroll' }, form));
+  show(head(b ? 'Your writer profile' : 'Choose your pen name', null, { back }), h('div', { class: 'scroll' }, form));
   snap('full');
 }
 
@@ -1188,7 +1264,7 @@ async function meView() {
       h('div', { class: 'me-name' }, h('b', null, pr.name), h('small', null, account.user.email),
         (pr.role === 'admin' || pr.blogger) && h('div', { class: 'me-badges' },
           pr.role === 'admin' && h('span', { class: 'me-badge' }, 'Admin'),
-          pr.blogger && h('span', { class: 'me-badge' }, pr.blogger.status === 'approved' ? '✍️ Blogger' : `✍️ Blogger (${pr.blogger.status})`)))),
+          pr.blogger && pr.blogger.status !== 'rejected' && h('span', { class: 'me-badge' }, pr.blogger.trusted ? '✍️ Trusted writer' : '✍️ Writer')))),
     h('div', { class: 'me-stats' }, stat('fav', favN, '♥ Favourites'), stat('pins', pinN, '📍 My pins')));
 
   const tabs = h('div', { class: 'seg me-tabs', role: 'tablist', 'aria-label': 'Me' },
@@ -1253,7 +1329,8 @@ function accountTab(pr, line) {
   return [
     h('section', { class: 'me-section' }, h('h2', null, 'Your roles'),
       pr.role === 'admin' && h('a', { class: 'btn soft wide', href: '/admin' }, 'Admin: claims, bloggers, posts'),
-      bloggerButton()),
+      bloggerButton(),
+      pr.blogger && pr.blogger.status !== 'rejected' && h('button', { class: 'link', type: 'button', onclick: () => bloggerView() }, 'Your pen name and posts')),
     h('details', { class: 'me-section me-how' }, h('summary', null, 'How HalalPinIt works'),
       h('div', { class: 'how' },
         line('📍', 'Pin places you can sit down and eat at.'),
@@ -1274,13 +1351,13 @@ function accountTab(pr, line) {
 /** Approved bloggers get "Write a blog"; everyone else applies, or checks their application. */
 function bloggerButton() {
   const b = account.profile?.blogger;
-  return b?.status === 'approved'
-    ? h('button', { class: 'btn soft wide', type: 'button', icon: I.pen, onclick: writeBlogView }, 'Write a blog')
-    : h('button', { class: 'btn soft wide', type: 'button', icon: I.pen, onclick: () => needLogin(bloggerView) }, b ? 'Your blogger application' : 'Become a food blogger');
+  if (b?.status === 'rejected') return h('p', { class: 'muted' }, 'Your writing on HalalPinIt has been paused.');
+  return h('button', { class: 'btn soft wide', type: 'button', icon: I.pen, onclick: () => needLogin(writeBlogView) }, 'Write a blog');
 }
 
 /** Every post is about a place, so first pick one: a favourite, one of your pins, or any place on the map. */
 async function writeBlogView() {
+  if (!account.profile?.blogger) return bloggerView({ next: writeBlogView });
   const from = state.view;
   state.view = 'write';
   const back = () => (from === 'posts' ? postsView() : meView());
@@ -1318,13 +1395,13 @@ async function deleteAccount() {
 function deleteRoute() {
   if (location.hash !== '#delete-account') return false;
   leaveHash();
-  needLogin(async () => {
+  accountReady.then(() => needLogin(async () => {
     state.meTab = 'account';
     await meView();
     const b = $('delete-account');
     b?.scrollIntoView({ block: 'center' });
     b?.focus();
-  });
+  }));
   return true;
 }
 
@@ -1478,7 +1555,7 @@ function dragSheet() {
 }
 
 function route() {
-  if (deleteRoute()) return;
+  if (deleteRoute() || reportRoute()) return;
   const id = hashId();
   if (id) openPlace(id);
   else if (state.view === 'place') closeSheet();
@@ -1500,7 +1577,7 @@ async function boot() {
     // Signed out while showing favourites: there are none to show, so go back to everything.
     if (!account.user && state.kind === 'fav') { setKind('all'); load(); }
     if (state.view === 'place' && state.current) openPlace(state.current.id, { quiet: true }); });
-  startAccount().catch(() => {});
+  accountReady = startAccount().catch(() => {});
   rpc('get_settings').then((s) => { state.settings = s; }).catch(() => {});
 
   $('count').onclick = () => { leaveHash(); renderList(); };
@@ -1522,7 +1599,7 @@ async function boot() {
   // Ask for the location straight away: the map opens on "halal near me".
   await nearMe({ quiet: true });
   if (!state.here) toast('Allow location to see halal food within 2 km of you.');
-  if (!deleteRoute() && hashId()) openPlace(hashId());
+  if (!deleteRoute() && !reportRoute() && hashId()) openPlace(hashId());
 }
 boot();
 

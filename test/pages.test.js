@@ -42,7 +42,8 @@ test('post page: paragraphs, author, link to the blogger site, structured data',
   noRawUserHtml(html);
   assert.match(html, /<p>First para &lt;\/script&gt;&lt;img src=x onerror=alert\(1\)&gt;<br>line two<\/p>\n<p>Second para<\/p>/);
   assert.match(html, /href="\/b\/Pen%20%3COne%3E">Pen &lt;One&gt;<\/a>/);
-  assert.match(html, /href="https:\/\/blog.example\/&quot;x&quot;" rel="noopener"/);
+  assert.match(html, /href="https:\/\/blog.example\/&quot;x&quot;" rel="noopener nofollow ugc"/);
+  assert.match(html, /href="\/#\/report\/3" rel="nofollow">⚑ Report this post/);
   assert.match(html, /<meta property="og:type" content="article">/);
   const data = jsonLd(html);
   assert.deepEqual([data['@type'], data.headline, data.author.name, data.about.name], ['BlogPosting', post.title, 'Pen <One>', place.name]);

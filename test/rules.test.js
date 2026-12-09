@@ -165,30 +165,82 @@ test('owners: claim, approval by admin, then their word sets the badges', async 
   assert.equal((await bad('place_detail', { place_id: p.id })).hint, 'gone');
 });
 
-test('bloggers: apply, approval, posts live at once, admin can hide, revoking hides all', async () => {
+test('writers: pen name, first posts checked, trusted after 3, reports hide, junk refused, stopped writers', async () => {
   const p = await pin();
-  const long = 'Lovely food and a calm place to sit. '.repeat(12);
+  const long = (w) => `Lovely ${w} and a calm place to sit with family after prayers. `.repeat(7);
   assert.equal((await bad('apply_blogger', { pen_name: '!', bio: '', site_url: '' }, U[3])).hint, 'penName');
   assert.equal((await bad('apply_blogger', { pen_name: 'Pen One', bio: '', site_url: 'javascript:alert(1)' }, U[3])).hint, 'site');
-  await ok('apply_blogger', { pen_name: 'Pen One', bio: 'I eat.', site_url: 'https://example.com/blog' }, U[3]);
+  assert.match((await bad('create_post', { place_id: p.id, title: 'Too soon', body: long('rice') }, U[3])).message, /pen name/);
+  const prof = await ok('apply_blogger', { pen_name: 'Pen One', bio: 'I eat.', site_url: 'https://example.com/blog' }, U[3]);
+  assert.deepEqual([prof.blogger.status, prof.blogger.trusted], ['approved', false]);
   assert.equal((await bad('apply_blogger', { pen_name: 'pen one', bio: '', site_url: '' }, U[4])).hint, 'penName');
-  assert.match((await bad('create_post', { place_id: p.id, title: 'Too soon', body: long }, U[3])).message, /approved bloggers/);
-  await ok('admin_decide_blogger', { user_id: U[3], approve: true }, admin);
   assert.equal((await bad('create_post', { place_id: p.id, title: 'Short', body: 'too short' }, U[3])).hint, 'body');
-  const post = await ok('create_post', { place_id: p.id, title: 'Best <b>soup</b> in town', body: long }, U[3]);
-  assert.match(post.slug, /^best-b-soup-b-in-town-\d+$/);
-  const page = await ok('post_page', { slug: post.slug });
+
+  // Junk is refused before it is saved.
+  const links = `${long('soup')} https://a.example www.b.example http://c.example`;
+  assert.match((await bad('create_post', { place_id: p.id, title: 'Links', body: links }, U[3])).message, /web links/);
+  await ok('admin_set_banned_words', { words: 'scam, buy now\nrubbish' }, admin);
+  assert.match((await bad('create_post', { place_id: p.id, title: 'Great but a SCAM', body: long('tea') }, U[3])).message, /friendly/);
+  assert.match((await bad('create_post', { place_id: p.id, title: 'Fine title', body: `${long('tea')} Buy now!` }, U[3])).message, /friendly/);
+
+  // A new writer's posts wait, unseen by readers and search engines.
+  const posts = [await ok('create_post', { place_id: p.id, title: 'Best <b>soup</b> in town', body: long('soup') }, U[3])];
+  assert.equal(posts[0].review, 'waiting');
+  assert.match(posts[0].slug, /^best-b-soup-b-in-town-\d+$/);
+  assert.equal(await ok('post_page', { slug: posts[0].slug }), null);
+  assert.equal(await ok('blogger_page', { pen: 'PEN ONE' }), null);
+  assert.equal((await ok('sitemap_entries', {})).bloggers.some((b) => b.pen === 'Pen One'), false);
+  assert.match((await bad('create_post', { place_id: p.id, title: 'Same again', body: long('soup') }, U[3])).message, /already/);
+  posts.push(await ok('create_post', { place_id: p.id, title: 'Scampi is lovely', body: long('scampi') }, U[3])); // a word inside a word is fine
+  posts.push(await ok('create_post', { place_id: p.id, title: 'Second visit', body: long('noodles') }, U[3]));
+  assert.match((await bad('create_post', { place_id: p.id, title: 'Fourth one', body: long('cake') }, U[3])).message, /waiting/);
+  assert.ok(await bad('admin_review_post', { post_id: posts[0].id, approve: true }, U[3]));
+  const q = await ok('admin_queue', {}, admin);
+  assert.ok(q.review.find((x) => x.id === posts[0].id).body.includes('soup'));
+
+  // Approved: up for everyone. Rejected: stays down.
+  await ok('admin_review_post', { post_id: posts[0].id, approve: true }, admin);
+  const page = await ok('post_page', { slug: posts[0].slug });
   assert.deepEqual([page.blogger.penName, page.blogger.site, page.place.id], ['Pen One', 'https://example.com/blog', p.id]);
   assert.equal((await ok('blogger_page', { pen: 'PEN ONE' })).posts.length, 1);
-  assert.equal((await ok('place_detail', { place_id: p.id })).posts, 1);
-  await ok('admin_set_post_hidden', { post_id: post.id, hidden: true }, admin);
-  assert.equal(await ok('post_page', { slug: post.slug }), null);
-  await ok('admin_set_post_hidden', { post_id: post.id, hidden: false }, admin);
+  await ok('admin_review_post', { post_id: posts[2].id, approve: false }, admin);
+  assert.equal(await ok('post_page', { slug: posts[2].slug }), null);
+
+  // Three approved posts make a trusted writer, whose posts go up at once.
+  await ok('admin_review_post', { post_id: posts[1].id, approve: true }, admin);
+  assert.equal((await ok('my_profile', {}, U[3])).blogger.trusted, false);
+  const x = await ok('create_post', { place_id: p.id, title: 'About laksa', body: long('laksa') }, U[3]);
+  await ok('admin_review_post', { post_id: x.id, approve: true }, admin);
+  assert.equal((await ok('my_profile', {}, U[3])).blogger.trusted, true);
+  const quick = await ok('create_post', { place_id: p.id, title: 'Straight up', body: long('roti') }, U[3]);
+  assert.equal(quick.review, 'live');
+  assert.ok(await ok('post_page', { slug: quick.slug }));
+
+  // Reports: not your own, one each, and 3 people hide it until an admin looks.
+  assert.match((await bad('report_post', { post_id: quick.id, reason: 'Spam' }, U[3])).message, /own/);
+  assert.equal((await bad('report_post', { post_id: quick.id, reason: ' ' }, U[4])).hint, 'reason');
+  for (const u of [U[4], U[4], U[5]]) await ok('report_post', { post_id: quick.id, reason: 'Spam' }, u);
+  assert.ok(await ok('post_page', { slug: quick.slug }));
+  assert.equal((await ok('report_post', { post_id: quick.id, reason: 'Rude' }, U[6])).hidden, true);
+  assert.equal(await ok('post_page', { slug: quick.slug }), null);
+  assert.equal((await bad('report_post', { post_id: quick.id, reason: 'Rude' }, U[7])).hint, 'gone');
+  assert.deepEqual((await ok('admin_queue', {}, admin)).review.find((r) => r.id === quick.id).reports, ['Spam', 'Spam', 'Rude']);
+  await ok('admin_review_post', { post_id: quick.id, approve: true }, admin); // a false alarm: back up, reports cleared
+  assert.ok(await ok('post_page', { slug: quick.slug }));
+  await ok('admin_set_post_hidden', { post_id: quick.id, hidden: true }, admin);
+  assert.equal(await ok('post_page', { slug: quick.slug }), null);
+  await ok('admin_set_post_hidden', { post_id: quick.id, hidden: false }, admin);
+
+  // A stopped writer: everything comes down, and they cannot write or come back by renaming.
   await ok('admin_decide_blogger', { user_id: U[3], approve: false }, admin);
-  assert.equal(await ok('post_page', { slug: post.slug }), null);
-  assert.equal((await ok('posts_recent', {})).some((x) => x.id === post.id), false);
-  assert.ok(await bad('delete_post', { post_id: post.id }, U[4]));
-  await ok('delete_post', { post_id: post.id }, U[3]);
+  assert.equal(await ok('post_page', { slug: quick.slug }), null);
+  assert.equal((await ok('posts_recent', {})).some((r) => r.id === quick.id), false);
+  assert.match((await bad('create_post', { place_id: p.id, title: 'Let me back', body: long('kebab') }, U[3])).message, /paused/);
+  assert.match((await bad('apply_blogger', { pen_name: 'New Me', bio: '', site_url: '' }, U[3])).message, /paused/);
+  await ok('admin_set_trusted', { user_id: U[3], trusted: false }, admin);
+  assert.ok(await bad('delete_post', { post_id: quick.id }, U[4]));
+  await ok('delete_post', { post_id: quick.id }, U[3]);
+  await ok('admin_set_banned_words', { words: '' }, admin);
 });
 
 test('halal near me: 2 km around the user, nearest first, with filters', async () => {
