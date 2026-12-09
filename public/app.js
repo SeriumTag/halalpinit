@@ -304,16 +304,26 @@ function renderList() {
   else if (state.sort === 'new') list.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
   const sortBtn = (id, label) => h('button', { type: 'button', 'aria-pressed': String(state.sort === id), onclick: () => { state.sort = id; renderList(); } }, label);
   const near = state.mode === 'near' && state.here;
+  const favs = state.kind === 'fav';
+  // Same as the ♥ Favourites chip on the map: on shows only your favourites, off goes back to everything.
+  const favBtn = h('button', { class: 'fav-seg', type: 'button', 'aria-pressed': String(favs), onclick: () => showFavourites(!favs) },
+    h('span', { 'aria-hidden': 'true' }, '♥'), ' Favourites');
   const scroll = h('div', { class: 'scroll' },
-    list.length > 1 && h('div', { class: 'seg', role: 'group', 'aria-label': 'Sort' },
-      state.here && sortBtn('near', 'Nearest'), sortBtn('loved', 'Most loved'), sortBtn('new', 'Newest')),
+    h('div', { class: 'seg', role: 'group', 'aria-label': 'Sort and show' },
+      list.length > 1 && [state.here && sortBtn('near', 'Nearest'), sortBtn('loved', 'Most loved'), sortBtn('new', 'Newest')], favBtn),
     list.length
       ? list.slice(0, 150).map(item)
-      : h('div', { class: 'empty' }, h('div', { class: 'big', 'aria-hidden': 'true' }, '🌴'),
-        h('b', null, near ? 'Nothing pinned within 2 km yet' : 'No spots here yet'),
-        h('p', null, 'Know a good halal place nearby? Pin it for everyone.'),
-        h('button', { class: 'btn primary', type: 'button', icon: I.pin, onclick: startPin }, 'Pin a spot')));
-  show(head(list.length ? `${count(list.length, 'halal spot')}` : 'HalalPinIt', near ? 'within 2 km of you' : 'in this area', { action: !wide() && close() }), scroll);
+      : favs
+        ? h('div', { class: 'empty' }, h('div', { class: 'big', 'aria-hidden': 'true' }, '♡'),
+          h('b', null, 'No favourites yet'),
+          h('p', null, 'Tap ♥ on a place to keep it here.'))
+        : h('div', { class: 'empty' }, h('div', { class: 'big', 'aria-hidden': 'true' }, '🌴'),
+          h('b', null, near ? 'Nothing pinned within 2 km yet' : 'No spots here yet'),
+          h('p', null, 'Know a good halal place nearby? Pin it for everyone.'),
+          h('button', { class: 'btn primary', type: 'button', icon: I.pin, onclick: startPin }, 'Pin a spot')));
+  show(favs
+    ? head(list.length ? count(list.length, 'favourite') : 'Favourites', 'saved by you', { action: !wide() && close() })
+    : head(list.length ? `${count(list.length, 'halal spot')}` : 'HalalPinIt', near ? 'within 2 km of you' : 'in this area', { action: !wide() && close() }), scroll);
   scroll.scrollTop = was;
   if (!wide() && $('sheet').dataset.snap === 'closed') snap('half');
 }
@@ -1164,41 +1174,88 @@ async function meView() {
   state.current = null;
   mark();
   const pr = account.profile;
+  const tab = state.meTab || 'fav';
+  const open = (t) => { state.meTab = t; meView(); };
   const line = (e, t) => h('div', null, h('span', { 'aria-hidden': 'true' }, e), h('p', null, t));
-  const box = h('div', null, h('p', { class: 'muted' }, 'Loading…'));
-  const favTitle = h('h2', { class: 'h2' }, 'My favourites');
-  const favBox = h('div', null, h('p', { class: 'muted' }, 'Loading…'));
-  show(head(pr.name, account.user.email, { action: h('button', { class: 'mini', type: 'button', onclick: async () => { await logout(); closeSheet(); load(); toast('Logged out.'); } }, 'Log out') }),
-    h('div', { class: 'scroll' },
+  const loading = () => h('p', { class: 'muted' }, 'Loading…');
+  const favN = h('b', null, '…');
+  const pinN = h('b', null, '…');
+  const stat = (t, num, label) => h('button', { class: 'me-stat', type: 'button', 'aria-pressed': String(tab === t), onclick: () => open(t) }, num, h('small', null, label));
+  const tabBtn = (t, label) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(tab === t), 'aria-pressed': String(tab === t), onclick: () => open(t) }, label);
+
+  const card = h('div', { class: 'me-card' },
+    h('div', { class: 'me-who' },
+      h('div', { class: 'me-avatar', 'aria-hidden': 'true' }, (pr.name || account.user.email || '?').trim().charAt(0).toUpperCase()),
+      h('div', { class: 'me-name' }, h('b', null, pr.name), h('small', null, account.user.email),
+        (pr.role === 'admin' || pr.blogger) && h('div', { class: 'me-badges' },
+          pr.role === 'admin' && h('span', { class: 'me-badge' }, 'Admin'),
+          pr.blogger && h('span', { class: 'me-badge' }, `✍️ ${pr.blogger.penName} · ${pr.blogger.status}`)))),
+    h('div', { class: 'me-stats' }, stat('fav', favN, '♥ Favourites'), stat('pins', pinN, '📍 My pins')));
+
+  const tabs = h('div', { class: 'seg me-tabs', role: 'tablist', 'aria-label': 'Me' },
+    tabBtn('fav', '♥ Favourites'), tabBtn('pins', '📍 My pins'), tabBtn('account', '⚙️ Account'));
+
+  const body = h('div', { class: 'me-body', role: 'tabpanel' }, tab === 'account' ? accountTab(pr, line) : loading());
+  show(head('Me', null, { action: !wide() && close() }), h('div', { class: 'scroll' }, card, tabs, body));
+  snap('full');
+
+  // The counters fill in for every tab; the open tab also lists them.
+  const favs = rpc('my_favourites').then((f) => {
+    const live = f.places.filter((p) => p.status !== 'removed');
+    favN.textContent = `${live.length}/${f.max}`;
+    return { ...f, live };
+  });
+  const pins = rpc('my_places').then((ps) => { pinN.textContent = String(ps.length); return ps; });
+  favs.catch(() => { favN.textContent = '–'; });
+  pins.catch(() => { pinN.textContent = '–'; });
+
+  if (tab === 'fav') {
+    try {
+      const f = await favs;
+      body.replaceChildren(...(f.places.length ? [
+        h('div', { class: 'me-meter-row' },
+          h('div', { class: 'meter', role: 'img', 'aria-label': `${f.live.length} of ${f.max} saved` }, h('i', { style: { width: `${Math.min(100, (f.live.length / f.max) * 100)}%` } })),
+          h('small', null, `${f.live.length} of ${f.max} saved`)),
+        ...f.places.map((p) => h('div', { class: 'fav-row' }, item(p),
+          h('button', { class: 'mini', type: 'button', 'aria-label': `Remove ${p.name} from favourites`, onclick: async () => {
+            try { await rpc('set_favourite', { place_id: p.id, favourite: false }); toast('Removed from your favourites.'); meView(); load(); } catch (e) { toast(e.message); }
+          } }, 'Remove'))),
+        f.live.length > 0 && h('button', { class: 'btn primary wide', type: 'button', icon: I.pin, style: { 'margin-top': '14px' }, onclick: () => { closeSheet(); showFavourites(true); } }, 'Show them on the map')
+      ].filter(Boolean) : [h('div', { class: 'empty empty-card' }, h('div', { class: 'big', 'aria-hidden': 'true' }, '♡'),
+        h('b', null, 'No favourites yet'), h('p', null, `Tap ♡ on a place you love. You can keep up to ${f.max}.`))]));
+    } catch (e) { body.replaceChildren(h('p', null, e.message)); }
+  } else if (tab === 'pins') {
+    try {
+      const ps = await pins;
+      body.replaceChildren(...(ps.length ? ps.map(item) : [h('div', { class: 'empty empty-card' }, h('div', { class: 'big', 'aria-hidden': 'true' }, '📍'),
+        h('b', null, 'Know a good spot?'), h('p', null, 'Places you pin show up here.'),
+        h('button', { class: 'btn primary', type: 'button', icon: I.pin, onclick: startPin }, 'Pin a spot'))]));
+    } catch (e) { body.replaceChildren(h('p', null, e.message)); }
+  }
+}
+
+/** The Account tab: roles, how it works, privacy, log out, and deleting the account. */
+function accountTab(pr, line) {
+  return [
+    h('section', { class: 'me-section' }, h('h2', null, 'Your roles'),
       pr.role === 'admin' && h('a', { class: 'btn soft wide', href: '/admin' }, 'Admin: claims, bloggers, posts'),
-      h('button', { class: 'btn soft wide', type: 'button', icon: I.pen, onclick: bloggerView, style: { 'margin-top': '10px' } },
-        pr.blogger ? `Blogger: ${pr.blogger.penName} (${pr.blogger.status})` : 'Become a food blogger'),
+      h('button', { class: 'btn soft wide', type: 'button', icon: I.pen, onclick: bloggerView },
+        pr.blogger ? `Blogger: ${pr.blogger.penName} (${pr.blogger.status})` : 'Become a food blogger')),
+    h('details', { class: 'me-section me-how' }, h('summary', null, 'How HalalPinIt works'),
       h('div', { class: 'how' },
         line('📍', 'Pin places you can sit down and eat at.'),
         line('✅', 'When enough people confirm a badge, the place is confirmed.'),
         line('🔄', 'When enough people say something changed, the map follows.'),
         line('🔒', 'When enough people say a shop closed, it is taken down.'),
         line('👍', 'Tap 👍 or 👍👍 to tell others it is worth the trip.'),
-        line('♥', 'Tap ♡ on a place to keep it in your favourites (up to 5).')),
-      favTitle, favBox,
-      h('h2', { class: 'h2' }, 'My pins'), box,
-      h('h2', { class: 'h2' }, 'My account'),
+        line('♥', 'Tap ♡ on a place to keep it in your favourites (up to 5).'))),
+    h('section', { class: 'me-section' }, h('h2', null, 'Your account'),
+      h('a', { class: 'btn soft wide', href: '/privacy' }, 'Privacy'),
+      h('button', { class: 'btn soft wide', type: 'button', onclick: async () => { await logout(); closeSheet(); load(); toast('Logged out.'); } }, 'Log out')),
+    h('section', { class: 'me-section danger-zone' }, h('h2', null, 'Delete account'),
       h('p', { class: 'muted' }, 'Deleting your account removes your name, favourites, confirmations and blog posts. Places you pinned stay on the map without your name.'),
-      h('button', { id: 'delete-account', class: 'btn soft wide danger', type: 'button', onclick: deleteAccount }, 'Delete my account')));
-  snap('full');
-  rpc('my_favourites').then((f) => {
-    const live = f.places.filter((p) => p.status !== 'removed').length;
-    favTitle.textContent = `My favourites (${live} of ${f.max})`;
-    favBox.replaceChildren(...(f.places.length ? f.places.map((p) => h('div', { class: 'fav-row' }, item(p),
-      h('button', { class: 'mini', type: 'button', 'aria-label': `Remove ${p.name} from favourites`, onclick: async () => {
-        try { await rpc('set_favourite', { place_id: p.id, favourite: false }); toast('Removed from your favourites.'); meView(); load(); } catch (e) { toast(e.message); }
-      } }, 'Remove')))
-      : [h('p', { class: 'muted' }, 'None yet. Tap ♡ on a place you love.')]));
-  }).catch((e) => favBox.replaceChildren(h('p', null, e.message)));
-  try {
-    const places = await rpc('my_places');
-    box.replaceChildren(...(places.length ? places.map(item) : [h('p', { class: 'muted' }, 'None yet. Know a good spot? Pin it!')]));
-  } catch (e) { box.replaceChildren(h('p', null, e.message)); }
+      h('button', { id: 'delete-account', class: 'btn soft wide danger', type: 'button', onclick: deleteAccount }, 'Delete my account'))
+  ];
 }
 
 async function deleteAccount() {
@@ -1217,6 +1274,7 @@ function deleteRoute() {
   if (location.hash !== '#delete-account') return false;
   leaveHash();
   needLogin(async () => {
+    state.meTab = 'account';
     await meView();
     const b = $('delete-account');
     b?.scrollIntoView({ block: 'center' });
@@ -1302,13 +1360,19 @@ function buildFilters() {
   const chip = (k, label, color) => h('button', { class: 'chip', type: 'button', 'data-kind': k, onclick: () => { setKind(k); load(); } },
     color && h('i', { style: { background: color } }), label);
   // Favourites: the signed-in person's own hearts, wherever they are, with the map zoomed to show them all.
-  const favs = h('button', { class: 'chip', type: 'button', 'data-kind': 'fav', onclick: () => needLogin(async () => {
+  const favs = h('button', { class: 'chip', type: 'button', 'data-kind': 'fav', onclick: () => showFavourites(true) },
+    h('i', { class: 'heart', 'aria-hidden': 'true' }, '♥'), 'Favourites');
+  $('filters').append(chip('all', 'All'), chip('certified', 'Halal certified', 'var(--leaf)'), chip('muslim', 'Muslim-owned', 'var(--mango)'), favs);
+  setKind('all');
+}
+/** Show only the signed-in person's favourites (on), or everything again (off). Asks them to sign in first if needed. */
+function showFavourites(on) {
+  if (!on) { setKind('all'); load(); return; }
+  needLogin(async () => {
     setKind('fav');
     await load();
     fitFavourites();
-  }) }, h('i', { class: 'heart', 'aria-hidden': 'true' }, '♥'), 'Favourites');
-  $('filters').append(chip('all', 'All'), chip('certified', 'Halal certified', 'var(--leaf)'), chip('muslim', 'Muslim-owned', 'var(--mango)'), favs);
-  setKind('all');
+  });
 }
 function fitFavourites() {
   const ps = state.kind === 'fav' ? state.places : [];
