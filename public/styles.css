@@ -47,6 +47,7 @@ svg { display: block; }
 #searchbar { display: flex; align-items: center; gap: 8px; height: 54px; padding: 0 7px 0 12px; border-radius: 27px; background: #fff; box-shadow: var(--shadow); }
 #searchbar:focus-within { box-shadow: var(--shadow), 0 0 0 3px var(--leaf); }
 #searchbar img { flex: none; }
+#searchbar .wordmark { flex: none; margin: 0 2px 0 -2px; padding-right: 10px; border-right: 1px solid var(--mist); font-size: 16px; font-weight: 900; letter-spacing: -.01em; color: var(--ink); line-height: 1; }
 #q { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: none; appearance: none; }
 #q::placeholder { color: var(--muted); opacity: 1; }
 #q::-webkit-search-cancel-button { display: none; }
