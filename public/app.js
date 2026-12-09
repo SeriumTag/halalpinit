@@ -24,6 +24,7 @@ const look = (p) => (p.certified && p.muslimOwned ? 'both' : p.certified ? 'cert
 // Colour by status: purple while something is flagged, green once confirmed, grey while new.
 const shade = (p) => (p.flagged ? 'flagged' : p.status === 'confirmed' ? 'ok' : 'new');
 const iconOf = (p) => TYPES[p.type]?.icon || '🍽️';
+const HEART = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>';
 const levelShort = (n) => (n < 0 ? `B${-n}` : n === 0 ? 'G' : String(n));
 const metres = (p) => (state.here ? L.latLng(p.lat, p.lng).distanceTo(state.here) : null);
 const far = (m) => (m === null ? '' : m < 950 ? `${Math.max(10, Math.round(m / 10) * 10)} m` : `${(m / 1000).toFixed(m < 9500 ? 1 : 0)} km`);
@@ -84,13 +85,14 @@ function startMap() {
     iconCreateFunction: (c) => {
       // The ring is split by share: green confirmed, grey new, purple flagged.
       const n = { ok: 0, new: 0, flagged: 0 };
-      for (const m of c.getAllChildMarkers()) n[m.shade] = (n[m.shade] || 0) + 1;
+      let favs = 0;
+      for (const m of c.getAllChildMarkers()) { n[m.shade] = (n[m.shade] || 0) + 1; if (m.fav) favs++; }
       const total = c.getChildCount();
       const a = (n.ok / total) * 100;
       const b = a + (n.new / total) * 100;
       const ring = `conic-gradient(var(--leaf) 0 ${a}%, var(--stone) ${a}% ${b}%, var(--grape) ${b}% 100%)`;
-      const label = `${total} places: ${[n.ok && `${n.ok} confirmed`, n.new && `${n.new} new`, n.flagged && `${n.flagged} flagged`].filter(Boolean).join(', ')}`;
-      return L.divIcon({ className: '', html: `<div class="bunch" style="--ring: ${ring}" role="img" aria-label="${label}"><span>${total}</span></div>`, iconSize: [46, 46] });
+      const label = `${total} places: ${[n.ok && `${n.ok} confirmed`, n.new && `${n.new} new`, n.flagged && `${n.flagged} flagged`, favs && `${favs} favourite${favs > 1 ? 's' : ''}`].filter(Boolean).join(', ')}`;
+      return L.divIcon({ className: '', html: `<div class="bunch" style="--ring: ${ring}" role="img" aria-label="${label}"><span>${total}</span>${favs ? '<i class="bunch-fav" aria-hidden="true">♥</i>' : ''}</div>`, iconSize: [46, 46] });
     }
   });
   cluster.on('clusterclick', (e) => {
@@ -161,7 +163,10 @@ async function load() {
   const mine = ++seq;
   try {
     let places;
-    if (state.mode === 'near' && state.here) {
+    if (state.kind === 'fav') {
+      // Every favourite, not just the ones in view, so moving the map never hides one.
+      places = account.user ? (await rpc('my_favourites')).places.filter((p) => p.status !== 'removed') : [];
+    } else if (state.mode === 'near' && state.here) {
       places = await rpc('places_near', { lat: state.here.lat, lng: state.here.lng, radius: RADIUS, kind: state.kind });
     } else {
       const b = map.getBounds();
@@ -181,17 +186,22 @@ function drawMarkers() {
   const add = [];
   for (const p of state.places) {
     seen.add(p.id);
-    const sig = [shade(p), p.lat, p.lng, p.type].join();
+    const fav = !!p.myFavourite;
+    const sig = [shade(p), p.lat, p.lng, p.type, fav].join();
     const old = state.markers.get(p.id);
     if (old?.sig === sig) continue;
     if (old) cluster.removeLayer(old);
     const m = L.marker([p.lat, p.lng], {
-      title: p.name, alt: p.name,
-      icon: L.divIcon({ className: '', iconSize: [40, 48], iconAnchor: [20, 48], html: `<div class="pin ${shade(p)}"><span>${iconOf(p)}</span></div>` })
+      title: fav ? `${p.name}, favourite` : p.name, alt: p.name,
+      // A favourite is a red heart, its tip on the spot; every other place is the usual teardrop pin.
+      icon: fav
+        ? L.divIcon({ className: '', iconSize: [44, 44], iconAnchor: [22, 40], html: `<div class="pin fav">${HEART}<span>${iconOf(p)}</span></div>` })
+        : L.divIcon({ className: '', iconSize: [40, 48], iconAnchor: [20, 48], html: `<div class="pin ${shade(p)}"><span>${iconOf(p)}</span></div>` })
     });
     m.placeId = p.id;
     m.sig = sig;
     m.shade = shade(p);
+    m.fav = fav;
     m.on('click', () => go(p.id));
     m.on('add', mark);
     state.markers.set(p.id, m);
@@ -208,7 +218,9 @@ function mark() {
 }
 function updateCount() {
   const n = state.places.length;
-  $('count').textContent = state.mode === 'near' && state.here
+  $('count').textContent = state.kind === 'fav'
+    ? (n ? `${n} ${n === 1 ? 'favourite' : 'favourites'}` : 'No favourites yet: tap ♥ on a place')
+    : state.mode === 'near' && state.here
     ? (n ? `${n >= 500 ? '500+' : n} halal ${n === 1 ? 'spot' : 'spots'} within 2 km` : 'No spots within 2 km yet')
     : n >= 500 ? '500+ halal spots here, zoom in to see more' : `${n} halal ${n === 1 ? 'spot' : 'spots'} here`;
   $('count').hidden = state.aiming;
@@ -1289,8 +1301,19 @@ function setKind(k) {
 function buildFilters() {
   const chip = (k, label, color) => h('button', { class: 'chip', type: 'button', 'data-kind': k, onclick: () => { setKind(k); load(); } },
     color && h('i', { style: { background: color } }), label);
-  $('filters').append(chip('all', 'All'), chip('certified', 'Halal certified', 'var(--leaf)'), chip('muslim', 'Muslim-owned', 'var(--mango)'));
+  // Favourites: the signed-in person's own hearts, wherever they are, with the map zoomed to show them all.
+  const favs = h('button', { class: 'chip', type: 'button', 'data-kind': 'fav', onclick: () => needLogin(async () => {
+    setKind('fav');
+    await load();
+    fitFavourites();
+  }) }, h('i', { class: 'heart', 'aria-hidden': 'true' }, '♥'), 'Favourites');
+  $('filters').append(chip('all', 'All'), chip('certified', 'Halal certified', 'var(--leaf)'), chip('muslim', 'Muslim-owned', 'var(--mango)'), favs);
   setKind('all');
+}
+function fitFavourites() {
+  const ps = state.kind === 'fav' ? state.places : [];
+  if (ps.length === 1) map.setView([ps[0].lat, ps[0].lng], 17);
+  else if (ps.length > 1) map.fitBounds(L.latLngBounds(ps.map((p) => [p.lat, p.lng])), { paddingTopLeft: [50, 130], paddingBottomRight: [50, 160], maxZoom: 17 });
 }
 
 function buildDock() {
@@ -1363,7 +1386,11 @@ async function boot() {
   startMap();
   dragSheet();
   snap('closed');
-  onAccount(() => { showAccount(); if (state.view === 'place' && state.current) openPlace(state.current.id, { quiet: true }); });
+  onAccount(() => {
+    showAccount();
+    // Signed out while showing favourites: there are none to show, so go back to everything.
+    if (!account.user && state.kind === 'fav') { setKind('all'); load(); }
+    if (state.view === 'place' && state.current) openPlace(state.current.id, { quiet: true }); });
   startAccount().catch(() => {});
   rpc('get_settings').then((s) => { state.settings = s; }).catch(() => {});
 
