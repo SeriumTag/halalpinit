@@ -281,6 +281,54 @@ test('duplicates, own-pin delete and the daily limit', async () => {
   await sb.db.query('update settings set pins_per_day = 1000');
 });
 
+test('look-alike names close by count as already on the map', async () => {
+  const p = await pin({ name: 'A-Po Hokkien Mee (MR1) @ The Food Market', level: 3, unit: '#03-19', address: '11 Tampines Central 529509' });
+  const near = (o) => place({ lat: p.lat + 0.0002, level: 3, ...o });
+  const e = await bad('create_place', { place: near({ name: 'A-Po Hokkien Mee' }) }, U[1]);
+  assert.deepEqual([e.hint, Number(e.details)], ['dup', p.id]);
+  // Same unit and postal code, even when the pin sits a few hundred metres off.
+  assert.equal((await bad('create_place', { place: near({ name: 'A Po Hokkien Mee', lat: p.lat + 0.002, unit: '#03-19', address: 'Tampines 529509' }) }, U[1])).hint, 'dup');
+  // Another unit, or another level, is another outlet.
+  assert.ok(await pin(near({ name: 'A-Po Hokkien Mee', unit: '#03-20' }), U[1]));
+  assert.ok(await pin(near({ name: 'A-Po Hokkien Mee', level: 1 }), U[1]));
+});
+
+test('duplicates: the admin sees pairs, keeps one, and the other sends people on', async () => {
+  const keep = await pin({ name: 'Minum Kopi Dup', unit: '#01-145', address: '213 Bedok North 460213' });
+  // A second copy, as the MUIS list sometimes gives (pins would refuse it).
+  const { rows: [{ id: dropId }] } = await sb.db.query(
+    "insert into places (name, name_key, type, lat, lng, address, level, unit, certified, cert_body, status, slug) select 'Minum Kopi Dup (Part Of)', 'minumkopiduppartof', type, lat + 0.0001, lng, address, level, '#01-145', true, 'MUIS', 'confirmed', 'minum-kopi-dup-copy' from places where id = $1 returning id", [keep.id]);
+  const other = await pin({ name: 'Totally Different Place' });
+  assert.ok(await bad('admin_duplicates', {}, U[0]));
+  const pairs = await ok('admin_duplicates', {}, admin);
+  const pair = pairs.find((d) => [d.a.id, d.b.id].includes(keep.id));
+  assert.ok(pair && [pair.a.id, pair.b.id].includes(dropId) && pair.sameUnit);
+  assert.ok(!pairs.some((d) => [d.a.id, d.b.id].includes(other.id)));
+
+  // Favourites and "worth it" move to the kept place; one person who had both keeps one of each.
+  await ok('set_favourite', { place_id: dropId, favourite: true }, U[2]);
+  await ok('set_favourite', { place_id: dropId, favourite: true }, U[3]);
+  await ok('set_favourite', { place_id: keep.id, favourite: true }, U[3]);
+  await ok('set_worth', { place_id: dropId, level: 2 }, U[2]);
+  assert.ok(await bad('admin_merge_place', { keep_id: keep.id, drop_id: dropId }, U[0]));
+  await ok('admin_merge_place', { keep_id: keep.id, drop_id: dropId }, admin);
+  const kept = await ok('place_detail', { place_id: keep.id }, U[2]);
+  assert.equal(kept.myFavourite, true);
+  assert.equal(kept.myWorth, 2);
+  assert.equal((await sb.db.query('select count(*)::int as n from favourites where place_id = $1', [keep.id])).rows[0].n, 2);
+  const moved = await bad('place_detail', { place_id: dropId });
+  assert.deepEqual([moved.hint, Number(moved.details)], ['moved', keep.id]);
+  assert.deepEqual(await ok('place_page', { slug: 'minum-kopi-dup-copy' }), { moved: keep.slug });
+  assert.ok(!(await ok('admin_duplicates', {}, admin)).some((d) => [d.a.id, d.b.id].includes(dropId)));
+
+  // "Not a duplicate" hides a pair for good.
+  const { rows: [{ id: twin }] } = await sb.db.query(
+    "insert into places (name, name_key, type, lat, lng, address, level, unit, status, slug, muslim_owned) select name, name_key, type, lat, lng + 0.0001, address, level, '', 'unconfirmed', 'twin-copy', true from places where id = $1 returning id", [other.id]);
+  assert.ok((await ok('admin_duplicates', {}, admin)).some((d) => [d.a.id, d.b.id].includes(twin)));
+  await ok('admin_not_duplicate', { a: twin, b: other.id }, admin);
+  assert.ok(!(await ok('admin_duplicates', {}, admin)).some((d) => [d.a.id, d.b.id].includes(twin)));
+});
+
 test('my profile shows blogger status, claims and posts', async () => {
   const me = await ok('my_profile', {}, U[3]);
   assert.equal(me.name, 'User 3');

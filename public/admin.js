@@ -60,6 +60,8 @@ async function render() {
         : [h('p', { class: 'muted' }, 'No writers yet.')])];
   } else if (tab === 'muis') {
     list = [muisBox()];
+  } else if (tab === 'dups') {
+    list = await dupsList(decide);
   } else if (tab === 'flags') {
     list = flagsList(fl, out, decide);
   } else {
@@ -103,8 +105,34 @@ async function render() {
     h('div', { class: 'top' }, h('img', { src: '/icon.svg', width: 36, height: 36, alt: '' }), h('h1', null, 'Admin'),
       h('a', { class: 'mini', href: '/', style: { 'text-decoration': 'none', display: 'inline-grid', 'place-items': 'center' } }, 'Map'),
       h('button', { class: 'mini', type: 'button', onclick: logout }, 'Log out')),
-    h('div', { class: 'tabs' }, tabBtn('claims', `Owner claims (${q.claims.length})`), tabBtn('bloggers', `Writers (${q.bloggers.length})`), tabBtn('flags', `Flags (${fl.waiting.length} new)`), tabBtn('posts', toCheck ? `Posts (${toCheck} to check)` : 'Posts'), tabBtn('muis', 'MUIS list')),
+    h('div', { class: 'tabs' }, tabBtn('claims', `Owner claims (${q.claims.length})`), tabBtn('bloggers', `Writers (${q.bloggers.length})`), tabBtn('flags', `Flags (${fl.waiting.length} new)`), tabBtn('posts', toCheck ? `Posts (${toCheck} to check)` : 'Posts'), tabBtn('dups', 'Duplicates'), tabBtn('muis', 'MUIS list')),
     ...list);
+}
+
+// ---------- duplicates ----------
+/** Places that look listed twice, side by side: keep one (the other leaves the map as "Listed twice"), or say they differ. */
+async function dupsList(decide) {
+  let pairs;
+  try { pairs = await rpc('admin_duplicates'); } catch (e) { return [h('p', null, e.message)]; }
+  const intro = h('p', { class: 'muted' }, 'Places that may be listed twice: the same or a very similar name close by, or the same unit and postal code. ' +
+    'Keep the better one: the other leaves the map as "Listed twice", and its favourites, "worth it" votes and blog posts move to the one you keep.');
+  if (!pairs.length) return [intro, h('p', { class: 'muted' }, 'No duplicates found.')];
+  const side = (x, other) => h('div', { class: 'dup-side' },
+    h('h3', null, h('a', { href: `/food/${encodeURIComponent(x.slug)}`, target: '_blank', rel: 'noopener' }, x.name)),
+    h('p', { class: 'muted small' }, where(x)),
+    h('p', { class: 'small' }, [x.muis ? 'From the MUIS list' : x.by ? `Pinned by ${x.by}` : 'Pinned',
+      x.status === 'confirmed' ? 'confirmed' : 'unconfirmed',
+      x.loves && `${x.loves} worth it`, x.favourites && `${x.favourites} favourite${x.favourites > 1 ? 's' : ''}`, x.posts && `${x.posts} post${x.posts > 1 ? 's' : ''}`]
+      .filter(Boolean).join(' · ')),
+    h('button', { class: 'btn primary', type: 'button', onclick: () => {
+      if (confirm(`Keep "${x.name}" and take "${other.name}" off the map as listed twice?`)) decide('admin_merge_place', { keep_id: x.id, drop_id: other.id }, 'Kept. The other one is off the map.')();
+    } }, 'Keep this one'));
+  return [intro, h('p', { class: 'muted small' }, `${pairs.length} pair${pairs.length > 1 ? 's' : ''} to check`),
+    ...pairs.map((d) => h('div', { class: 'box' },
+      h('p', { class: 'muted small' }, d.sameUnit ? `Same unit · ${d.metres} m apart` : `${d.metres} m apart`),
+      h('div', { class: 'dup-pair' }, side(d.a, d.b), side(d.b, d.a)),
+      h('div', { class: 'row' }, h('button', { class: 'btn soft', type: 'button',
+        onclick: decide('admin_not_duplicate', { a: d.a.id, b: d.b.id }, 'Noted: these are two places.') }, 'Not a duplicate'))))];
 }
 
 // ---------- flags ----------

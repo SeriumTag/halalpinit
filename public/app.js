@@ -288,7 +288,7 @@ function item(p, opts) {
     h('span', { class: 'mid' },
       h('b', null, p.name, p.myFavourite && h('span', { class: 'fav-mark', 'aria-label': 'Favourite' }, ' ♥')),
       h('span', { class: 'sub' }, bits),
-      h('span', { class: 'sub' }, gone ? (p.removedReason === 'closed' ? 'Shop closed' : p.removedReason === 'lapsed' ? 'No halal badge left' : 'Removed')
+      h('span', { class: 'sub' }, gone ? (p.removedReason === 'closed' ? 'Shop closed' : p.removedReason === 'lapsed' ? 'No halal badge left' : p.removedReason === 'duplicate' ? 'Listed twice' : 'Removed')
         : `${[p.certified && 'Halal certified', p.muslimOwned && 'Muslim-owned'].filter(Boolean).join(', ')}${p.flagged ? ' · flag being checked' : p.status === 'confirmed' ? '' : ' · unconfirmed'}`)),
     !gone && loved(p) > 0 && h('span', { class: 'love', 'aria-label': `${p.worth.one} would come back, ${p.worth.two} say must try` },
       p.worth.two ? `👍👍 ${p.worth.two}` : `👍 ${p.worth.one}`));
@@ -358,6 +358,8 @@ async function openPlace(id, { quiet = false } = {}) {
     focusOn(place.lat, place.lng);
   } catch (e) {
     toast(e.message);
+    // Listed twice: show the place that was kept.
+    if (e.hint === 'moved' && Number(e.details)) return go(Number(e.details));
     closeSheet();
     load();
   }

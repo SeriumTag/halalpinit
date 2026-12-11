@@ -49,6 +49,8 @@ export default async (req) => {
   try {
     const data = await rpc(fn, { [arg]: key });
     if (!data) return html(notFoundHtml(origin), 404, 'public, max-age=60');
+    // A place listed twice: its old link goes to the place that was kept.
+    if (data.moved) return new Response(null, { status: 301, headers: { Location: `/${kind}/${encodeURIComponent(data.moved)}`, 'Cache-Control': 'public, max-age=300' } });
     // Browsers re-check after a minute; Netlify's CDN keeps a copy for five.
     return html(render(data, origin), 200, 'public, max-age=60, s-maxage=300');
   } catch (e) { return failed(e); }
