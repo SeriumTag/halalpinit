@@ -4,7 +4,7 @@ import { TYPES, CERT_BODIES, levelName, navLinks, badgeText, spotOf, spotCodes, 
 
 const RADIUS = 2000;
 const state = {
-  kind: 'all', sort: 'near', mode: 'near', places: [], markers: new Map(), view: 'none', current: null,
+  filter: null, sort: 'near', mode: 'near', places: [], markers: new Map(), view: 'none', current: null,
   here: null, openPanels: new Set(), settings: { confirmAt: 5, closeAt: 5 }, aiming: false, draft: null, flagDraft: null, aimAddress: '', lockAddress: false
 };
 let map, cluster, ring, gl = null;
@@ -127,7 +127,10 @@ function startMap() {
 
 // ---------- places to pray (a fixed list, apart from the food places) ----------
 const PRAY_ZOOM = 15;
-let prayer = null;
+const prayer = {};
+// A prayer mat: an arch (mihrab) on a green rug with a gold border and tassels.
+const MAT = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><rect x="5" y="1.5" width="14" height="18.5" rx="1.5" fill="#1f7a5a"/><rect x="6.7" y="3.2" width="10.6" height="15.1" rx=".6" fill="none" stroke="#e8c25a" stroke-width="1"/><path d="M9.2 16.4V9.6a2.8 2.8 0 0 1 5.6 0v6.8z" fill="#f6edd2"/><path d="M12 10.6l1 1.3-1 1.3-1-1.3z" fill="#1f7a5a"/><path d="M7 20v2.6M9.5 20v2.6M12 20v2.6M14.5 20v2.6M17 20v2.6" stroke="#e8c25a" stroke-width="1.1" stroke-linecap="round"/></svg>';
+const prayIcon = (x) => (x.kind === 'mosque' ? '🕌' : MAT);
 const prayerMarkers = new Map();
 function prayerCard(x) {
   const to = navLinks(x);
@@ -141,18 +144,26 @@ function prayerCard(x) {
 }
 /** 🕌 icons for mosques and musollahs, shown only when zoomed in so the city view stays clean. */
 function startPrayer() {
-  prayer = L.layerGroup();
+  prayer.mosque = L.layerGroup();
+  prayer.musollah = L.layerGroup();
   for (const x of PRAYER) {
     const m = L.marker([x.lat, x.lng], {
       title: x.name, alt: x.name, zIndexOffset: -1000, keyboard: true,
-      icon: L.divIcon({ className: '', iconSize: [30, 30], iconAnchor: [15, 15], html: `<div class="pray ${x.kind}" aria-hidden="true">🕌</div>` })
+      icon: L.divIcon({ className: '', iconSize: [34, 34], iconAnchor: [17, 17], html: `<div class="pray ${x.kind}" aria-hidden="true">${prayIcon(x)}</div>` })
     }).bindPopup(() => prayerCard(x), { maxWidth: 260 });
     prayerMarkers.set(x.name, m);
-    prayer.addLayer(m);
+    prayer[x.kind].addLayer(m);
   }
-  const show = () => { const on = map.getZoom() >= PRAY_ZOOM; if (on !== map.hasLayer(prayer)) on ? prayer.addTo(map) : prayer.remove(); };
-  map.on('zoomend', show);
-  show();
+  map.on('zoomend', showPrayer);
+  showPrayer();
+}
+/** Each kind shows when it is ticked in Filter and the map is zoomed in. */
+function showPrayer() {
+  if (!map || !prayer.mosque) return;
+  for (const k of ['mosque', 'musollah']) {
+    const on = state.filter[k] && map.getZoom() >= PRAY_ZOOM;
+    if (on !== map.hasLayer(prayer[k])) on ? prayer[k].addTo(map) : prayer[k].remove();
+  }
 }
 function openPrayer(x) {
   resetSearch();
@@ -199,14 +210,18 @@ async function load() {
   const mine = ++seq;
   try {
     let places;
-    if (state.kind === 'fav') {
+    const kind = foodKind();
+    if (!kind) {
+      places = []; // both food ticks off: places to pray only
+    } else if (state.filter.fav) {
       // Every favourite, not just the ones in view, so moving the map never hides one.
-      places = account.user ? (await rpc('my_favourites')).places.filter((p) => p.status !== 'removed') : [];
+      places = account.user ? (await rpc('my_favourites')).places.filter((p) => p.status !== 'removed'
+        && (kind === 'all' || (kind === 'certified' ? p.certified : p.muslimOwned))) : [];
     } else if (state.mode === 'near' && state.here) {
-      places = await rpc('places_near', { lat: state.here.lat, lng: state.here.lng, radius: RADIUS, kind: state.kind });
+      places = await rpc('places_near', { lat: state.here.lat, lng: state.here.lng, radius: RADIUS, kind });
     } else {
       const b = map.getBounds();
-      places = await rpc('places_in_box', { s: b.getSouth(), w: b.getWest(), n: b.getNorth(), e: b.getEast(), kind: state.kind });
+      places = await rpc('places_in_box', { s: b.getSouth(), w: b.getWest(), n: b.getNorth(), e: b.getEast(), kind });
     }
     if (mine !== seq) return;
     state.places = places;
@@ -254,7 +269,8 @@ function mark() {
 }
 function updateCount() {
   const n = state.places.length;
-  $('count').textContent = state.kind === 'fav'
+  $('count').textContent = !foodKind() ? 'Food spots hidden: open Filter to show them'
+    : state.filter.fav
     ? (n ? `${n} ${n === 1 ? 'favourite' : 'favourites'}` : 'No favourites yet: tap ♥ on a place')
     : state.mode === 'near' && state.here
     ? (n ? `${n >= 500 ? '500+' : n} halal ${n === 1 ? 'spot' : 'spots'} within 2 km` : 'No spots within 2 km yet')
@@ -341,7 +357,7 @@ function renderList() {
   else if (state.sort === 'new') list.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
   const sortBtn = (id, label) => h('button', { type: 'button', 'aria-pressed': String(state.sort === id), onclick: () => { state.sort = id; renderList(); } }, label);
   const near = state.mode === 'near' && state.here;
-  const favs = state.kind === 'fav';
+  const favs = state.filter.fav;
   // Same as the ♥ Favourites chip on the map: on shows only your favourites, off goes back to everything.
   const favBtn = h('button', { class: 'fav-seg', type: 'button', 'aria-pressed': String(favs), onclick: () => showFavourites(!favs) },
     h('span', { 'aria-hidden': 'true' }, '♥'), ' Favourites');
@@ -350,6 +366,11 @@ function renderList() {
       list.length > 1 && [state.here && sortBtn('near', 'Nearest'), sortBtn('loved', 'Most loved'), sortBtn('new', 'Newest')], favBtn),
     list.length
       ? list.slice(0, 150).map(item)
+      : !foodKind()
+        ? h('div', { class: 'empty' }, h('div', { class: 'big', 'aria-hidden': 'true' }, '🍽️'),
+          h('b', null, 'Food spots are hidden'),
+          h('p', null, 'Halal certified and Muslim-owned are both off in Filter.'),
+          h('button', { class: 'btn primary', type: 'button', onclick: () => { state.filter.certified = state.filter.muslim = true; paintFilters(); load(); } }, 'Show food spots'))
       : favs
         ? h('div', { class: 'empty' }, h('div', { class: 'big', 'aria-hidden': 'true' }, '♡'),
           h('b', null, 'No favourites yet'),
@@ -1618,8 +1639,8 @@ const search = debounce(async () => {
   const mallHits = malls.map((x, i) => ({ ...x, at: (inMalls[i].value || [])[0] })).filter((m) => m.at);
   if (mallHits.length) kids.push(h('h3', null, 'Malls and MRT stations'), ...mallHits.map((m) => result(h('span', { 'aria-hidden': 'true' }, m.icon), m.name,
     m.icon === '🚇' ? 'See the halal spots at this station' : m.town ? `${m.town}, Malaysia` : 'See the halal spots in this mall', () => pickAddress({ lat: m.at.lat, lng: m.at.lng }))));
-  const pray = state.aiming ? [] : prayerSpots(q, map.getCenter()).slice(0, 4);
-  if (pray.length) kids.push(h('h3', null, 'Places to pray'), ...pray.map((x) => result(h('span', { 'aria-hidden': 'true' }, '🕌'), x.name, x.address, () => openPrayer(x))));
+  const pray = state.aiming ? [] : prayerSpots(q, map.getCenter()).filter((x) => state.filter[x.kind]).slice(0, 4);
+  if (pray.length) kids.push(h('h3', null, 'Places to pray'), ...pray.map((x) => result(h('span', { 'aria-hidden': 'true', icon: prayIcon(x) === MAT ? MAT : undefined }, x.kind === 'mosque' ? '🕌' : null), x.name, x.address, () => openPrayer(x))));
   if (places.length) kids.push(h('h3', null, 'Halal spots'), ...places.map((p) => result(h('span', null, iconOf(p)), p.name, [spotOf(p)?.name, levelName(p.level), p.address].filter(Boolean).join(' · '), () => { resetSearch(); go(p.id); })));
   if (found.length) kids.push(h('h3', null, 'Addresses'), ...found.map((a) => result(h('span', { icon: I.pin }), a.name, a.address, () => pickAddress(a))));
   if (!kids.length) kids.push(h('p', null, addr.status === 'rejected' ? 'Address search is not available right now.' : 'Nothing found. Try a street name or postal code.'));
@@ -1641,30 +1662,73 @@ function pickAddress(a, zoom = 17) {
 }
 
 // ---------- filters, sheet, boot ----------
-function setKind(k) {
-  state.kind = k;
-  for (const b of $('filters').children) b.setAttribute('aria-pressed', String(b.dataset.kind === k));
+// What the map shows. Food ticks add up: both on is every spot, one on is just that kind, none on hides food.
+const FILTER_DEFAULT = { certified: true, muslim: true, fav: false, mosque: true, musollah: true };
+const FUNNEL = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h18l-7 8.5V19l-4 2v-7.5z"/></svg>';
+state.filter = { ...FILTER_DEFAULT };
+function foodKind() {
+  const f = state.filter;
+  return f.certified && f.muslim ? 'all' : f.certified ? 'certified' : f.muslim ? 'muslim' : null;
+}
+const filtersChanged = () => Object.keys(FILTER_DEFAULT).filter((k) => state.filter[k] !== FILTER_DEFAULT[k]).length;
+function paintFilters() {
+  const n = filtersChanged();
+  $('f-all').setAttribute('aria-pressed', String(n === 0));
+  $('f-open').setAttribute('aria-pressed', String(n > 0));
+  $('f-badge').textContent = n || '';
+  $('f-badge').hidden = !n;
+  for (const box of $('filter-menu').querySelectorAll('input')) box.checked = !!state.filter[box.name];
+  showPrayer();
+}
+/** Turn one filter on or off. Favourites needs an account, so it asks to sign in first. */
+function setFilter(k, on) {
+  if (k === 'fav' && on && !(account.user && account.profile)) { paintFilters(); closeFilterMenu(); needLogin(() => setFilter('fav', true)); return; }
+  state.filter[k] = on;
+  paintFilters();
+  if (k === 'mosque' || k === 'musollah') return;
+  load().then(() => { if (k === 'fav' && on) fitFavourites(); });
+}
+function resetFilters() { state.filter = { ...FILTER_DEFAULT }; paintFilters(); load(); }
+function openFilterMenu() {
+  $('filter-menu').hidden = false;
+  $('f-open').setAttribute('aria-expanded', 'true');
+  $('filter-menu').querySelector('input')?.focus();
+}
+function closeFilterMenu() {
+  if ($('filter-menu').hidden) return;
+  $('filter-menu').hidden = true;
+  $('f-open').setAttribute('aria-expanded', 'false');
 }
 function buildFilters() {
-  const chip = (k, label, color) => h('button', { class: 'chip', type: 'button', 'data-kind': k, onclick: () => { setKind(k); load(); } },
-    color && h('i', { style: { background: color } }), label);
-  // Favourites: the signed-in person's own hearts, wherever they are, with the map zoomed to show them all.
-  const favs = h('button', { class: 'chip', type: 'button', 'data-kind': 'fav', onclick: () => showFavourites(true) },
-    h('i', { class: 'heart', 'aria-hidden': 'true' }, '♥'), 'Favourites');
-  $('filters').append(chip('all', 'All'), chip('certified', 'Halal certified', 'var(--leaf)'), chip('muslim', 'Muslim-owned', 'var(--mango)'), favs);
-  setKind('all');
+  const dot = (color) => h('i', { class: 'dot', style: { background: color } });
+  const row = (k, icon, label) => h('label', { class: 'f-row' },
+    h('span', { class: 'f-icon', 'aria-hidden': 'true' }, icon), h('span', null, label),
+    h('input', { type: 'checkbox', name: k, onchange: (e) => setFilter(k, e.target.checked) }));
+  const mat = h('span', { class: 'mat' }); mat.innerHTML = MAT;
+  const menu = h('div', { id: 'filter-menu', role: 'dialog', 'aria-label': 'Filter the map', hidden: true },
+    h('p', { class: 'f-head' }, 'Food'),
+    row('certified', dot('var(--leaf)'), 'Halal certified'),
+    row('muslim', dot('var(--mango)'), 'Muslim-owned'),
+    row('fav', h('i', { class: 'heart' }, '♥'), 'Favourites'),
+    h('p', { class: 'f-head' }, 'Places to pray'),
+    row('mosque', '🕌', 'Mosques'),
+    row('musollah', mat, 'Musollahs'),
+    h('div', { class: 'f-foot' },
+      h('button', { class: 'btn', type: 'button', onclick: () => { resetFilters(); } }, 'Reset'),
+      h('button', { class: 'btn primary', type: 'button', onclick: () => { closeFilterMenu(); $('f-open').focus(); } }, 'Done')));
+  const open = h('button', { id: 'f-open', class: 'chip', type: 'button', 'aria-haspopup': 'dialog', 'aria-expanded': 'false', 'aria-controls': 'filter-menu',
+    onclick: (e) => { e.stopPropagation(); $('filter-menu').hidden ? openFilterMenu() : closeFilterMenu(); } },
+  h('span', { icon: FUNNEL }), 'Filter', h('b', { id: 'f-badge', class: 'f-badge', hidden: true }));
+  $('filters').append(h('button', { id: 'f-all', class: 'chip', type: 'button', onclick: () => { closeFilterMenu(); resetFilters(); } }, 'All'), open);
+  $('filters').after(menu);
+  document.addEventListener('pointerdown', (e) => { if (!menu.hidden && !menu.contains(e.target) && !$('f-open').contains(e.target)) closeFilterMenu(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !menu.hidden) { closeFilterMenu(); $('f-open').focus(); } });
+  paintFilters();
 }
 /** Show only the signed-in person's favourites (on), or everything again (off). Asks them to sign in first if needed. */
-function showFavourites(on) {
-  if (!on) { setKind('all'); load(); return; }
-  needLogin(async () => {
-    setKind('fav');
-    await load();
-    fitFavourites();
-  });
-}
+function showFavourites(on) { setFilter('fav', on); }
 function fitFavourites() {
-  const ps = state.kind === 'fav' ? state.places : [];
+  const ps = state.filter.fav ? state.places : [];
   if (ps.length === 1) map.setView([ps[0].lat, ps[0].lng], 17);
   else if (ps.length > 1) map.fitBounds(L.latLngBounds(ps.map((p) => [p.lat, p.lng])), { paddingTopLeft: [50, 130], paddingBottomRight: [50, 160], maxZoom: 17 });
 }
@@ -1742,7 +1806,7 @@ async function boot() {
   onAccount(() => {
     showAccount();
     // Signed out while showing favourites: there are none to show, so go back to everything.
-    if (!account.user && state.kind === 'fav') { setKind('all'); load(); }
+    if (!account.user && state.filter.fav) { state.filter.fav = false; paintFilters(); load(); }
     if (state.view === 'place' && state.current) openPlace(state.current.id, { quiet: true }); });
   accountReady = startAccount().catch(() => {});
   rpc('get_settings').then((s) => { state.settings = s; }).catch(() => {});
