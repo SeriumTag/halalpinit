@@ -483,3 +483,18 @@ form.local { margin-top: 18px; padding-top: 16px; border-top: 1px dashed var(--l
 .pray.musollah { border-style: solid; border-color: #c9a227; }
 .result span svg[viewBox="0 0 24 24"] { width: 22px; height: 22px; }
 .f-foot .btn:not(.primary) { background: var(--mist); }
+
+/* Singapore prayer times: a pill under the filter chips, opening today's times */
+.chip.pray-now { display: inline-flex; height: 36px; margin-top: -4px; padding: 0 12px; font-weight: 600; font-size: 14px; }
+.chip.pray-now[hidden], #pray-card[hidden] { display: none; }
+.chip.pray-now b { font-weight: 800; }
+#pray-card { width: min(300px, calc(100vw - 24px)); margin-top: 8px; padding: 8px 14px 12px; border-radius: 18px; background: #fff; box-shadow: var(--shadow); }
+.pt-day { margin: 0 0 6px; font-weight: 700; }
+.pt-list { list-style: none; margin: 0; padding: 0; }
+.pt-list li { display: flex; justify-content: space-between; align-items: center; min-height: 40px; padding: 0 10px; margin: 0 -10px; border-bottom: 1px solid var(--mist); font-weight: 700; }
+.pt-list li.sunrise { font-weight: 500; color: var(--muted); }
+.pt-list li.past { color: #9aa7a0; }
+.pt-list li.next { background: #eaf5ef; color: #1f5f49; border-radius: 10px; border-color: transparent; }
+.pt-note { margin: 8px 0 0; font-size: 12px; color: var(--muted); }
+#pray-card .f-foot .btn { font-size: 14px; padding: 0 12px; white-space: normal; }
+.aiming #pray-now, .aiming #pray-card { display: none; }

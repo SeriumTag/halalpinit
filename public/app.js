@@ -115,6 +115,7 @@ function startMap() {
   });
   map.on('movestart', () => document.body.classList.add('moving'));
   map.on('moveend', () => {
+    prayerTimesSoon();
     document.body.classList.remove('moving');
     const c = map.getCenter();
     store.set('view', { lat: c.lat, lng: c.lng, z: map.getZoom() });
@@ -169,6 +170,81 @@ function openPrayer(x) {
   resetSearch();
   map.setView([x.lat, x.lng], Math.max(map.getZoom(), 17));
   setTimeout(() => prayerMarkers.get(x.name)?.openPopup(), 300);
+}
+
+// ---------- Singapore prayer times (MUIS timetable, loaded only when needed) ----------
+let pt = null; // { mod, table }
+const ptMins = (n) => (n < 60 ? `${n} min` : `${Math.floor(n / 60)} h${n % 60 ? ` ${n % 60} min` : ''}`);
+/** Shown when the person (or, if we don't know where they are, the map) is in Singapore. */
+function prayerTimesWanted() {
+  if (state.aiming || !map) return false;
+  const at = state.here || map.getCenter();
+  return inSingapore({ lat: at.lat, lng: at.lng });
+}
+async function updatePrayerTimes() {
+  const pill = $('pray-now');
+  if (!prayerTimesWanted()) { pill.hidden = true; closePrayerCard(); return; }
+  if (!pt) {
+    const [mod, data] = await Promise.all([import('./prayer-time.js'), import('./prayer-times-sg.js')]);
+    pt = { mod, table: data.PRAYER_TIMES_SG };
+  }
+  const next = pt.mod.nextPrayer(new Date(), pt.table);
+  $('pray-now-text').replaceChildren(h('b', null, `${next.name} ${next.time}`), ` · in ${ptMins(next.inMinutes)}`);
+  pill.setAttribute('aria-label', `Next prayer: ${next.name} at ${next.time}, in ${ptMins(next.inMinutes)}. Show today's prayer times`);
+  pill.hidden = false;
+  if (!$('pray-card').hidden) fillPrayerCard(next);
+}
+const prayerTimesSoon = debounce(() => updatePrayerTimes().catch(() => {}), 300);
+function fillPrayerCard(next) {
+  const { today } = next;
+  const day = new Date(`${today.date}T12:00:00+08:00`).toLocaleDateString('en-SG', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Asia/Singapore' });
+  const nowMin = pt.mod.sgNow().minutes;
+  const toMin = (hm) => +hm.slice(0, 2) * 60 + +hm.slice(3);
+  $('pray-card').replaceChildren(h('div', null,
+    h('p', { class: 'f-head' }, 'Prayer times today'),
+    h('p', { class: 'pt-day' }, day, ' · Singapore'),
+    h('ol', { class: 'pt-list' }, ...pt.mod.PRAYERS.map((p) => h('li', {
+      class: [p === next.name && !next.tomorrow ? 'next' : '', toMin(today.times[p]) <= nowMin ? 'past' : '', p === 'Syuruk' ? 'sunrise' : ''].join(' ').trim() || null
+    }, h('span', null, p === 'Syuruk' ? 'Syuruk (sunrise)' : p), h('b', null, today.times[p])))),
+    next.tomorrow ? h('p', { class: 'pt-note' }, `Next: Subuh tomorrow at ${next.time}`) : null,
+    today.estimated ? h('p', { class: 'pt-note' }, 'Estimated: MUIS has not published this date yet.') : null,
+    h('p', { class: 'pt-note' }, 'Source: MUIS Muslim Prayer Timetable.'),
+    h('div', { class: 'f-foot' },
+      h('button', { class: 'btn', type: 'button', onclick: prayNearHere }, '🕌 Places to pray near here'),
+      h('button', { class: 'btn primary', type: 'button', onclick: () => { closePrayerCard(); $('pray-now').focus(); } }, 'Done'))));
+}
+function openPrayerCard() {
+  map.closePopup();
+  closeFilterMenu();
+  fillPrayerCard(pt.mod.nextPrayer(new Date(), pt.table));
+  $('pray-card').hidden = false;
+  $('pray-now').setAttribute('aria-expanded', 'true');
+  $('pray-card').querySelector('button')?.focus();
+}
+function closePrayerCard() {
+  if ($('pray-card').hidden) return;
+  $('pray-card').hidden = true;
+  $('pray-now').setAttribute('aria-expanded', 'false');
+}
+/** Zoom in far enough for the 🕌 and prayer-mat icons, with both kinds switched on. */
+function prayNearHere() {
+  closePrayerCard();
+  state.filter.mosque = state.filter.musollah = true;
+  paintFilters();
+  const at = state.here && inSingapore({ lat: state.here.lat, lng: state.here.lng }) ? state.here : map.getCenter();
+  map.setView(at, Math.max(map.getZoom(), 16));
+}
+function startPrayerTimes() {
+  const pill = h('button', { id: 'pray-now', class: 'chip pray-now', type: 'button', hidden: true, 'aria-haspopup': 'dialog', 'aria-expanded': 'false', 'aria-controls': 'pray-card',
+    onclick: (e) => { e.stopPropagation(); $('pray-card').hidden ? openPrayerCard() : closePrayerCard(); } },
+  h('span', { 'aria-hidden': 'true' }, '🕌'), h('span', { id: 'pray-now-text' }));
+  const card = h('div', { id: 'pray-card', role: 'dialog', 'aria-label': 'Prayer times today', hidden: true });
+  $('filter-menu').after(pill, card);
+  document.addEventListener('pointerdown', (e) => { if (!card.hidden && !card.contains(e.target) && !pill.contains(e.target)) closePrayerCard(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !card.hidden) { closePrayerCard(); pill.focus(); } });
+  setInterval(prayerTimesSoon, 30e3);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) prayerTimesSoon(); });
+  prayerTimesSoon();
 }
 
 /** Clean vector map without other shops' icons. Falls back to image tiles when that is not possible. */
@@ -1690,6 +1766,7 @@ function setFilter(k, on) {
 }
 function resetFilters() { state.filter = { ...FILTER_DEFAULT }; paintFilters(); load(); }
 function openFilterMenu() {
+  closePrayerCard();
   $('filter-menu').hidden = false;
   $('f-open').setAttribute('aria-expanded', 'true');
   $('filter-menu').querySelector('input')?.focus();
@@ -1801,6 +1878,7 @@ async function boot() {
   buildFilters();
   buildDock();
   startMap();
+  startPrayerTimes();
   dragSheet();
   snap('closed');
   onAccount(() => {
