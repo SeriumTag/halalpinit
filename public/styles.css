@@ -453,3 +453,13 @@ form.local { margin-top: 18px; padding-top: 16px; border-top: 1px dashed var(--l
 .post-preview .text h2 { font-size: 19px; margin: 16px 0 6px; }
 .post-preview .text h3 { font-size: 17px; margin: 14px 0 4px; }
 .post-preview .text blockquote { margin: 0 0 .9em; padding-left: 12px; border-left: 4px solid var(--leaf); font-style: italic; }
+
+/* Places to pray: small round 🕌 icons, quieter than the food pins */
+.pray { width: 30px; height: 30px; border-radius: 50%; background: #fff; border: 2px solid #2f7d62; display: grid; place-items: center; font-size: 15px; line-height: 1; box-shadow: 0 2px 5px rgb(20 50 38 / .3); }
+.pray.musollah { border-color: #8a9a92; border-style: dashed; }
+.pray-card b { display: block; font-size: 15px; }
+.pray-card small { color: #5b6b63; }
+.pray-card p { margin: 6px 0; }
+.pray-card .pray-note { font-size: 12px; color: #6b7a72; }
+.pray-go { display: flex; gap: 8px; margin-top: 8px; }
+.pray-go a { flex: 1; text-align: center; padding: 7px 8px; border-radius: 10px; background: #eaf5ef; color: #1f5f49; font-weight: 600; text-decoration: none; }

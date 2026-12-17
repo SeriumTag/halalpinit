@@ -1,6 +1,6 @@
 /* global L, maplibregl */
 import { cfg, $, I, h, toast, debounce, store, rpc, account, onAccount, startAccount, refreshAccount, logout, needLogin, openAuth } from './core.js';
-import { TYPES, CERT_BODIES, levelName, navLinks, badgeText, spotOf, spotCodes, townsFor, MUIS_URL, inSingapore, addressTries, formatPost } from './shared.js';
+import { TYPES, CERT_BODIES, levelName, navLinks, badgeText, spotOf, spotCodes, townsFor, MUIS_URL, inSingapore, addressTries, formatPost, PRAYER, prayerSpots } from './shared.js';
 
 const RADIUS = 2000;
 const state = {
@@ -104,6 +104,7 @@ function startMap() {
     } else map.fitBounds(e.layer.getBounds(), { paddingTopLeft: [50, 130], paddingBottomRight: [50, 160], maxZoom: 18 });
   });
   map.addLayer(cluster);
+  startPrayer();
   const saved = store.get('view');
   if (saved && [saved.lat, saved.lng, saved.z].every(Number.isFinite)) map.setView([saved.lat, saved.lng], saved.z);
   else map.setView(cfg.center || [1.3521, 103.8198], cfg.zoom || 12);
@@ -122,6 +123,41 @@ function startMap() {
   });
   map.on('click', () => { closeResults(); if (!wide() && ['list', 'building'].includes(state.view)) closeSheet(); });
   new ResizeObserver(() => map.invalidateSize()).observe($('stage'));
+}
+
+// ---------- places to pray (a fixed list, apart from the food places) ----------
+const PRAY_ZOOM = 15;
+let prayer = null;
+const prayerMarkers = new Map();
+function prayerCard(x) {
+  const to = navLinks(x);
+  return h('div', { class: 'pray-card' },
+    h('b', null, x.name),
+    h('small', null, x.kind === 'mosque' ? 'Mosque' : 'Musollah (prayer room)'),
+    h('p', null, x.address),
+    x.how ? h('p', null, x.how) : null,
+    x.kind === 'musollah' && h('p', { class: 'pray-note' }, 'Last checked Sep 2024, it may have moved.'),
+    h('div', { class: 'pray-go' }, h('a', { href: to.google, target: '_blank', rel: 'noopener' }, 'Google Maps'), h('a', { href: to.waze, target: '_blank', rel: 'noopener' }, 'Waze')));
+}
+/** 🕌 icons for mosques and musollahs, shown only when zoomed in so the city view stays clean. */
+function startPrayer() {
+  prayer = L.layerGroup();
+  for (const x of PRAYER) {
+    const m = L.marker([x.lat, x.lng], {
+      title: x.name, alt: x.name, zIndexOffset: -1000, keyboard: true,
+      icon: L.divIcon({ className: '', iconSize: [30, 30], iconAnchor: [15, 15], html: `<div class="pray ${x.kind}" aria-hidden="true">🕌</div>` })
+    }).bindPopup(() => prayerCard(x), { maxWidth: 260 });
+    prayerMarkers.set(x.name, m);
+    prayer.addLayer(m);
+  }
+  const show = () => { const on = map.getZoom() >= PRAY_ZOOM; if (on !== map.hasLayer(prayer)) on ? prayer.addTo(map) : prayer.remove(); };
+  map.on('zoomend', show);
+  show();
+}
+function openPrayer(x) {
+  resetSearch();
+  map.setView([x.lat, x.lng], Math.max(map.getZoom(), 17));
+  setTimeout(() => prayerMarkers.get(x.name)?.openPopup(), 300);
 }
 
 /** Clean vector map without other shops' icons. Falls back to image tiles when that is not possible. */
@@ -1582,6 +1618,8 @@ const search = debounce(async () => {
   const mallHits = malls.map((x, i) => ({ ...x, at: (inMalls[i].value || [])[0] })).filter((m) => m.at);
   if (mallHits.length) kids.push(h('h3', null, 'Malls and MRT stations'), ...mallHits.map((m) => result(h('span', { 'aria-hidden': 'true' }, m.icon), m.name,
     m.icon === '🚇' ? 'See the halal spots at this station' : m.town ? `${m.town}, Malaysia` : 'See the halal spots in this mall', () => pickAddress({ lat: m.at.lat, lng: m.at.lng }))));
+  const pray = state.aiming ? [] : prayerSpots(q, map.getCenter()).slice(0, 4);
+  if (pray.length) kids.push(h('h3', null, 'Places to pray'), ...pray.map((x) => result(h('span', { 'aria-hidden': 'true' }, '🕌'), x.name, x.address, () => openPrayer(x))));
   if (places.length) kids.push(h('h3', null, 'Halal spots'), ...places.map((p) => result(h('span', null, iconOf(p)), p.name, [spotOf(p)?.name, levelName(p.level), p.address].filter(Boolean).join(' · '), () => { resetSearch(); go(p.id); })));
   if (found.length) kids.push(h('h3', null, 'Addresses'), ...found.map((a) => result(h('span', { icon: I.pin }), a.name, a.address, () => pickAddress(a))));
   if (!kids.length) kids.push(h('p', null, addr.status === 'rejected' ? 'Address search is not available right now.' : 'Nothing found. Try a street name or postal code.'));

@@ -1,5 +1,6 @@
 // Shared by the app (browser) and the page functions (Netlify). No browser- or Node-only code here.
 import { MALLS_MY } from './malls-my.js';
+import { PRAYER_SG } from './prayer-sg.js';
 
 export const TYPES = {
   restaurant: { label: 'Restaurant', icon: '🍛' },
@@ -130,6 +131,20 @@ export function spotCodes(q) {
     ...Object.entries(STATIONS).map(([code, name]) => ({ code, icon: '🚇', name }))]
     .filter((x) => has(x.name, ALSO[x.name]))
     .concat(MY.filter((m) => has(m.name, m.formerly)).map((m) => ({ icon: '🛍️', name: m.name, town: m.town, lat: m.lat, lng: m.lng })));
+}
+
+/** Singapore mosques and musollahs, for the 🕌 map layer and search. */
+export const PRAYER = PRAYER_SG.map(([kind, name, address, lat, lng, how]) => ({ kind, name, address, lat, lng, how }));
+const PRAY_WORDS = { mosque: 'mosque', mosques: 'mosque', masjid: 'mosque', musollah: 'musollah', musolla: 'musollah', musalla: 'musollah', surau: 'musollah', prayerroom: 'musollah', prayer: '', pray: '', solat: '' };
+
+/** Places to pray whose name has the search words ("sultan", "wisma"), or all of a kind ("mosque", "prayer"); nearest to `near` first. */
+export function prayerSpots(q, near) {
+  const t = squash(q);
+  if (t.length < 3) return [];
+  const kind = PRAY_WORDS[t];
+  const hits = PRAYER.filter((x) => (kind === undefined ? squash(x.name).includes(t) : !kind || x.kind === kind));
+  const d = (x) => (near ? (x.lat - near.lat) ** 2 + (x.lng - near.lng) ** 2 : 0);
+  return hits.sort((a, b) => d(a) - d(b));
 }
 
 /** Postal codes of the malls whose name contains the search words, e.g. "causeway" → ['738099']. */
