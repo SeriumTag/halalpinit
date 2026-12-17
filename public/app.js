@@ -1,6 +1,6 @@
 /* global L, maplibregl */
 import { cfg, $, I, h, toast, debounce, store, rpc, account, onAccount, startAccount, refreshAccount, logout, needLogin, openAuth } from './core.js';
-import { TYPES, CERT_BODIES, levelName, navLinks, badgeText, spotOf, spotCodes, townsFor, MUIS_URL, inSingapore, addressTries } from './shared.js';
+import { TYPES, CERT_BODIES, levelName, navLinks, badgeText, spotOf, spotCodes, townsFor, MUIS_URL, inSingapore, addressTries, formatPost } from './shared.js';
 
 const RADIUS = 2000;
 const state = {
@@ -441,7 +441,7 @@ function renderPlace(p, posts, flags = []) {
     id: 'blog-box', title: 'From food bloggers', btnClass: 'blog', icon: I.pen, n: posts.length,
     btnLabel: posts.length ? `Food bloggers (${count(posts.length, 'post')})` : 'Food bloggers',
     body: [
-      posts.length ? posts.map((x) => h('a', { class: 'post', href: `/blog/${encodeURIComponent(x.slug)}` }, h('b', null, x.title), h('small', null, `by ${x.penName}`), h('span', null, x.excerpt)))
+      posts.length ? posts.map((x) => h('a', { class: x.image ? 'post has-img' : 'post', href: `/blog/${encodeURIComponent(x.slug)}` }, postThumb(x), h('b', null, x.title), h('small', null, `by ${x.penName}`), h('span', null, x.excerpt)))
         : h('p', { class: 'muted' }, 'No posts yet.'),
       blogger?.status !== 'rejected' && h('button', { class: 'btn soft wide', type: 'button', icon: I.pen, onclick: () => writeAbout(p) }, 'Write about this place')] });
   const [flagBtnEl, changes] = hiddenPanel(p, 'changes', {
@@ -558,8 +558,10 @@ function renderPlaceAgain() { if (state.current) openPlace(state.current.id); }
 
 // ---------- forms on a place ----------
 function formField(fields, id, label, control, opt) {
-  const isInput = ['INPUT', 'TEXTAREA'].includes(control.tagName);
-  if (isInput) control.id = `f-${id}`;
+  // The control itself, or a text box inside it (like the post box under its formatting bar), gets the label.
+  const box = ['INPUT', 'TEXTAREA'].includes(control.tagName) ? control : control.querySelector?.('textarea[data-field]');
+  const isInput = Boolean(box);
+  if (isInput) box.id = `f-${id}`;
   return (fields[id] = h('div', { class: 'field' },
     label && h(isInput ? 'label' : 'div', isInput ? { for: `f-${id}` } : { class: 'label' }, label, opt && h('span', { class: 'opt' }, ` ${opt}`)), control));
 }
@@ -678,25 +680,116 @@ function ownerForm(p) {
   snap('full');
 }
 
+/** A small square of a post's photo, for lists of posts. */
+const postThumb = (x) => x.image && h('img', { class: 'thumb', src: x.image.src, alt: '', width: 64, height: 64, loading: 'lazy' });
+
 function postForm(p) {
   state.view = 'form';
   const fields = {};
   const title = h('input', { class: 'in', maxlength: 100 });
-  const body = h('textarea', { class: 'in', rows: 12, maxlength: 5000, placeholder: 'What did you eat? What was it like? Leave a blank line between paragraphs.' });
+  const body = h('textarea', { class: 'in', rows: 12, maxlength: 5000, 'data-field': '', placeholder: 'What did you eat? What was it like? Leave a blank line between paragraphs.' });
   const left = h('p', { class: 'muted small' });
   const tally = () => { const n = body.value.trim().length; left.textContent = n < 300 ? `${300 - n} more characters to go` : `${n} / 5,000`; };
   body.addEventListener('input', tally);
   tally();
+
+  // Formatting: the buttons add simple marks (**bold**, ## heading, - list…) that the post page turns into safe HTML.
+  const edit = (fn) => {
+    const { selectionStart: a, selectionEnd: b, value: v } = body;
+    const [text, selA, selB] = fn(v.slice(0, a), v.slice(a, b), v.slice(b));
+    body.value = text;
+    body.focus();
+    body.setSelectionRange(selA, selB);
+    body.dispatchEvent(new Event('input'));
+  };
+  const wrap = (mark, end, hint) => edit((before, sel, after) => {
+    const inner = sel || hint;
+    return [before + mark + inner + end + after, before.length + mark.length, before.length + mark.length + inner.length];
+  });
+  // Puts a mark at the start of each chosen line (or the current line); a list counts 1, 2, 3.
+  const lines = (mark) => edit((before, sel, after) => {
+    const start = before.lastIndexOf('\n') + 1;
+    const head = before.slice(0, start);
+    const chunk = before.slice(start) + sel;
+    const out = chunk.split('\n').map((l, i) => (typeof mark === 'function' ? mark(i) : mark) + l.replace(/^\s*(#{1,3}|>|[-*]|[0-9]{1,3}[.)])\s+/, '')).join('\n');
+    return [head + out + after, head.length, head.length + out.length];
+  });
+  const link = () => {
+    const url = (prompt('Web address for the link (starts with https://)', 'https://') || '').trim();
+    if (!url || url === 'https://') return;
+    if (!/^https?:\/\/[^\s)]+$/.test(url)) return toast('Use a full web address that starts with https://');
+    wrap('[', `](${url})`, 'link text');
+  };
+  const tool = (label, aria, fn) => h('button', { class: 'tool', type: 'button', 'aria-label': aria, title: aria, onclick: fn }, label);
+  const bar = h('div', { class: 'toolbar', role: 'toolbar', 'aria-label': 'Formatting' },
+    tool(h('b', null, 'B'), 'Bold', () => wrap('**', '**', 'bold text')),
+    tool(h('i', null, 'I'), 'Italic', () => wrap('*', '*', 'italic text')),
+    tool('H', 'Heading', () => lines('## ')),
+    tool('• List', 'Bullet list', () => lines('- ')),
+    tool('1. List', 'Numbered list', () => lines((i) => `${i + 1}. `)),
+    tool('❝', 'Quote', () => lines('> ')),
+    tool('🔗', 'Link', link));
+
+  // One optional photo, shrunk here so it sends quickly.
+  let photo = null;
+  const file = h('input', { type: 'file', accept: 'image/*', class: 'sr-only', id: 'f-photo' });
+  const caption = h('input', { class: 'in', maxlength: 120, placeholder: 'Caption (optional), e.g. The beef rendang' });
+  const photoBox = h('div', { class: 'proof' });
+  const pickLabel = h('label', { for: 'f-photo', class: 'btn soft wide' }, 'Add a photo');
+  const drawPhoto = () => {
+    photoBox.replaceChildren(...(photo ? [
+      h('img', { src: photo.data, alt: 'Your photo' }),
+      h('button', { class: 'link danger', type: 'button', onclick: () => { photo = null; file.value = ''; drawPhoto(); } }, 'Remove photo')] : []));
+    caption.hidden = !photo;
+    pickLabel.textContent = photo ? 'Choose another photo' : 'Add a photo';
+  };
+  file.addEventListener('change', async () => {
+    const f = file.files[0];
+    if (!f) return;
+    try {
+      const data = await shrinkPhoto(f);
+      const img = new Image();
+      img.src = data;
+      await img.decode();
+      photo = { data, width: img.naturalWidth, height: img.naturalHeight };
+    } catch { photo = null; toast('That file is not a photo we can use. Try another one.'); }
+    drawPhoto();
+  });
+  drawPhoto();
+
+  // Preview: the post as readers will see it.
+  const preview = h('div', { class: 'post-preview', hidden: true });
+  const previewBtn = h('button', { class: 'btn soft', type: 'button' }, 'Preview');
+  previewBtn.addEventListener('click', () => {
+    const on = preview.hidden;
+    if (on) {
+      preview.replaceChildren(
+        h('h2', null, title.value.trim() || 'Your title'),
+        photo && h('figure', { class: 'photo' }, h('img', { src: photo.data, alt: '' }), caption.value.trim() && h('figcaption', null, caption.value.trim())),
+        Object.assign(h('div', { class: 'text' }), { innerHTML: formatPost(body.value) })); // formatPost escapes everything it is given
+    }
+    preview.hidden = !on;
+    bar.hidden = on;
+    body.hidden = on;
+    previewBtn.textContent = on ? 'Back to editing' : 'Preview';
+  });
+
   const submit = h('button', { class: 'btn primary wide', type: 'submit', icon: I.pen }, 'Publish');
   const w = account.profile?.blogger;
   const form = h('form', { class: 'form', novalidate: true },
-    formField(fields, 'title', 'Title', title), formField(fields, 'body', 'Your post', body), left,
+    formField(fields, 'title', 'Title', title),
+    formField(fields, 'image', 'Photo', h('div', null, file, pickLabel, photoBox)),
+    formField(fields, 'caption', '', caption),
+    formField(fields, 'body', 'Your post', h('div', { class: 'writer' }, bar, body, preview)),
+    h('div', { class: 'row between' }, left, previewBtn),
+    h('p', { class: 'muted small' }, 'Tip: select some words, then tap B, I or 🔗. Start a line with H, a list or a quote.'),
     w && !w.trusted && h('p', { class: 'muted small' }, `To keep HalalPinIt friendly, a new writer's first ${w.trustAfter || 3} posts are checked before they appear. Please write about the food, in your own words, with at most 2 links.`),
     submit);
   form.addEventListener('submit', async (e) => {
     e.preventDefault(); clearErrors(form); submit.disabled = true;
     try {
-      const post = await rpc('create_post', { place_id: p.id, title: title.value, body: body.value });
+      const image = photo ? { ...photo, caption: caption.value } : null;
+      const post = await rpc('create_post', { place_id: p.id, title: title.value, body: body.value, image });
       celebrate();
       refreshAccount().catch(() => {});
       if (post.review === 'waiting') return postWaiting(p);
@@ -1188,7 +1281,7 @@ async function postsView() {
       if (last === null) box.replaceChildren();
       box.querySelector('.more')?.remove();
       if (!rows.length && last === null) box.append(h('div', { class: 'empty' }, h('div', { class: 'big' }, '✍️'), h('b', null, 'No posts yet'), h('p', null, 'Be the first to write about a halal spot.')));
-      box.append(...rows.map((x) => h('a', { class: 'post', href: `/blog/${encodeURIComponent(x.slug)}` },
+      box.append(...rows.map((x) => h('a', { class: x.image ? 'post has-img' : 'post', href: `/blog/${encodeURIComponent(x.slug)}` }, postThumb(x),
         h('b', null, x.title), h('small', null, `${x.placeName} · by ${x.penName}`), h('span', null, x.excerpt))));
       if (rows.length === 20) { last = rows[rows.length - 1].id; box.append(h('button', { class: 'btn soft wide more', type: 'button', onclick: more }, 'Show more')); }
     } catch (e) { box.replaceChildren(h('p', null, e.message)); }

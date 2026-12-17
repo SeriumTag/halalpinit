@@ -77,6 +77,7 @@ async function render() {
       h('h3', null, p.title, ' ', h('span', { class: `pill ${p.review === 'waiting' ? 'pending' : 'rejected'}` }, p.review === 'waiting' ? 'new writer' : `reported ${p.reports.length}×`)),
       h('p', { class: 'muted' }, `${p.placeName} · by ${p.penName} · ${when(p.createdAt)}`),
       p.reports.length > 0 && h('p', null, h('b', null, 'Reports: '), p.reports.join(' · ')),
+      p.image && postPhoto(p),
       h('details', { open: p.review === 'waiting' }, h('summary', null, 'Read the post'), h('p', { style: { 'white-space': 'pre-line' } }, p.body)),
       h('div', { class: 'row' },
         h('button', { class: 'btn primary', type: 'button', onclick: review(p, true) }, p.review === 'waiting' ? 'Approve' : 'Keep it up'),
@@ -107,6 +108,14 @@ async function render() {
       h('button', { class: 'mini', type: 'button', onclick: logout }, 'Log out')),
     h('div', { class: 'tabs' }, tabBtn('claims', `Owner claims (${q.claims.length})`), tabBtn('bloggers', `Writers (${q.bloggers.length})`), tabBtn('flags', `Flags (${fl.waiting.length} new)`), tabBtn('posts', toCheck ? `Posts (${toCheck} to check)` : 'Posts'), tabBtn('dups', 'Duplicates'), tabBtn('muis', 'MUIS list')),
     ...list);
+}
+
+// ---------- post photos ----------
+/** A post's photo for checking (it is not public until the post is approved), with its caption. */
+function postPhoto(p) {
+  const img = h('img', { alt: p.image.caption || 'Photo in the post', width: p.image.w, height: p.image.h, class: 'post-photo' });
+  rpc('admin_post_image', { post_id: p.id }).then((src) => { if (src) img.src = src; }).catch(() => {});
+  return h('figure', { class: 'post-photo-box' }, img, p.image.caption && h('figcaption', { class: 'muted small' }, p.image.caption));
 }
 
 // ---------- duplicates ----------

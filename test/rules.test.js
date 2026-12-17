@@ -604,3 +604,37 @@ test('a person can delete their own account; their pins stay without their name'
   assert.equal(left.by, null);
   assert.equal((await bad('delete_my_account', {}, admin)).hint, 'last_admin');
 });
+
+test('blog photos: one per post, checked, hidden until the post is up, gone with the post', async () => {
+  const p = await pin();
+  await ok('apply_blogger', { pen_name: 'Photo Writer', bio: '', site_url: '' }, U[5]);
+  const body = `## The rendang\n**Tender** beef and *rich* gravy.\n\n- nasi lemak\n- teh tarik\n\n${'A calm and friendly place to eat with family after prayers. '.repeat(6)}`;
+  const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(2000, 7)]);
+  const photo = (o = {}) => ({ data: `data:image/jpeg;base64,${jpeg.toString('base64')}`, width: 1280, height: 960, caption: 'The rendang', ...o });
+
+  // Not an image, the wrong kind, too big, or a long caption: refused.
+  for (const image of [photo({ data: `data:image/png;base64,${jpeg.toString('base64')}` }), photo({ data: 'data:text/html;base64,PHNjcmlwdD4=' }),
+    photo({ data: `data:image/jpeg;base64,${Buffer.concat([jpeg, Buffer.alloc(515000)]).toString('base64')}` }), photo({ width: 0 })]) {
+    assert.equal((await bad('create_post', { place_id: p.id, title: 'With a photo', body, image }, U[5])).hint, 'image');
+  }
+  assert.equal((await bad('create_post', { place_id: p.id, title: 'With a photo', body, image: photo({ caption: 'x'.repeat(121) }) }, U[5])).hint, 'caption');
+
+  // A new writer's photo waits with the post: the public cannot load it, the admin can.
+  const post = await ok('create_post', { place_id: p.id, title: 'With a photo', body, image: photo() }, U[5]);
+  assert.equal(post.review, 'waiting');
+  assert.deepEqual(post.image, { w: 1280, h: 960, caption: 'The rendang', src: `/img/post/${post.id}.jpg` });
+  assert.ok(!/[*#]/.test(post.excerpt), post.excerpt);
+  assert.match(post.excerpt, /^The rendang Tender beef and rich gravy\. nasi lemak teh tarik/);
+  assert.equal(await ok('post_image', { post_id: post.id }), null);
+  assert.ok(await bad('admin_post_image', { post_id: post.id }, U[5]));
+  assert.equal(await ok('admin_post_image', { post_id: post.id }, admin), photo().data);
+  await ok('admin_review_post', { post_id: post.id, approve: true }, admin);
+  assert.deepEqual(await ok('post_image', { post_id: post.id }), { mime: 'image/jpeg', data: jpeg.toString('base64') });
+  assert.equal((await ok('post_page', { slug: post.slug })).post.image.src, `/img/post/${post.id}.jpg`);
+
+  // A post without a photo still works, and deleting a post deletes its photo.
+  const plain = await ok('create_post', { place_id: p.id, title: 'No photo here', body: `${body} More.` }, U[5]);
+  assert.equal(plain.image, null);
+  await ok('delete_post', { post_id: post.id }, U[5]);
+  assert.equal((await sb.db.query('select count(*)::int as n from post_images where post_id = $1', [post.id])).rows[0].n, 0);
+});

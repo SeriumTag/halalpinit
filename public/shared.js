@@ -268,3 +268,54 @@ export function addressTries(q) {
   if (code) tries.push(code);
   return [...new Set(tries.filter((t) => t.length > 1))];
 }
+
+// ---------- blog post formatting ----------
+const escHtml = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
+/** **bold**, *italic* and [text](https://…) inside a line. The text is escaped first, so typed HTML stays text. */
+function inline(s) {
+  return escHtml(s)
+    .replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener nofollow ugc">$1</a>')
+    .replace(/\*\*([^*\n]+?)\*\*/g, '<strong>$1</strong>')
+    .replace(/(^|[^*])\*([^*\n]+?)\*(?!\*)/g, '$1<em>$2</em>');
+}
+
+const LINE_KIND = [
+  ['h3', /^\s*###\s+(.*)$/], ['h2', /^\s*#{1,2}\s+(.*)$/], ['quote', /^\s*>\s?(.*)$/],
+  ['ul', /^\s*[-*]\s+(.*)$/], ['ol', /^\s*[0-9]{1,3}[.)]\s+(.*)$/]
+];
+
+/**
+ * A blog post as HTML. Blank lines start paragraphs and single newlines are line breaks (as plain posts always were),
+ * plus: "## Heading", "### Smaller heading", "- item", "1. item", "> quote", **bold**, *italic*, [text](https://…).
+ */
+export function formatPost(body) {
+  const out = [];
+  for (const block of String(body ?? '').replace(/\r/g, '').split(/\n{2,}/)) {
+    const groups = [];
+    for (const line of block.split('\n')) {
+      if (!line.trim()) continue;
+      const hit = LINE_KIND.find(([, re]) => re.test(line));
+      const kind = hit ? hit[0] : 'p';
+      const text = hit ? line.match(hit[1])[1] : line.trim();
+      const last = groups.at(-1);
+      if (last && last.kind === kind && kind !== 'h2' && kind !== 'h3') last.lines.push(text); else groups.push({ kind, lines: [text] });
+    }
+    for (const g of groups) {
+      if (g.kind === 'p') out.push(`<p>${g.lines.map(inline).join('<br>')}</p>`);
+      else if (g.kind === 'quote') out.push(`<blockquote><p>${g.lines.map(inline).join('<br>')}</p></blockquote>`);
+      else if (g.kind === 'ul' || g.kind === 'ol') out.push(`<${g.kind}>${g.lines.map((l) => `<li>${inline(l)}</li>`).join('')}</${g.kind}>`);
+      else out.push(`<${g.kind}>${inline(g.lines[0])}</${g.kind}>`);
+    }
+  }
+  return out.join('\n');
+}
+
+/** The post without formatting marks, for excerpts and descriptions (the database does the same for excerpts). */
+export function plainPost(body) {
+  return String(body ?? '')
+    .replace(/\[([^\]\n]*)\]\([^)\s]*\)/g, '$1')
+    .replace(/(^|\n)[ \t]*(#{1,3}|>|[-*]|[0-9]{1,3}[.)])[ \t]+/g, '$1')
+    .replace(/\*{1,2}([^*\n]+)\*{1,2}/g, '$1')
+    .replace(/\s+/g, ' ').trim();
+}

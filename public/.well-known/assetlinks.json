@@ -1,0 +1,15 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.halalpinit.app",
+      "sha256_cert_fingerprints": [
+        "82:06:2A:DF:58:99:F9:A3:DE:EB:9B:68:17:6A:B8:E2:85:DC:B2:B4:CC:FB:E2:C3:3A:4F:8F:5F:5E:52:24:75",
+        "4F:98:4E:03:2B:5A:B4:CB:FD:0E:F4:74:3D:B1:40:11:79:D3:39:53:1E:35:F5:00:A6:4C:06:3A:FD:C3:53:DC"
+      ]
+    }
+  }
+]

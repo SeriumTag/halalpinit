@@ -1,5 +1,5 @@
 // Turns place, post and blogger data into plain HTML pages that search engines can read.
-import { TYPES, levelName, navLinks, badgeText, spotOf, MUIS_URL, inSingapore, AREAS, townOf, spotAreaOf } from '../../public/shared.js';
+import { TYPES, levelName, navLinks, badgeText, spotOf, MUIS_URL, inSingapore, AREAS, townOf, spotAreaOf, formatPost, plainPost } from '../../public/shared.js';
 
 const CONFIRM_AT = 5;
 
@@ -10,10 +10,8 @@ const SEPS = new RegExp(`[${String.fromCharCode(0x2028, 0x2029)}]`, 'g');
 const ld = (o) => JSON.stringify(o).replace(/</g, LT).replace(SEPS, '');
 const date = (d) => new Date(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
 const clip = (s, n) => { const t = String(s).replace(/\s+/g, ' ').trim(); return t.length > n ? `${t.slice(0, n - 1).trimEnd()}…` : t; };
-/** Blog text: blank lines start paragraphs, single newlines are line breaks. Everything is escaped. */
-const paragraphs = (body) => body.split(/\n{2,}/).map((p) => `<p>${esc(p.trim()).replace(/\n/g, '<br>')}</p>`).join('\n');
 
-function page({ origin, path, title, description, type = 'website', jsonLd, body, noindex = false }) {
+function page({ origin, path, title, description, type = 'website', jsonLd, body, noindex = false, image = null }) {
   const url = origin + path;
   const blocks = [jsonLd].flat().filter(Boolean);
   return `<!doctype html>
@@ -29,8 +27,10 @@ function page({ origin, path, title, description, type = 'website', jsonLd, body
 <meta property="og:title" content="${esc(title)}">
 <meta property="og:description" content="${esc(description)}">
 <meta property="og:url" content="${esc(url)}">
-<meta property="og:image" content="${esc(origin)}/icon-512.png">
-<meta name="twitter:card" content="summary">${noindex ? '\n<meta name="robots" content="noindex">' : ''}
+<meta property="og:image" content="${esc(origin)}${image ? esc(image.src) : '/icon-512.png'}">${image ? `
+<meta property="og:image:width" content="${image.w}">
+<meta property="og:image:height" content="${image.h}">` : ''}
+<meta name="twitter:card" content="${image ? 'summary_large_image' : 'summary'}">${noindex ? '\n<meta name="robots" content="noindex">' : ''}
 <meta name="theme-color" content="#0b7f52">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/page.css">
@@ -57,7 +57,7 @@ function goThere(p) {
 <a class="btn" href="${esc(l.google)}" rel="noopener">Google Maps</a><a class="btn" href="${esc(l.waze)}" rel="noopener">Waze</a><a class="btn" href="${esc(l.apple)}" rel="noopener">Apple Maps</a></div>`;
 }
 
-const postCard = (x, withPlace = true) => `<a class="card" href="/blog/${esc(x.slug)}"><b>${esc(x.title)}</b>
+const postCard = (x, withPlace = true) => `<a class="card${x.image ? ' has-img' : ''}" href="/blog/${esc(x.slug)}">${x.image ? `<img src="${esc(x.image.src)}" alt="" width="72" height="72" loading="lazy">` : ''}<b>${esc(x.title)}</b>
 <small>by ${esc(x.penName)}${withPlace ? ` · ${esc(x.placeName)}` : ''} · ${date(x.createdAt)}</small><span>${esc(clip(x.excerpt, 160))}</span></a>`;
 
 const restaurantLd = (p, origin) => ({
@@ -110,10 +110,11 @@ export function postHtml({ post, blogger, place: p, more }, origin) {
   return page({
     origin, path: `/blog/${post.slug}`, type: 'article',
     title: `${post.title} | ${post.placeName} | HalalPinIt`,
-    description: clip(post.body, 160),
+    description: clip(plainPost(post.body), 160), image: post.image,
     jsonLd: {
       '@context': 'https://schema.org', '@type': 'BlogPosting', headline: post.title, datePublished: post.createdAt,
       url: `${origin}/blog/${post.slug}`,
+      ...(post.image ? { image: `${origin}${post.image.src}` } : {}),
       author: { '@type': 'Person', name: blogger.penName, url: blogger.site || `${origin}/b/${encodeURIComponent(blogger.penName)}` },
       ...(p ? { about: restaurantLd(p, origin) } : {})
     },
@@ -122,7 +123,8 @@ export function postHtml({ post, blogger, place: p, more }, origin) {
 <p class="kicker"><a href="${p ? `/food/${esc(p.slug)}` : '/'}">${esc(post.placeName)}</a></p>
 <h1>${esc(post.title)}</h1>
 <p class="byline">by <a href="/b/${esc(encodeURIComponent(blogger.penName))}">${esc(blogger.penName)}</a> · ${date(post.createdAt)}</p>
-${paragraphs(post.body)}
+${post.image ? `<figure class="photo"><img src="${esc(post.image.src)}" alt="${esc(post.image.caption || `Photo for ${post.title}`)}" width="${post.image.w}" height="${post.image.h}">${post.image.caption ? `<figcaption>${esc(post.image.caption)}</figcaption>` : ''}</figure>` : ''}
+<div class="text">${formatPost(post.body)}</div>
 <p class="report"><a href="/#/report/${post.id}" rel="nofollow">⚑ Report this post</a></p>
 </article>
 <aside class="author"><b>${esc(blogger.penName)}</b>${blogger.bio ? `<p>${esc(blogger.bio)}</p>` : ''}${site}</aside>

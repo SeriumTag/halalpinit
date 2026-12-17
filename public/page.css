@@ -35,3 +35,15 @@ h3 { font-size: 18px; margin: 20px 0 4px; font-weight: 900; }
 footer { max-width: 720px; margin: 0 auto; padding: 20px 16px 40px; border-top: 1px solid var(--line); }
 .post .report { margin-top: 1.6em; font-size: 15px; }
 .post .report a { color: var(--muted); }
+/* A post's photo and its formatting (## headings, lists, quotes). */
+.post .photo { margin: 6px 0 22px; }
+.post .photo img { display: block; width: 100%; height: auto; border-radius: 18px; background: var(--mist); }
+.post .photo figcaption { margin-top: 8px; color: var(--muted); font-size: 15px; text-align: center; }
+.post .text h2 { margin: 28px 0 8px; }
+.post .text h3 { margin: 22px 0 6px; }
+.post .text ul, .post .text ol { margin: 0 0 1.1em; padding-left: 1.4em; }
+.post .text li { margin: 4px 0; overflow-wrap: anywhere; }
+.post .text blockquote { margin: 0 0 1.1em; padding: 4px 0 4px 16px; border-left: 4px solid var(--leaf); color: #34433d; font-style: italic; }
+.post .text blockquote p { margin: 0; }
+.card.has-img { grid-template-columns: 72px 1fr; column-gap: 14px; }
+.card.has-img img { grid-row: span 3; width: 72px; height: 72px; object-fit: cover; border-radius: 12px; background: var(--mist); }

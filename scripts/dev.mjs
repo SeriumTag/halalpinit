@@ -31,6 +31,7 @@ writeLlms(ORIGIN);
 const { default: pages } = await import('../netlify/functions/pages.mjs');
 const { default: sitemap } = await import('../netlify/functions/sitemap.mjs');
 const { default: indexnow } = await import('../netlify/functions/indexnow.mjs');
+const { default: postImage } = await import('../netlify/functions/post-image.mjs');
 
 const local = await createLocalSupabase({ seed: true });
 const adminPassword = process.env.DEV_ADMIN_PASSWORD || randomBytes(6).toString('hex');
@@ -66,6 +67,11 @@ createServer(async (req, res) => {
       const r = await local.auth(req.method, path.slice(9), url.searchParams, req.method === 'GET' ? {} : await readBody(req), req.headers);
       if (r.status === 204) { res.writeHead(204); return res.end(); }
       return json(res, r.status, r.body);
+    }
+    if (path.startsWith('/img/post/')) {
+      const out = await postImage(new Request(url));
+      res.writeHead(out.status, Object.fromEntries(out.headers));
+      return res.end(Buffer.from(await out.arrayBuffer()));
     }
     if (/^\/(food|blog|b|halal)\/[^/]+$/.test(path) || ['/halal', '/sitemap.xml', '/api/indexnow'].includes(path)) {
       const fn = path === '/sitemap.xml' ? sitemap : path === '/api/indexnow' ? indexnow : pages;

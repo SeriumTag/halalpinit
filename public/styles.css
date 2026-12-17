@@ -434,3 +434,22 @@ form.local { margin-top: 18px; padding-top: 16px; border-top: 1px dashed var(--l
 .review.live { color: var(--leaf); }
 .review.waiting, .review.reported { color: #b26a00; }
 .review.rejected, .review.hidden { color: #b81634; }
+
+/* Blog posts: photo thumbnails in lists, the formatting bar and the preview. */
+.post.has-img { grid-template-columns: 64px 1fr; column-gap: 12px; }
+.post .thumb { grid-row: span 3; width: 64px; height: 64px; object-fit: cover; border-radius: 12px; background: var(--mist); }
+.writer { display: grid; gap: 8px; }
+.toolbar { display: flex; flex-wrap: wrap; gap: 6px; }
+.toolbar .tool { min-width: 44px; height: 40px; padding: 0 12px; border: 0; border-radius: 12px; background: var(--mist); color: var(--ink); font: inherit; font-weight: 800; font-size: 15px; cursor: pointer; }
+.toolbar .tool:active { background: var(--line); }
+.row.between { justify-content: space-between; align-items: center; flex-wrap: wrap; }
+.post-preview { text-align: left; padding: 14px 16px; border: 2px dashed var(--line); border-radius: 16px; overflow-wrap: anywhere; }
+.post-preview h2 { margin: 0 0 10px; font-size: 22px; font-weight: 900; }
+.post-preview .photo { margin: 0 0 12px; }
+.post-preview .photo img { display: block; width: 100%; height: auto; border-radius: 14px; }
+.post-preview figcaption { margin-top: 6px; color: var(--muted); font-size: 14px; text-align: center; }
+.post-preview .text p, .post-preview .text ul, .post-preview .text ol { margin: 0 0 .9em; }
+.post-preview .text ul, .post-preview .text ol { padding-left: 1.4em; }
+.post-preview .text h2 { font-size: 19px; margin: 16px 0 6px; }
+.post-preview .text h3 { font-size: 17px; margin: 14px 0 4px; }
+.post-preview .text blockquote { margin: 0 0 .9em; padding-left: 12px; border-left: 4px solid var(--leaf); font-style: italic; }
