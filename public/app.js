@@ -1,11 +1,13 @@
 /* global L, maplibregl */
 import { cfg, $, I, h, toast, debounce, store, rpc, account, onAccount, startAccount, refreshAccount, logout, needLogin, openAuth } from './core.js';
-import { PLACE_KINDS, PLACE_KIND_MAX, kindOf, kindLabel, kindTotals, knownKinds, kindShown, kindsShown, kindText, TYPES, CERT_BODIES, levelName, navLinks, badgeText, spotOf, spotCodes, townsFor, MUIS_URL, inSingapore, addressTries, formatPost, PRAYER, prayerSpots, postcodeIn } from './shared.js';
+import { PLACE_KINDS, PLACE_KIND_MAX, kindOf, kindLabel, kindTotals, knownKinds, kindShown, kindsShown, kindText, TYPES, CERT_BODIES, levelName, navLinks, badgeText, spotOf, spotCodes, townsFor, MUIS_URL, inSingapore, addressTries, formatPost, PRAYER, prayerSpots, postcodeIn, foodTerms } from './shared.js';
 
 const RADIUS = 2000;
 const state = {
   filter: null, sort: 'near', mode: 'near', places: [], markers: new Map(), view: 'none', current: null,
-  here: null, openPanels: new Set(), settings: { confirmAt: 5, closeAt: 5 }, aiming: false, draft: null, flagDraft: null, aimAddress: '', lockAddress: false
+  here: null, openPanels: new Set(), settings: { confirmAt: 5, closeAt: 5 }, aiming: false, draft: null, flagDraft: null, aimAddress: '', lockAddress: false,
+  nearAll: [], // the spots found before the "where" filter, for counting by kind
+  match: null // a food search shown on the map: { label, icon, ids }
 };
 let map, cluster, ring, gl = null;
 
@@ -149,13 +151,14 @@ function prayerCard(x) {
     x.address ? h('p', null, x.address) : null,
     x.how ? h('p', null, x.how) : null,
     x.kind === 'musollah' && (!x.my || x.how) ? h('p', { class: 'pray-note' }, `Last checked ${x.my ? 'Dec 2026' : 'Sep 2024'}, it may have moved.`) : null,
+    photoStrip({ pray_key: prayKey(x) }, x.kind === 'mosque' ? 'Add photo of entrance' : 'Add photo of the way in'),
     h('div', { class: 'pray-go' }, h('a', { href: to.google, target: '_blank', rel: 'noopener' }, 'Google Maps'), h('a', { href: to.waze, target: '_blank', rel: 'noopener' }, 'Waze')));
 }
 function prayerMarker(x) {
   return L.marker([x.lat, x.lng], {
     title: x.name, alt: x.name, zIndexOffset: -1000, keyboard: true,
     icon: L.divIcon({ className: '', iconSize: [34, 34], iconAnchor: [17, 17], html: `<div class="pray ${x.kind}" aria-hidden="true">${prayIcon(x)}</div>` })
-  }).bindPopup(() => prayerCard(x), { maxWidth: 260 });
+  }).bindPopup(() => prayerCard(x), { maxWidth: 280, minWidth: 240, autoPanPaddingTopLeft: [12, 140], autoPanPaddingBottomRight: [12, 90] });
 }
 /** 🕌 icons for mosques and musollahs, shown only when zoomed in so the city view stays clean. */
 function startPrayer() {
@@ -386,8 +389,11 @@ async function load() {
       places = await rpc('places_in_box', { s: b.getSouth(), w: b.getWest(), n: b.getNorth(), e: b.getEast(), kind });
     }
     if (mine !== seq) return;
-    // "Where": only places whose most-picked kind is the one chosen.
-    if (state.filter.where) places = places.filter((p) => kindShown(p) === state.filter.where);
+    state.nearAll = places;
+    // "Where": only places with that kind among the ones they show (the community's top 3, or what we know).
+    if (state.filter.where) places = places.filter((p) => kindsShown(p).includes(state.filter.where));
+    // A food search shown on the map ("See all noodle spots within 2 km"): only those spots.
+    if (state.match) places = places.filter((p) => state.match.ids.has(p.id));
     state.places = places;
     drawMarkers();
     updateCount();
@@ -433,7 +439,9 @@ function mark() {
 }
 function updateCount() {
   const n = state.places.length;
-  $('count').textContent = !foodKind() ? 'Food spots hidden: open Filter to show them'
+  $('count').textContent = state.match && foodKind()
+    ? (n ? `${state.match.icon} ${state.match.label}: ${n} ${n === 1 ? 'spot' : 'spots'} within 2 km` : `${state.match.icon} ${state.match.label}: none within 2 km yet`)
+    : !foodKind() ? 'Food spots hidden: open Filter to show them'
     : state.filter.fav
     ? (n ? `${n} ${n === 1 ? 'favourite' : 'favourites'}` : 'No favourites yet: tap ♥ on a place')
     : state.mode === 'near' && centre()
@@ -459,6 +467,8 @@ function nearMe({ quiet = false } = {}) {
       $('near').classList.remove('busy');
       state.here = L.latLng(pos.coords.latitude, pos.coords.longitude);
       state.spot = null;
+      state.match = null;
+      paintFilters();
       if (state.found) { state.found.remove(); state.found = null; }
       state.mode = 'near';
       $('near').setAttribute('aria-pressed', 'true');
@@ -468,7 +478,8 @@ function nearMe({ quiet = false } = {}) {
       else ring = L.circle(state.here, { radius: RADIUS, color: '#0b7f52', weight: 2, dashArray: '6 8', fillColor: '#0b7f52', fillOpacity: 0.05, interactive: false }).addTo(map);
       if (state.aiming) map.setView(state.here, 18);
       else map.fitBounds(ring.getBounds(), { paddingTopLeft: [10, 120], paddingBottomRight: [10, 90] });
-      load();
+      const loaded = load();
+      if (!quiet && !state.aiming && !store.get('moodOff')) loaded.then(askMood);
       resolve(state.here);
     }, failed, { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 });
   });
@@ -738,6 +749,7 @@ function renderPlace(p, posts, flags = []) {
     h('div', { class: 'where' },
       h('div', { class: 'lvl' }, p.level < 0 ? 'Basement' : p.level === 0 ? 'Ground' : 'Level', h('b', null, levelShort(p.level))),
       h('p', null, spotOf(p) && h('button', { class: 'mall tap', type: 'button', title: 'What kind of place is this?', onclick: () => openKind(p) }, `${spotOf(p).icon} ${spotOf(p).name}`), p.address, p.unit && h('small', null, `Unit ${p.unit}`), centre() && h('small', null, `${far(metres(p))} from ${fromWhere()}`))),
+    photoStrip({ place_id: p.id }),
     h('div', { class: 'row actions' },
       h('button', { class: 'btn primary grow', type: 'button', icon: I.go, onclick: () => goThere(p) }, 'Go there'),
       h('button', { class: 'btn soft fav', type: 'button', 'aria-pressed': String(!!p.myFavourite),
@@ -855,6 +867,31 @@ function pickNav(p) {
     h('label', { class: 'check' }, remember, h('span', null, 'Remember my choice')));
   dlg.showModal();
 }
+/** After Near me: what do they feel like within 2 km? Shopping mall, hawker centre, anything, or a search. */
+const MOODS = [['mall', '🛍️', 'In a shopping mall'], ['hawker', '🍜', 'At a hawker centre'], ['', '🍽️', 'Anything']];
+function askMood() {
+  const dlg = $('mood');
+  if (!dlg || dlg.open || state.aiming || state.mode !== 'near') return;
+  const all = state.nearAll || [];
+  const count = (k) => (k ? all.filter((p) => kindsShown(p).includes(k)).length : all.length);
+  const off = h('input', { type: 'checkbox', checked: !!store.get('moodOff'), onchange: (e) => store.set('moodOff', e.target.checked) });
+  dlg.replaceChildren(
+    h('button', { class: 'icon-btn x', type: 'button', 'aria-label': 'Close', icon: I.x, onclick: () => dlg.close() }),
+    h('h2', { id: 'mood-title' }, 'What do you feel like?'), h('p', { class: 'muted' }, 'Halal food within 2 km of you'),
+    h('div', { class: 'apps' },
+      MOODS.map(([k, icon, label]) => {
+        const n = count(k);
+        return h('button', { class: `app${n ? '' : ' none'}`, type: 'button', onclick: () => {
+          dlg.close();
+          setFilter('where', k);
+          if (!wide()) renderList();
+        } }, h('span', { 'aria-hidden': 'true' }, icon), h('b', null, label), h('small', null, n ? `${n >= 500 ? '500+' : n} ${n === 1 ? 'spot' : 'spots'}` : 'none yet'));
+      }),
+      h('button', { class: 'app', type: 'button', onclick: () => { dlg.close(); $('q').focus(); } },
+        h('span', { 'aria-hidden': 'true' }, '🔍'), h('b', null, 'Search for a food or place'), h('small', null, 'noodle, Indian, prata…'))),
+    h('label', { class: 'check' }, off, h('span', null, "Don't ask me again")));
+  dlg.showModal();
+}
 function renderPlaceAgain() { if (state.current) openPlace(state.current.id); }
 
 // ---------- forms on a place ----------
@@ -877,6 +914,111 @@ function showError(fields, err) {
 function clearErrors(form) {
   form.querySelectorAll('.err').forEach((x) => x.remove());
   form.querySelectorAll('.bad').forEach((x) => x.classList.remove('bad'));
+}
+
+// ---------- community photos of the outside ----------
+// Up to 3 per place, one per person. 10 👍 confirm a new photo; 5 👎 delete it (15 once confirmed);
+// 2 "inappropriate" hide it for an admin. The database keeps the counts and applies the rules.
+const PHOTO_REASONS = [['wrong_place', 'Wrong place'], ['not_outside', 'Not the outside of the place'], ['unclear', 'Too blurry or dark'],
+  ['inappropriate', 'Inappropriate'], ['other', 'Something else']];
+
+/** A row of the photos at a place (where = { place_id } or { pray_key }), then an empty tile to add one. */
+function photoStrip(where, addText = 'Add a photo of the outside') {
+  // One row from the start (an empty square while loading), so a map popup does not grow and slip off screen.
+  const box = h('div', { class: 'photos' }, h('span', { class: 'photo-tile skel', 'aria-hidden': 'true' }));
+  const draw = (r) => {
+    const tiles = r.photos.map((ph, i) => h('button', { class: 'photo-tile', type: 'button', 'aria-label': ph.status === 'confirmed' ? 'Photo, confirmed' : 'Photo, not confirmed yet', onclick: () => photoViewer(r, i, where, draw) },
+      h('img', { src: ph.src, alt: '', loading: 'lazy', onerror: (e) => e.target.remove() }),
+      h('span', { class: `photo-badge ${ph.status}` }, ph.status === 'confirmed' ? '✓' : `👍 ${ph.ups}/10`)));
+    if (r.canAdd) tiles.push(photoAddTile(where, draw, addText));
+    box.replaceChildren(...tiles);
+    box.hidden = !tiles.length;
+  };
+  rpc('photos_for', where).then(draw).catch(() => box.remove());
+  return box;
+}
+/** The dashed "📷" tile: sign in first, then the camera (or a photo from the phone). */
+function photoAddTile(where, draw, text) {
+  const id = `photo-in-${Math.random().toString(36).slice(2)}`;
+  const input = h('input', { type: 'file', accept: 'image/*', capture: 'environment', class: 'sr-only', id, onchange: async (e) => {
+    const f = e.target.files?.[0];
+    e.target.value = '';
+    if (!f) return;
+    let image;
+    try {
+      const data = await shrinkPhoto(f);
+      const img = new Image();
+      img.src = data;
+      await img.decode();
+      image = { data, width: img.naturalWidth, height: img.naturalHeight };
+    } catch { return toast('That file is not a photo we can use. Try another one.'); }
+    try {
+      draw(await rpc('add_photo', { ...where, image }));
+      toast('Thanks! Others will check your photo.');
+    } catch (err) { toast(err.message); }
+  } });
+  return h('label', { class: 'photo-tile add', for: id, onclick: (e) => {
+    if (!(account.user && account.profile)) { e.preventDefault(); needLogin(() => toast('Signed in. Tap the photo box again to add your photo.')); }
+  } }, input, h('span', { 'aria-hidden': 'true' }, '📷'), h('small', null, text));
+}
+/** One photo, big: its status, 👍 / 👎 with a reason, and the next one. */
+function photoViewer(r, i, where, draw) {
+  const dlg = $('photo');
+  const show = (list, at) => {
+    const ph = list.photos[at];
+    if (!ph) return dlg.close();
+    const n = list.photos.length;
+    const vote = (up, reason) => needLogin(async () => {
+      try {
+        const fresh = await rpc('vote_photo', { photo_id: ph.id, up, reason });
+        draw(fresh);
+        const j = fresh.photos.findIndex((x) => x.id === ph.id);
+        if (j < 0) { dlg.close(); toast('Thanks. That photo has been taken down.'); }
+        else { toast(fresh.photos[j].status === 'confirmed' && ph.status !== 'confirmed' ? 'Thanks! The photo is now confirmed.' : 'Thanks for checking!'); show(fresh, j); }
+      } catch (e) { toast(e.message); }
+    });
+    const reasons = h('div', { class: 'photo-reasons', hidden: true }, h('p', { class: 'muted' }, "What's wrong with it?"),
+      PHOTO_REASONS.map(([k, label]) => h('button', { class: 'btn soft wide', type: 'button', onclick: () => vote(false, k) }, label)));
+    const status = ph.status === 'confirmed'
+      ? `✓ Confirmed by the community · ${ph.downs} of 15 👎 would remove it`
+      : `Not confirmed yet: ${ph.ups} of 10 👍 · ${ph.downs} of 5 👎 would remove it`;
+    const step = (d) => show(list, (at + d + n) % n);
+    dlg.replaceChildren(...[
+      h('button', { class: 'icon-btn x', type: 'button', 'aria-label': 'Close', icon: I.x, onclick: () => dlg.close() }),
+      h('h2', null, 'Does this look right?'),
+      h('img', { class: 'photo-big', src: ph.src, alt: 'Photo of the outside of the place', width: ph.w, height: ph.h }),
+      n > 1 && h('div', { class: 'photo-nav' },
+        h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Previous photo', icon: I.back, onclick: () => step(-1) }),
+        h('span', null, `${at + 1} of ${n}`),
+        h('button', { class: 'icon-btn flip', type: 'button', 'aria-label': 'Next photo', icon: I.back, onclick: () => step(1) })),
+      h('p', { class: 'muted small' }, status),
+      ph.mine
+        ? h('p', { class: 'muted' }, 'Your photo. Others check it with 👍 and 👎.')
+        : h('div', { class: 'row photo-vote' },
+          h('button', { class: `btn soft grow${ph.myVote === 'up' ? ' on' : ''}`, type: 'button', 'aria-pressed': String(ph.myVote === 'up'), onclick: () => vote(true) }, '👍 Looks right'),
+          h('button', { class: `btn soft grow${ph.myVote === 'down' ? ' on' : ''}`, type: 'button', 'aria-pressed': String(ph.myVote === 'down'), onclick: () => { reasons.hidden = !reasons.hidden; } }, "👎 Something's wrong")),
+      reasons,
+      account.profile?.role === 'admin' && h('button', { class: 'link danger', type: 'button', onclick: async () => {
+        if (!confirm('Delete this photo for good?')) return;
+        try { await rpc('admin_photo', { photo_id: ph.id, keep: false }); dlg.close(); draw(await rpc('photos_for', where)); toast('Photo deleted.'); } catch (e) { toast(e.message); }
+      } }, 'Admin: delete this photo')].filter(Boolean));
+  };
+  show(r, i);
+  if (!dlg.open) dlg.showModal();
+}
+/** A Food Moment's photo looks wrong: say why. 5 flags remove it; 2 "inappropriate" hide it for an admin. */
+function flagPostPhoto(x) {
+  const dlg = $('photo');
+  dlg.replaceChildren(
+    h('button', { class: 'icon-btn x', type: 'button', 'aria-label': 'Close', icon: I.x, onclick: () => dlg.close() }),
+    h('h2', null, 'Flag this photo'),
+    h('img', { class: 'photo-big', src: x.image.src, alt: x.title }),
+    h('p', { class: 'muted' }, "What's wrong with it?"),
+    h('div', { class: 'photo-reasons' }, [['wrong_place', 'Not from this place'], ['unclear', 'Too blurry or dark'], ['inappropriate', 'Inappropriate'], ['other', 'Something else']]
+      .map(([k, label]) => h('button', { class: 'btn soft wide', type: 'button', onclick: async () => {
+        try { await rpc('flag_post_image', { post_id: x.id, reason: k }); dlg.close(); toast('Thanks. We will take it down if others agree.'); } catch (e) { toast(e.message); }
+      } }, label))));
+  dlg.showModal();
 }
 
 /** Shrinks a photo to at most 1280px on its longest side and returns it as a JPEG data URL under about 500 KB. */
@@ -1007,7 +1149,8 @@ function momentCard(x, { place = false } = {}) {
       place && h('a', { class: 'moment-place', href: `/food/${encodeURIComponent(x.placeSlug)}`, onclick: (e) => { e.preventDefault(); go(x.placeId); } }, `📍 ${x.placeName}`),
       h('p', null, x.body),
       h('small', null, `by ${x.penName}`,
-        !mine && [' · ', h('button', { class: 'link report-link', type: 'button', onclick: () => needLogin(() => reportView(x.id)) }, 'Report')])));
+        !mine && [' · ', h('button', { class: 'link report-link', type: 'button', onclick: () => needLogin(() => reportView(x.id)) }, 'Report')],
+        !mine && x.image && [' · ', h('button', { class: 'link report-link', type: 'button', onclick: () => needLogin(() => flagPostPhoto(x)) }, 'Flag photo')])));
 }
 
 /** "Share a Food Moment" at a place: sign in, then the form (which edits the one already there, if any). */
@@ -1815,8 +1958,10 @@ const search = debounce(async () => {
   // A town or its short form ("AMK", "WDL"): show the area, and search places and addresses by its full name.
   const { towns, exact } = state.aiming ? { towns: [], exact: null } : townsFor(q);
   const words = exact ? exact.name : q;
+  const ft = { ...foodTerms(exact ? '' : q), q: words };
+  const here = centre() || map.getCenter();
   const [spots, addr, ...inMalls] = await Promise.allSettled([
-    state.aiming ? [] : rpc('search_places', { q: words }),
+    state.aiming ? [] : rpc('search_food', { q: words, terms: ft.terms, kinds: ft.kinds, lat: here.lat, lng: here.lng }),
     findAddresses(words, map.getCenter()),
     ...malls.map((x) => (x.code ? rpc('search_places', { q: x.code }) : [{ lat: x.lat, lng: x.lng }]))
   ]);
@@ -1825,6 +1970,8 @@ const search = debounce(async () => {
   const found = addr.value || [];
   const result = (icon, title, sub, fn) => h('button', { class: 'result', type: 'button', onclick: fn }, icon, h('span', null, h('b', null, title), h('small', null, sub)));
   const kids = [];
+  if (ft.cat && !state.aiming) kids.push(h('h3', null, 'Food'), result(h('span', { 'aria-hidden': 'true' }, ft.cat.icon), `${ft.cat.label}: every spot within 2 km`,
+    centre() ? `Around ${state.spot ? state.spot.label : 'you'}, on the map` : 'Around the middle of the map', () => showMatch(ft)));
   if (towns.length) kids.push(h('h3', null, 'Areas'), ...towns.slice(0, 3).map((x) => result(h('span', { 'aria-hidden': 'true' }, '📍'), x.name,
     'See the halal spots in this area', () => pickAddress({ lat: x.lat, lng: x.lng }, 15))));
   const mallHits = malls.map((x, i) => ({ ...x, at: (inMalls[i].value || [])[0] })).filter((m) => m.at);
@@ -1836,7 +1983,7 @@ const search = debounce(async () => {
   const d2 = (x) => (x.lat - near.lat) ** 2 + (x.lng - near.lng) ** 2;
   const pray = state.aiming ? [] : [...prayerSpots(q, near), ...myPray].filter((x) => state.filter[x.kind]).sort((x, y) => d2(x) - d2(y)).slice(0, 4);
   if (pray.length) kids.push(h('h3', null, 'Places to pray'), ...pray.map((x) => result(h('span', { 'aria-hidden': 'true', icon: prayIcon(x) === MAT ? MAT : undefined }, x.kind === 'mosque' ? '🕌' : null), x.name, x.address || `${x.kind === 'mosque' ? 'Masjid' : 'Surau'} · ${x.where || 'Malaysia'}`, () => openPrayer(x))));
-  if (places.length) kids.push(h('h3', null, 'Halal spots'), ...places.map((p) => result(h('span', null, iconOf(p)), p.name, [spotOf(p)?.name, levelName(p.level), p.address].filter(Boolean).join(' · '), () => { resetSearch(); go(p.id); })));
+  if (places.length) kids.push(h('h3', null, 'Halal spots'), ...places.map((p) => result(h('span', null, iconOf(p)), p.name, [centre() && far(metres(p)), spotOf(p)?.name, levelName(p.level), p.address].filter(Boolean).join(' · '), () => { resetSearch(); go(p.id); })));
   // A postcode: offer the 2 km circle around it, first.
   const pc = state.aiming ? null : postcodeIn(q);
   const inCountry = (a) => (pc.country === 'sg' ? /Singapore/ : /Malaysia/).test(a.address);
@@ -1901,6 +2048,10 @@ function paintFilters() {
   for (const box of $('filter-menu').querySelectorAll('input')) box.checked = !!state.filter[box.name];
   const where = $('f-where');
   if (where) where.value = state.filter.where || '';
+  const mood = $('f-mood');
+  if (mood) mood.checked = !store.get('moodOff');
+  const match = $('f-match');
+  if (match) { match.hidden = !state.match; match.textContent = state.match ? `${state.match.icon} ${state.match.label} ✕` : ''; }
   showPrayer();
 }
 /** Turn one filter on or off. Favourites needs an account, so it asks to sign in first. */
@@ -1911,7 +2062,22 @@ function setFilter(k, on) {
   if (k === 'mosque' || k === 'musollah') return;
   load().then(() => { if (k === 'fav' && on) fitFavourites(); });
 }
-function resetFilters() { state.filter = { ...FILTER_DEFAULT }; paintFilters(); load(); }
+function resetFilters() { state.filter = { ...FILTER_DEFAULT }; state.match = null; paintFilters(); load(); }
+/** Stop showing just one food search's spots. */
+function clearMatch() { state.match = null; paintFilters(); load(); }
+/** "See all noodle spots within 2 km": around the person (or the searched spot), or else the middle of the map. */
+async function showMatch(ft) {
+  resetSearch();
+  const c = centre() || map.getCenter();
+  try {
+    const hits = await rpc('search_food', { q: ft.q, terms: ft.terms, kinds: ft.kinds, lat: c.lat, lng: c.lng, radius: RADIUS, lim: 200 });
+    state.match = { label: ft.cat.label, icon: ft.cat.icon, ids: new Set(hits.map((p) => p.id)) };
+    if (!centre()) return nearSpot({ lat: c.lat, lng: c.lng, label: 'the map centre' });
+    paintFilters();
+    await load();
+    renderList();
+  } catch (e) { toast(e.message); }
+}
 function openFilterMenu() {
   closePrayerCard();
   $('filter-menu').hidden = false;
@@ -1938,6 +2104,8 @@ function buildFilters() {
     h('label', { class: 'f-row f-where' }, h('span', { class: 'f-icon', 'aria-hidden': 'true' }, '📍'), h('span', { class: 'sr-only' }, 'Kind of place'),
       h('select', { id: 'f-where', onchange: (e) => setFilter('where', e.target.value) },
         h('option', { value: '' }, 'Anywhere'), PLACE_KINDS.map(([k, label, icon]) => h('option', { value: k }, `${icon} ${label}`)))),
+    h('label', { class: 'f-row' }, h('span', { class: 'f-icon', 'aria-hidden': 'true' }, '🤔'), h('span', null, 'Ask what I feel like on Near me'),
+      h('input', { type: 'checkbox', id: 'f-mood', onchange: (e) => store.set('moodOff', !e.target.checked) })),
     h('p', { class: 'f-head' }, 'Places to pray'),
     row('mosque', '🕌', 'Mosques'),
     row('musollah', mat, 'Musollahs'),
@@ -1947,7 +2115,8 @@ function buildFilters() {
   const open = h('button', { id: 'f-open', class: 'chip', type: 'button', 'aria-haspopup': 'dialog', 'aria-expanded': 'false', 'aria-controls': 'filter-menu',
     onclick: (e) => { e.stopPropagation(); $('filter-menu').hidden ? openFilterMenu() : closeFilterMenu(); } },
   h('span', { icon: FUNNEL }), 'Filter', h('b', { id: 'f-badge', class: 'f-badge', hidden: true }));
-  $('filters').append(h('button', { id: 'f-all', class: 'chip', type: 'button', onclick: () => { closeFilterMenu(); resetFilters(); } }, 'All'), open);
+  const match = h('button', { id: 'f-match', class: 'chip', type: 'button', 'aria-pressed': 'true', hidden: true, title: 'Show every spot again', onclick: clearMatch });
+  $('filters').append(h('button', { id: 'f-all', class: 'chip', type: 'button', onclick: () => { closeFilterMenu(); resetFilters(); } }, 'All'), open, match);
   $('filters').after(menu);
   document.addEventListener('pointerdown', (e) => { if (!menu.hidden && !menu.contains(e.target) && !$('f-open').contains(e.target)) closeFilterMenu(); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !menu.hidden) { closeFilterMenu(); $('f-open').focus(); } });

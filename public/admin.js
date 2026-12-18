@@ -1,4 +1,4 @@
-// Admin page: owner claims, writers, and Food Moments (and older blog posts). The database checks the admin role on every call.
+// Admin page: owner claims, writers, Food Moments, held photos (and older blog posts). The database checks the admin role on every call.
 import { $, h, toast, rpc, account, onAccount, startAccount, openAuth, logout } from './core.js';
 
 let tab = 'claims';
@@ -17,8 +17,8 @@ async function render() {
     root.replaceChildren(h('div', { class: 'box' }, h('h3', null, 'Admins only'), h('p', null, 'This account is not an admin.'), h('a', { href: '/' }, 'Back to the map')));
     return;
   }
-  let q, fl, out;
-  try { [q, fl, out] = await Promise.all([rpc('admin_queue'), rpc('admin_flags'), rpc('admin_flagged_out')]); } catch (e) { root.replaceChildren(h('p', null, e.message)); return; }
+  let q, fl, out, ph;
+  try { [q, fl, out, ph] = await Promise.all([rpc('admin_queue'), rpc('admin_flags'), rpc('admin_flagged_out'), rpc('admin_photos')]); } catch (e) { root.replaceChildren(h('p', null, e.message)); return; }
   const toCheck = q.review.length;
   const tabBtn = (id, label) => h('button', { class: 'chip', type: 'button', 'aria-pressed': String(tab === id), onclick: () => { tab = id; render(); } }, label);
   const decide = (fn, args, msg) => async () => {
@@ -64,6 +64,8 @@ async function render() {
     list = await dupsList(decide);
   } else if (tab === 'flags') {
     list = flagsList(fl, out, decide);
+  } else if (tab === 'photos') {
+    list = photosList(ph, decide);
   } else {
     const review = (p, approve) => async () => {
       try {
@@ -106,7 +108,7 @@ async function render() {
     h('div', { class: 'top' }, h('img', { src: '/icon.svg', width: 36, height: 36, alt: '' }), h('h1', null, 'Admin'),
       h('a', { class: 'mini', href: '/', style: { 'text-decoration': 'none', display: 'inline-grid', 'place-items': 'center' } }, 'Map'),
       h('button', { class: 'mini', type: 'button', onclick: logout }, 'Log out')),
-    h('div', { class: 'tabs' }, tabBtn('claims', `Owner claims (${q.claims.length})`), tabBtn('bloggers', `Writers (${q.bloggers.length})`), tabBtn('flags', `Flags (${fl.waiting.length} new)`), tabBtn('posts', toCheck ? `Food Moments (${toCheck} to check)` : 'Food Moments'), tabBtn('dups', 'Duplicates'), tabBtn('muis', 'MUIS list')),
+    h('div', { class: 'tabs' }, tabBtn('claims', `Owner claims (${q.claims.length})`), tabBtn('bloggers', `Writers (${q.bloggers.length})`), tabBtn('flags', `Flags (${fl.waiting.length} new)`), tabBtn('posts', toCheck ? `Food Moments (${toCheck} to check)` : 'Food Moments'), tabBtn('photos', `Photos (${ph.photos.length + ph.postImages.length} to check)`), tabBtn('dups', 'Duplicates'), tabBtn('muis', 'MUIS list')),
     ...list);
 }
 
@@ -287,6 +289,24 @@ async function syncMuis(btn) {
 
 onAccount(render);
 startAccount();
+
+/** Photos hidden after 2 "inappropriate" flags: outside photos and Food Moment photos. Keep puts one back; Delete removes it for good. */
+const REASON = { up: '👍', wrong_place: 'wrong place', not_outside: 'not the outside', unclear: 'blurry or dark', inappropriate: 'inappropriate', other: 'other' };
+const reasonText = (r) => Object.entries(r || {}).map(([k, n]) => `${REASON[k] || k} ${n}`).join(' · ');
+function photosList(ph, decide) {
+  const card = (src, title, sub, reasons, keep, drop) => h('div', { class: 'box' },
+    h('h3', null, title), h('p', { class: 'muted' }, sub), h('p', null, h('b', null, 'Votes: '), reasonText(reasons)),
+    h('img', { src, alt: '', style: { 'max-width': '100%', 'max-height': '360px', 'border-radius': '12px', display: 'block' } }),
+    h('div', { class: 'row' }, h('button', { class: 'btn primary', type: 'button', onclick: keep }, 'Keep it'),
+      h('button', { class: 'btn soft', type: 'button', onclick: () => { if (confirm('Delete this photo for good?')) drop(); } }, 'Delete')));
+  const items = [
+    ...ph.photos.map((x) => card(x.src, `📷 ${x.placeName || (x.prayKey || '').split('|')[0]}`, `Outside photo by ${x.by || 'someone'} · ${when(x.createdAt)}`, x.reasons,
+      decide('admin_photo', { photo_id: x.id, keep: true }, 'Photo kept.'), decide('admin_photo', { photo_id: x.id, keep: false }, 'Photo deleted.'))),
+    ...ph.postImages.map((x) => card(x.src, `🍽️ ${x.title}`, `Food Moment photo at ${x.placeName} · by ${x.by}`, x.reasons,
+      decide('admin_keep_post_image', { post_id: x.postId, keep: true }, 'Photo kept.'), decide('admin_keep_post_image', { post_id: x.postId, keep: false }, 'Photo deleted.')))];
+  return [h('p', { class: 'muted' }, 'Photos hidden because 2 people said they are inappropriate. Other bad photos go by votes: 5 👎 remove a new photo, 15 a confirmed one.'),
+    ...(items.length ? items : [h('p', { class: 'muted' }, 'Nothing to check.')])];
+}
 
 /** Opens a claim's photo full size in a new tab. */
 function openProof(dataUrl) {

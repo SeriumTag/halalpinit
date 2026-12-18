@@ -68,7 +68,7 @@ createServer(async (req, res) => {
       if (r.status === 204) { res.writeHead(204); return res.end(); }
       return json(res, r.status, r.body);
     }
-    if (path.startsWith('/img/post/')) {
+    if (path.startsWith('/img/post/') || path.startsWith('/img/photo/')) {
       const out = await postImage(new Request(url));
       res.writeHead(out.status, Object.fromEntries(out.headers));
       return res.end(Buffer.from(await out.arrayBuffer()));

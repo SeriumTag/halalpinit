@@ -766,3 +766,154 @@ test('place kinds: merging carries answers over, and a deleted account takes its
   assert.equal(after.kindTop, null);
   assert.deepEqual(after.kinds, {});
 });
+
+test('search_food: food words find places by name, note, type, Food Moments and kind; nearest first', async () => {
+  const tag = `Zq${Date.now() % 100000}`;
+  const near = await pin({ name: `${tag} Mee Rebus Corner`, lat: 1.2001, lng: 103.8001 });
+  const far = await pin({ name: `${tag} Laksa House`, lat: 1.2301, lng: 103.8001 });
+  const noted = await pin({ name: `${tag} Corner Shop`, note: 'Ask for the extra crispy prata', lat: 1.2002, lng: 103.8002 });
+  const moment = await pin({ name: `${tag} Rumah Makan`, lat: 1.2003, lng: 103.8003 });
+  const kinded = await pin({ name: `${tag} Stall 9`, lat: 1.2004, lng: 103.8004 });
+  const noodles = ['noodle', 'mee', 'laksa', 'ramen'];
+  const at = { lat: 1.2, lng: 103.8 };
+  const ids = (r) => r.map((x) => x.id);
+
+  // A food word finds both noodle places, nearest first (both match by name).
+  const r1 = await ok('search_food', { q: 'noodle', terms: noodles, ...at });
+  assert.deepEqual(ids(r1).filter((id) => [near.id, far.id].includes(id)), [near.id, far.id]);
+  assert.ok(r1[0].distance <= r1[1].distance);
+  // A radius keeps only the close one.
+  const r2 = await ok('search_food', { q: 'noodle', terms: noodles, ...at, radius: 2000 });
+  assert.ok(ids(r2).includes(near.id) && !ids(r2).includes(far.id));
+  // Extra words match at the start of a word only: "mee" does not find "meeting".
+  const meet = await pin({ name: `${tag} Meeting Point Cafe`, lat: 1.2005, lng: 103.8005 });
+  assert.ok(!ids(await ok('search_food', { q: 'noodle', terms: noodles, ...at })).includes(meet.id));
+  // The note.
+  assert.ok(ids(await ok('search_food', { q: 'indian', terms: ['indian', 'prata'], ...at })).includes(noted.id));
+
+  // A Food Moment: only once it is visible.
+  const say = 'The beef rendang was tender and rich, with plenty of gravy and a fair portion of rice for the price.';
+  const m = await ok('save_moment', { place_id: moment.id, dish: 'Beef rendang', body: say }, U[5]);
+  assert.ok(!ids(await ok('search_food', { q: 'rendang', ...at })).includes(moment.id), 'a waiting moment is not searched');
+  await sb.db.query("update posts set review = 'live', hidden = false where id = $1", [m.id]);
+  assert.ok(ids(await ok('search_food', { q: 'rendang', ...at })).includes(moment.id));
+
+  // The kind of place people picked.
+  await ok('submit_place_kind', { place_id: kinded.id, kinds: ['hawker'] }, U[5]);
+  assert.ok(ids(await ok('search_food', { q: 'hawker', kinds: ['hawker', 'castle'], ...at })).includes(kinded.id));
+  // Guests can search; too short finds nothing; % is taken literally.
+  assert.ok((await ok('search_food', { q: tag })).length >= 5);
+  assert.deepEqual(await ok('search_food', { q: 'a' }), []);
+  assert.deepEqual(await ok('search_food', { q: '%%' }), []);
+});
+
+test('outside photos: 3 per place, confirmed at 10 up, gone at 5 down (15 once confirmed), held at 2 inappropriate', async () => {
+  const V = [];
+  for (let i = 0; i < 16; i++) V.push(await sb.createUser(`voter${i}@example.test`, 'test-password', `Voter ${i}`));
+  const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(300, 9)]);
+  const image = { data: `data:image/jpeg;base64,${jpeg.toString('base64')}`, width: 640, height: 480 };
+  const p = await pin();
+  const at = { place_id: p.id };
+
+  // Adding: guests no, a bad image no, one each, 3 at most.
+  assert.equal((await bad('add_photo', { ...at, image })).code, '42501');
+  assert.equal((await bad('add_photo', { ...at, image: { data: 'data:image/jpeg;base64,AAAA', width: 1, height: 1 } }, U[1])).hint, 'image');
+  assert.equal((await bad('add_photo', { image }, U[1])).message, 'Choose one place for the photo.');
+  let r = await ok('add_photo', { ...at, image }, U[1]);
+  assert.equal(r.photos.length, 1);
+  assert.equal(r.canAdd, false, 'one each');
+  assert.match((await bad('add_photo', { ...at, image }, U[1])).message, /already added/);
+  await ok('add_photo', { ...at, image }, U[2]);
+  await ok('add_photo', { ...at, image }, U[3]);
+  assert.match((await bad('add_photo', { ...at, image }, U[4])).message, /already has 3/);
+  r = await ok('photos_for', at);
+  assert.equal(r.canAdd, false);
+  assert.deepEqual(r.photos.map((x) => [x.status, x.need, x.mine]), [['new', 10, false], ['new', 10, false], ['new', 10, false]]);
+  const [c, b, a] = r.photos.map((x) => x.id); // newest first: U3's, U2's, U1's
+  assert.match(r.photos[0].src, new RegExp(`^/img/photo/${c}\\.jpg$`));
+  assert.ok((await ok('photo_image', { photo_id: a })).data.length > 100);
+
+  // Voting: not your own, a down needs a reason.
+  assert.match((await bad('vote_photo', { photo_id: a, up: true }, U[1])).message, /own photo/);
+  assert.equal((await bad('vote_photo', { photo_id: a, up: false }, V[0])).hint, 'reason');
+  assert.equal((await bad('vote_photo', { photo_id: a, up: false, reason: 'ugly' }, V[0])).hint, 'reason');
+
+  // A: 10 up confirms it; then 14 down keep it and the 15th deletes it.
+  for (let i = 0; i < 9; i++) await ok('vote_photo', { photo_id: a, up: true }, V[i]);
+  assert.equal((await ok('photos_for', at)).photos.find((x) => x.id === a).status, 'new');
+  r = await ok('vote_photo', { photo_id: a, up: true }, V[9]);
+  const confirmed = r.photos[0];
+  assert.deepEqual([confirmed.id, confirmed.status, confirmed.ups, confirmed.need], [a, 'confirmed', 10, 15], 'confirmed comes first');
+  // Changing votes: the 10 up-voters (and 4 more) say it is wrong.
+  for (let i = 0; i < 14; i++) await ok('vote_photo', { photo_id: a, up: false, reason: 'wrong_place' }, V[i]);
+  assert.equal((await ok('photos_for', at)).photos.find((x) => x.id === a).downs, 14);
+  r = await ok('vote_photo', { photo_id: a, up: false, reason: 'not_outside' }, V[14]);
+  assert.ok(!r.photos.some((x) => x.id === a));
+  assert.equal(await ok('photo_image', { photo_id: a }), null);
+  assert.equal((await sb.db.query('select count(*)::int as n from photo_votes where photo_id = $1', [a])).rows[0].n, 0, 'gone for good');
+  assert.equal((await ok('photos_for', at, U[1])).canAdd, true, 'a slot is free again');
+
+  // B (new): 4 down stay, the 5th deletes it.
+  for (let i = 0; i < 4; i++) await ok('vote_photo', { photo_id: b, up: false, reason: 'unclear' }, V[i]);
+  assert.ok((await ok('photos_for', at)).photos.some((x) => x.id === b));
+  await ok('vote_photo', { photo_id: b, up: false, reason: 'other' }, V[4]);
+  assert.ok(!(await ok('photos_for', at)).photos.some((x) => x.id === b));
+
+  // C: 2 "inappropriate" hold it at once, out of sight, for the admin.
+  await ok('vote_photo', { photo_id: c, up: false, reason: 'inappropriate' }, V[0]);
+  await ok('vote_photo', { photo_id: c, up: false, reason: 'inappropriate' }, V[1]);
+  assert.ok(!(await ok('photos_for', at)).photos.some((x) => x.id === c));
+  assert.equal(await ok('photo_image', { photo_id: c }), null);
+  assert.equal((await bad('vote_photo', { photo_id: c, up: true }, V[2])).hint, 'gone');
+  assert.ok(await bad('admin_photos', {}, U[1]));
+  const held = (await ok('admin_photos', {}, admin)).photos.find((x) => x.id === c);
+  assert.equal(held.reasons.inappropriate, 2);
+  assert.match(held.src, /^data:image\/jpeg;base64,/);
+  await ok('admin_photo', { photo_id: c, keep: true }, admin);
+  assert.equal((await ok('photos_for', at)).photos.find((x) => x.id === c).status, 'new', 'kept: back, its inappropriate votes cleared');
+  await ok('admin_photo', { photo_id: c, keep: false }, admin);
+  assert.equal((await ok('photos_for', at)).photos.length, 0);
+
+  // Mosques and musollahs, by their key.
+  const key = 'Masjid Test|1.3|103.8';
+  r = await ok('add_photo', { pray_key: key, image }, U[1]);
+  assert.equal(r.photos.length, 1);
+  assert.equal((await ok('photos_for', { pray_key: key })).photos.length, 1);
+  assert.equal((await ok('photos_for', { pray_key: 'Masjid Other|1|1' })).photos.length, 0);
+
+  // Merging moves the photos (someone with one at both keeps the kept place's).
+  const keep = await pin();
+  await ok('add_photo', { place_id: p.id, image }, U[5]);
+  await ok('add_photo', { place_id: p.id, image }, U[6]);
+  await ok('add_photo', { place_id: keep.id, image }, U[6]);
+  await ok('admin_merge_place', { keep_id: keep.id, drop_id: p.id }, admin);
+  assert.equal((await ok('photos_for', { place_id: keep.id })).photos.length, 2);
+});
+
+test('Food Moment photos: 5 flags delete the photo, 2 "inappropriate" hold it for the admin', async () => {
+  const V = [];
+  for (let i = 0; i < 6; i++) V.push(await sb.createUser(`flagger${i}@example.test`, 'test-password', `Flagger ${i}`));
+  const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(300, 5)]);
+  const image = { data: `data:image/jpeg;base64,${jpeg.toString('base64')}`, width: 640, height: 480 };
+  const say = (w) => `The ${w} was lovely and fresh, served hot with a fair portion and friendly service at a good price.`;
+  const [p1, p2] = [await pin(), await pin()];
+  const m1 = await ok('save_moment', { place_id: p1.id, dish: 'Mee goreng', body: say('mee goreng'), image }, U[7]);
+  const m2 = await ok('save_moment', { place_id: p2.id, dish: 'Teh tarik', body: say('teh tarik'), image }, U[7]);
+  await sb.db.query("update posts set review = 'live', hidden = false where id = any($1)", [[m1.id, m2.id]]);
+  const img = async (id) => (await ok('posts_for_place', { place_id: id }))[0].image;
+
+  assert.match((await bad('flag_post_image', { post_id: m1.id, reason: 'other' }, U[7])).message, /own photo/);
+  assert.equal((await bad('flag_post_image', { post_id: m1.id, reason: 'meh' }, V[0])).hint, 'reason');
+  for (let i = 0; i < 4; i++) await ok('flag_post_image', { post_id: m1.id, reason: 'unclear' }, V[i]);
+  assert.ok(await img(p1.id));
+  await ok('flag_post_image', { post_id: m1.id, reason: 'wrong_place' }, V[4]);
+  assert.equal(await img(p1.id), null);
+  assert.equal(await ok('post_image', { post_id: m1.id }), null);
+
+  await ok('flag_post_image', { post_id: m2.id, reason: 'inappropriate' }, V[0]);
+  await ok('flag_post_image', { post_id: m2.id, reason: 'inappropriate' }, V[1]);
+  assert.equal(await img(p2.id), null, 'held');
+  assert.ok((await ok('admin_photos', {}, admin)).postImages.some((x) => x.postId === m2.id));
+  await ok('admin_keep_post_image', { post_id: m2.id, keep: true }, admin);
+  assert.ok(await img(p2.id), 'kept');
+});

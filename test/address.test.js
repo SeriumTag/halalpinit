@@ -1,7 +1,7 @@
 // Tidying long pasted addresses so the address search can find them (public/shared.js).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { addressTries, postcodeIn, knownKinds, kindShown, kindsShown, kindText } from '../public/shared.js';
+import { addressTries, postcodeIn, knownKinds, kindShown, kindsShown, kindText, foodTerms } from '../public/shared.js';
 
 test('a long Malaysian company address loses the company, unit, level and repeats', () => {
   const q = 'Al\u00ADMaidah Global SDN. BHD UNIT C\u00AD12\u00AD4, LEVEL 12, BLOCK C, MEGAN AVENUE II, NO. 12, JALAN YAP KWAN SENG, 50450 KUALA LUMPUR W.P. KUALA LUMPUR MALAYSIA, 50450, KUALA LUMPUR, Wilayah Persekutuan';
@@ -41,4 +41,14 @@ test('one line with the top 3 kinds', () => {
   assert.equal(kindText(mallCafe), '🛍️ Shopping Mall · ☕ Cafe');
   assert.deepEqual(kindsShown({ ...mallCafe, kinds: { hawker: 1, food_court: 4, mall: 4, mrt: 2 } }), ['mall', 'food_court', 'mrt'], 'votes win, ties in list order');
   assert.equal(kindText({ type: 'seafood' }), '');
+});
+
+test('food words: a category or one of its words gives the whole category', () => {
+  const n = foodTerms('Noodles');
+  assert.equal(n.cat.key, 'noodles');
+  assert.ok(n.terms.includes('mee') && n.terms.includes('laksa'));
+  assert.equal(foodTerms('mee').cat.key, 'noodles');
+  assert.equal(foodTerms('Indian').cat.label, 'Indian');
+  assert.deepEqual(foodTerms('hawker').kinds, ['hawker']);
+  assert.deepEqual(foodTerms('xyz'), { cat: null, terms: ['xyz'], kinds: [] });
 });

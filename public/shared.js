@@ -46,6 +46,49 @@ export const kindText = (p) => kindsShown(p).map((k) => `${kindOf(k)[2]} ${kindO
 export const kindTotals = (counts) => Object.entries(counts || {}).filter(([k, n]) => kindOf(k) && n > 0)
   .sort((a, b) => b[1] - a[1] || PLACE_KINDS.findIndex(([k]) => k === a[0]) - PLACE_KINDS.findIndex(([k]) => k === b[0]));
 
+/** Food words for search: a category's name or any of its words finds places with any of its words (in the name,
+ *  note, type or Food Moments). Local names included. Lower case; phrases are fine ("kway teow"). */
+export const FOOD_WORDS = [
+  ['rice', 'Rice', '🍚', ['rice', 'nasi', 'briyani', 'biryani', 'claypot', 'lemak', 'padang', 'kandar']],
+  ['noodles', 'Noodles', '🍜', ['noodle', 'mee', 'laksa', 'ramen', 'udon', 'soba', 'kway teow', 'kuey teow', 'bee hoon', 'meehoon', 'mee hoon', 'hor fun', 'pho', 'bakmi', 'lamian', 'la mian']],
+  ['western', 'Western', '🍔', ['western', 'burger', 'steak', 'pasta', 'chop', 'fish and chips', 'fish & chips', 'spaghetti', 'carbonara', 'sandwich']],
+  ['indian', 'Indian', '🍛', ['indian', 'prata', 'paratha', 'briyani', 'biryani', 'tandoori', 'naan', 'thosai', 'dosa', 'masala', 'murtabak', 'tikka', 'mamak']],
+  ['malay', 'Malay', '🍛', ['malay', 'nasi', 'rendang', 'lemak', 'padang', 'penyet', 'mee rebus', 'lontong', 'soto', 'sambal']],
+  ['chinese', 'Chinese', '🥟', ['chinese', 'dim sum', 'dumpling', 'zi char', 'tze char', 'chicken rice', 'wonton', 'bao', 'hotpot', 'hot pot', 'mala', 'xiao long']],
+  ['japanese', 'Japanese', '🍣', ['japanese', 'sushi', 'ramen', 'udon', 'donburi', 'katsu', 'bento', 'teriyaki', 'tempura', 'takoyaki', 'yakitori']],
+  ['korean', 'Korean', '🥘', ['korean', 'kimchi', 'bibimbap', 'tteok', 'bulgogi', 'kbbq', 'jjigae', 'ramyeon']],
+  ['thai', 'Thai', '🍲', ['thai', 'tom yum', 'tomyam', 'tom yam', 'pad thai', 'mookata', 'green curry']],
+  ['middle_eastern', 'Middle Eastern', '🥙', ['middle eastern', 'arab', 'turkish', 'kebab', 'shawarma', 'mandi', 'kabsa', 'falafel', 'hummus', 'lebanese', 'yemen', 'persian']],
+  ['indonesian', 'Indonesian', '🍢', ['indonesian', 'penyet', 'bakso', 'rawon', 'gado', 'nasi goreng', 'mie goreng', 'ayam bakar']],
+  ['seafood', 'Seafood', '🦐', ['seafood', 'fish', 'prawn', 'crab', 'sotong', 'squid', 'lala', 'ikan', 'udang', 'ketam', 'oyster']],
+  ['chicken', 'Chicken', '🍗', ['chicken', 'ayam', 'wings', 'drumstick']],
+  ['satay', 'Satay & BBQ', '🍢', ['satay', 'sate', 'bbq', 'barbecue', 'grill', 'skewer', 'ikan bakar', 'mookata']],
+  ['pizza', 'Pizza', '🍕', ['pizza', 'calzone']],
+  ['dessert', 'Dessert', '🍨', ['dessert', 'ice cream', 'gelato', 'cendol', 'chendol', 'ais kacang', 'bingsu', 'waffle', 'cake', 'pudding', 'kueh', 'kuih', 'tart']],
+  ['bakery', 'Bakery', '🥐', ['bakery', 'bread', 'bun', 'croissant', 'pastry', 'donut', 'doughnut']],
+  ['coffee', 'Coffee & tea', '☕', ['coffee', 'kopi', 'latte', 'tea', 'teh', 'cafe', 'café', 'espresso', 'matcha']],
+  ['breakfast', 'Breakfast', '🍳', ['breakfast', 'brunch', 'toast', 'kaya', 'pancake']]
+];
+/** Words that name a kind of place, as kind keys: people's answers count too. */
+const KIND_WORDS = { mall: ['mall', 'shopping mall'], shopping_centre: ['shopping centre', 'shopping center'], hawker: ['hawker', 'hawker centre', 'hawker center'],
+  food_court: ['food court', 'foodcourt'], restaurant: ['restaurant'], cafe: ['cafe', 'café'], kopitiam: ['kopitiam', 'coffee shop', 'coffeeshop'],
+  kiosk: ['kiosk'], market: ['market', 'pasar'], mrt: ['mrt'], airport: ['airport'], hotel: ['hotel'], petrol: ['petrol'], hospital: ['hospital'],
+  school: ['school'], office: ['office'], street: ['street food', 'roadside'] };
+/** Words that mean one of our pin types, so its type key is searched too. */
+const TYPE_WORDS = { stall: ['hawker', 'food court', 'stall'], fastfood: ['fast food'], grill: ['grill', 'bbq'], dessert: ['dessert'], bakery: ['bakery'], seafood: ['seafood'], cafe: ['cafe', 'café'] };
+/** What search box text means as food: { cat, terms, kinds }. A category's name or one of its words gives the
+ *  category and all its words; otherwise just the text itself. */
+export function foodTerms(q) {
+  const t = String(q || '').toLowerCase().replace(/\s+/g, ' ').trim();
+  const one = t.replace(/s$/, '');
+  const cat = t.length >= 2 ? FOOD_WORDS.find(([k, label, , words]) => [k.replace('_', ' '), label.toLowerCase(), ...words].some((w) => w === t || w === one || w.replace(/s$/, '') === one)) : null;
+  const terms = new Set([t]);
+  if (cat) for (const w of cat[3]) terms.add(w);
+  const kinds = Object.entries(KIND_WORDS).filter(([, ws]) => ws.includes(t) || ws.includes(one)).map(([k]) => k);
+  for (const [type, ws] of Object.entries(TYPE_WORDS)) if (ws.includes(t) || ws.includes(one)) terms.add(type);
+  return { cat: cat ? { key: cat[0], label: cat[1], icon: cat[2] } : null, terms: [...terms].filter((w) => w.length >= 2), kinds };
+}
+
 export const levelName = (n) => (n < 0 ? `Basement ${-n}` : n === 0 ? 'Ground' : `Level ${n}`);
 
 /** Links that open a place in each navigation app. */

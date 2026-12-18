@@ -311,7 +311,34 @@ section > .btn, section > .link { margin-top: 10px; }
 input.in.code { font-size: 26px; letter-spacing: .4em; text-align: center; font-weight: 900; }
 .captcha:empty { display: none; }
 .swap { text-align: center; margin-top: 14px; line-height: 2; }
-#go h2 { margin-bottom: 2px; }
+#go h2, #mood h2 { margin-bottom: 2px; }
+/* "What do you feel like?" after Near me: a label and how many spots each choice has. */
+#mood .app { display: grid; grid-template-columns: auto 1fr; column-gap: 14px; padding: 10px 16px; }
+#mood .app span { grid-row: span 2; align-self: center; }
+#mood .app small { color: var(--muted); font-weight: 700; font-size: 14px; }
+#mood .app.none { opacity: .55; }
+#f-match { background: var(--leaf); color: #fff; }
+/* Community photos of the outside: up to 3 squares and a dashed "add" square, under the address. */
+.photos { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 10px 0 4px; }
+.pray-card .photos { margin: 8px 0; }
+.photo-tile { position: relative; aspect-ratio: 1; border-radius: 14px; overflow: hidden; background: var(--mist); padding: 0; border: 0; cursor: pointer; }
+.photo-tile img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.photo-tile.add { display: grid; place-content: center; justify-items: center; gap: 4px; padding: 6px; border: 2px dashed var(--line); background: #fff; text-align: center; color: var(--muted); }
+.photo-tile.add span { font-size: 26px; }
+.photo-tile.skel { cursor: default; }
+.pray-card .photo-tile.add span { font-size: 20px; }
+.pray-card .photo-tile.add small { font-size: 11px; }
+.photo-tile.add small { font-size: 12px; font-weight: 800; line-height: 1.2; }
+.photo-badge { position: absolute; left: 6px; bottom: 6px; padding: 2px 7px; border-radius: 10px; font-size: 12px; font-weight: 800; background: rgb(255 255 255 / .92); color: var(--ink); }
+.photo-badge.confirmed { background: var(--leaf); color: #fff; }
+#photo h2 { margin-bottom: 10px; }
+.photo-big { display: block; width: 100%; height: auto; max-height: 55dvh; object-fit: contain; border-radius: 16px; background: var(--mist); }
+.photo-nav { display: flex; align-items: center; justify-content: center; gap: 14px; margin-top: 6px; font-weight: 800; }
+.photo-nav .flip { transform: scaleX(-1); }
+.photo-vote { margin-top: 10px; flex-wrap: wrap; }
+.photo-vote .btn { flex: 1 1 130px; padding-inline: 10px; white-space: nowrap; }
+.photo-vote .btn.on { background: var(--leaf-soft); color: #075b3a; }
+.photo-reasons { display: grid; gap: 8px; margin-top: 12px; }
 .apps { display: grid; gap: 8px; margin: 16px 0; }
 .app { display: flex; align-items: center; gap: 14px; min-height: 58px; padding: 0 16px; border-radius: 16px; background: var(--mist); font-weight: 800; font-size: 17px; text-align: left; }
 .app span { font-size: 24px; }
