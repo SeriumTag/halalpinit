@@ -1,6 +1,6 @@
 /* global L, maplibregl */
 import { cfg, $, I, h, toast, debounce, store, rpc, account, onAccount, startAccount, refreshAccount, logout, needLogin, openAuth } from './core.js';
-import { TYPES, CERT_BODIES, levelName, navLinks, badgeText, spotOf, spotCodes, townsFor, MUIS_URL, inSingapore, addressTries, formatPost, PRAYER, prayerSpots } from './shared.js';
+import { TYPES, CERT_BODIES, levelName, navLinks, badgeText, spotOf, spotCodes, townsFor, MUIS_URL, inSingapore, addressTries, formatPost, PRAYER, prayerSpots, postcodeIn } from './shared.js';
 
 const RADIUS = 2000;
 const state = {
@@ -26,7 +26,10 @@ const shade = (p) => (p.flagged ? 'flagged' : p.status === 'confirmed' ? 'ok' : 
 const iconOf = (p) => TYPES[p.type]?.icon || '🍽️';
 const HEART = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>';
 const levelShort = (n) => (n < 0 ? `B${-n}` : n === 0 ? 'G' : String(n));
-const metres = (p) => (state.here ? L.latLng(p.lat, p.lng).distanceTo(state.here) : null);
+// The middle of the 2 km circle: a searched postcode (state.spot) or else the person's own location.
+const centre = () => state.spot || state.here;
+const fromWhere = () => (state.spot ? state.spot.label : 'you');
+const metres = (p) => (centre() ? L.latLng(p.lat, p.lng).distanceTo(centre()) : null);
 const far = (m) => (m === null ? '' : m < 950 ? `${Math.max(10, Math.round(m / 10) * 10)} m` : `${(m / 1000).toFixed(m < 9500 ? 1 : 0)} km`);
 const wide = () => matchMedia('(min-width: 860px)').matches;
 const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -111,7 +114,7 @@ function startMap() {
 
   map.on('dragstart', () => {
     state.lockAddress = false;
-    if (state.mode === 'near' && !state.aiming) { state.mode = 'area'; $('near').setAttribute('aria-pressed', 'false'); }
+    if (state.mode === 'near' && !state.aiming) { state.mode = 'area'; state.spot = null; $('near').setAttribute('aria-pressed', 'false'); }
   });
   map.on('movestart', () => document.body.classList.add('moving'));
   map.on('moveend', () => {
@@ -144,7 +147,7 @@ function prayerCard(x) {
     h('small', null, label),
     x.address ? h('p', null, x.address) : null,
     x.how ? h('p', null, x.how) : null,
-    x.kind === 'musollah' && !x.my ? h('p', { class: 'pray-note' }, 'Last checked Sep 2024, it may have moved.') : null,
+    x.kind === 'musollah' && (!x.my || x.how) ? h('p', { class: 'pray-note' }, `Last checked ${x.my ? 'Dec 2026' : 'Sep 2024'}, it may have moved.`) : null,
     h('div', { class: 'pray-go' }, h('a', { href: to.google, target: '_blank', rel: 'noopener' }, 'Google Maps'), h('a', { href: to.waze, target: '_blank', rel: 'noopener' }, 'Waze')));
 }
 function prayerMarker(x) {
@@ -200,9 +203,9 @@ async function showMalaysia() {
     }
     const lists = await Promise.all(cells.map((k) => myLoaded.get(k)));
     for (const rows of lists) {
-      for (const [kind, name, address, lat, lng] of rows) {
+      for (const [kind, name, address, lat, lng, how] of rows) {
         if (!b.contains([lat, lng])) continue;
-        const x = { kind, name, address, lat, lng, my: true };
+        const x = { kind, name, address, lat, lng, how, my: true };
         const key = prayKey(x);
         keep.add(key);
         if (!myShown.has(key)) { const m = prayerMarker(x); myShown.set(key, m); prayer[kind].addLayer(m); }
@@ -231,7 +234,7 @@ let pt = null; // { mod, sg, zones, my: { code → rows } }
 const ptMins = (n) => (n < 60 ? `${n} min` : `${Math.floor(n / 60)} h${n % 60 ? ` ${n % 60} min` : ''}`);
 let ptNow = null; // { next, place, source, zone }
 /** Where to show times for: the person if we know where they are, else the middle of the map. */
-const ptSpot = () => { const at = state.here || map.getCenter(); return { lat: at.lat, lng: at.lng }; };
+const ptSpot = () => { const at = centre() || map.getCenter(); return { lat: at.lat, lng: at.lng }; };
 async function prayerTimesNow() {
   if (state.aiming || !map) return null;
   const at = ptSpot();
@@ -375,8 +378,8 @@ async function load() {
       // Every favourite, not just the ones in view, so moving the map never hides one.
       places = account.user ? (await rpc('my_favourites')).places.filter((p) => p.status !== 'removed'
         && (kind === 'all' || (kind === 'certified' ? p.certified : p.muslimOwned))) : [];
-    } else if (state.mode === 'near' && state.here) {
-      places = await rpc('places_near', { lat: state.here.lat, lng: state.here.lng, radius: RADIUS, kind });
+    } else if (state.mode === 'near' && centre()) {
+      places = await rpc('places_near', { lat: centre().lat, lng: centre().lng, radius: RADIUS, kind });
     } else {
       const b = map.getBounds();
       places = await rpc('places_in_box', { s: b.getSouth(), w: b.getWest(), n: b.getNorth(), e: b.getEast(), kind });
@@ -430,8 +433,8 @@ function updateCount() {
   $('count').textContent = !foodKind() ? 'Food spots hidden: open Filter to show them'
     : state.filter.fav
     ? (n ? `${n} ${n === 1 ? 'favourite' : 'favourites'}` : 'No favourites yet: tap ♥ on a place')
-    : state.mode === 'near' && state.here
-    ? (n ? `${n >= 500 ? '500+' : n} halal ${n === 1 ? 'spot' : 'spots'} within 2 km` : 'No spots within 2 km yet')
+    : state.mode === 'near' && centre()
+    ? (n ? `${n >= 500 ? '500+' : n} halal ${n === 1 ? 'spot' : 'spots'} within 2 km${state.spot ? ` of ${state.spot.label}` : ''}` : `No spots within 2 km${state.spot ? ` of ${state.spot.label}` : ''} yet`)
     : n >= 500 ? '500+ halal spots here, zoom in to see more' : `${n} halal ${n === 1 ? 'spot' : 'spots'} here`;
   $('count').hidden = state.aiming;
 }
@@ -452,6 +455,8 @@ function nearMe({ quiet = false } = {}) {
     navigator.geolocation.getCurrentPosition((pos) => {
       $('near').classList.remove('busy');
       state.here = L.latLng(pos.coords.latitude, pos.coords.longitude);
+      state.spot = null;
+      if (state.found) { state.found.remove(); state.found = null; }
       state.mode = 'near';
       $('near').setAttribute('aria-pressed', 'true');
       if (state.hereMarker) state.hereMarker.setLatLng(state.here);
@@ -510,18 +515,18 @@ function renderList() {
   state.current = null;
   mark();
   const list = [...state.places];
-  if (state.sort === 'near' && state.here) list.sort((a, b) => metres(a) - metres(b));
+  if (state.sort === 'near' && centre()) list.sort((a, b) => metres(a) - metres(b));
   else if (state.sort === 'loved') list.sort((a, b) => loved(b) - loved(a));
   else if (state.sort === 'new') list.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
   const sortBtn = (id, label) => h('button', { type: 'button', 'aria-pressed': String(state.sort === id), onclick: () => { state.sort = id; renderList(); } }, label);
-  const near = state.mode === 'near' && state.here;
+  const near = state.mode === 'near' && centre();
   const favs = state.filter.fav;
   // Same as the ♥ Favourites chip on the map: on shows only your favourites, off goes back to everything.
   const favBtn = h('button', { class: 'fav-seg', type: 'button', 'aria-pressed': String(favs), onclick: () => showFavourites(!favs) },
     h('span', { 'aria-hidden': 'true' }, '♥'), ' Favourites');
   const scroll = h('div', { class: 'scroll' },
     h('div', { class: 'seg', role: 'group', 'aria-label': 'Sort and show' },
-      list.length > 1 && [state.here && sortBtn('near', 'Nearest'), sortBtn('loved', 'Most loved'), sortBtn('new', 'Newest')], favBtn),
+      list.length > 1 && [centre() && sortBtn('near', 'Nearest'), sortBtn('loved', 'Most loved'), sortBtn('new', 'Newest')], favBtn),
     list.length
       ? list.slice(0, 150).map(item)
       : !foodKind()
@@ -539,7 +544,7 @@ function renderList() {
           h('button', { class: 'btn primary', type: 'button', icon: I.pin, onclick: startPin }, 'Pin a spot')));
   show(favs
     ? head(list.length ? count(list.length, 'favourite') : 'Favourites', 'saved by you', { action: !wide() && close() })
-    : head(list.length ? `${count(list.length, 'halal spot')}` : 'HalalPinIt', near ? 'within 2 km of you' : 'in this area', { action: !wide() && close() }), scroll);
+    : head(list.length ? `${count(list.length, 'halal spot')}` : 'HalalPinIt', near ? `within 2 km of ${fromWhere()}` : 'in this area', { action: !wide() && close() }), scroll);
   scroll.scrollTop = was;
   if (!wide() && $('sheet').dataset.snap === 'closed') snap('half');
 }
@@ -696,7 +701,7 @@ function renderPlace(p, posts, flags = []) {
     p.ownerConfirmed && h('p', { class: 'muted' }, 'The owner confirmed this.'),
     h('div', { class: 'where' },
       h('div', { class: 'lvl' }, p.level < 0 ? 'Basement' : p.level === 0 ? 'Ground' : 'Level', h('b', null, levelShort(p.level))),
-      h('p', null, spotOf(p) && h('b', { class: 'mall' }, `${spotOf(p).icon} ${spotOf(p).name}`), p.address, p.unit && h('small', null, `Unit ${p.unit}`), state.here && h('small', null, `${far(metres(p))} from you`))),
+      h('p', null, spotOf(p) && h('b', { class: 'mall' }, `${spotOf(p).icon} ${spotOf(p).name}`), p.address, p.unit && h('small', null, `Unit ${p.unit}`), centre() && h('small', null, `${far(metres(p))} from ${fromWhere()}`))),
     h('div', { class: 'row actions' },
       h('button', { class: 'btn primary grow', type: 'button', icon: I.go, onclick: () => goThere(p) }, 'Go there'),
       h('button', { class: 'btn soft fav', type: 'button', 'aria-pressed': String(!!p.myFavourite),
@@ -1736,13 +1741,13 @@ let nominatimAt = 0;
 const NOT_AVAILABLE = 'Address search is not available right now.';
 
 async function findAddress(q, near) {
-  // A bare number is a postal code: keep exact matches only, not look-alikes from other countries.
+  // A bare number is a postal code: keep exact matches only, and only in Singapore and Malaysia (the box), not look-alikes from other countries.
   const code = /^[0-9]+$/.test(q.trim()) ? q.trim() : null;
   let found = null;
   if (Date.now() > photonDownUntil) {
     // A slow or down address service must not hold up the halal spots, so give up after a few seconds.
     try {
-      const r = await fetch(`https://photon.komoot.io/api/?limit=6&lang=en&lat=${near.lat.toFixed(4)}&lon=${near.lng.toFixed(4)}&q=${encodeURIComponent(q)}`, { signal: AbortSignal.timeout(6000) });
+      const r = await fetch(`https://photon.komoot.io/api/?limit=6&lang=en&lat=${near.lat.toFixed(4)}&lon=${near.lng.toFixed(4)}${code ? '&bbox=99.5,0.8,119.5,7.5' : ''}&q=${encodeURIComponent(q)}`, { signal: AbortSignal.timeout(6000) });
       if (r.ok) found = ((await r.json()).features || []).map((f) => {
         const p = f.properties;
         return { name: p.name, number: p.housenumber, street: p.street, town: p.city || p.town || p.village, postcode: p.postcode, country: p.country,
@@ -1804,6 +1809,15 @@ const search = debounce(async () => {
   const pray = state.aiming ? [] : [...prayerSpots(q, near), ...myPray].filter((x) => state.filter[x.kind]).sort((x, y) => d2(x) - d2(y)).slice(0, 4);
   if (pray.length) kids.push(h('h3', null, 'Places to pray'), ...pray.map((x) => result(h('span', { 'aria-hidden': 'true', icon: prayIcon(x) === MAT ? MAT : undefined }, x.kind === 'mosque' ? '🕌' : null), x.name, x.address || `${x.kind === 'mosque' ? 'Masjid' : 'Surau'} · ${x.where || 'Malaysia'}`, () => openPrayer(x))));
   if (places.length) kids.push(h('h3', null, 'Halal spots'), ...places.map((p) => result(h('span', null, iconOf(p)), p.name, [spotOf(p)?.name, levelName(p.level), p.address].filter(Boolean).join(' · '), () => { resetSearch(); go(p.id); })));
+  // A postcode: offer the 2 km circle around it, first.
+  const pc = state.aiming ? null : postcodeIn(q);
+  const inCountry = (a) => (pc.country === 'sg' ? /Singapore/ : /Malaysia/).test(a.address);
+  const pcAt = pc && found.find((a) => a.address.includes(pc.code) && inCountry(a));
+  // A bare postcode: only addresses in that country (80000 is also a postcode in Vietnam, France and more).
+  if (pc && /^\d+$/.test(q.trim())) found.splice(0, found.length, ...found.filter(inCountry));
+  if (pcAt) kids.unshift(h('h3', null, 'Postcode'), result(h('span', { 'aria-hidden': 'true' }, '📍'), `Halal food within 2 km of ${pc.code}`,
+    pcAt.address.replace(new RegExp(`\\b${pc.code}\\b,? ?`), '').replace(/^,\s*|,\s*$/g, '') || (pc.country === 'sg' ? 'Singapore' : 'Malaysia'),
+    () => nearSpot({ lat: pcAt.lat, lng: pcAt.lng, label: pc.code })));
   if (found.length) kids.push(h('h3', null, 'Addresses'), ...found.map((a) => result(h('span', { icon: I.pin }), a.name, a.address, () => pickAddress(a))));
   if (!kids.length) kids.push(h('p', null, addr.status === 'rejected' ? 'Address search is not available right now.' : 'Nothing found. Try a street name or postal code.'));
   $('results').replaceChildren(...kids);
@@ -1816,11 +1830,28 @@ function pickAddress(a, zoom = 17) {
     aimAt(a);
   } else {
     state.mode = 'area';
+    state.spot = null;
     $('near').setAttribute('aria-pressed', 'false');
     map.setView([a.lat, a.lng], zoom);
     if (state.found) state.found.remove();
     state.found = L.circleMarker([a.lat, a.lng], { radius: 9, color: '#fff', weight: 3, fillColor: '#db2c49', fillOpacity: 1, interactive: false }).addTo(map);
   }
+}
+
+/** Halal spots within 2 km of a searched postcode: like Near me, but around that spot instead of the person. */
+function nearSpot(a) {
+  resetSearch();
+  state.spot = { lat: a.lat, lng: a.lng, label: a.label };
+  state.mode = 'near';
+  state.sort = 'near';
+  $('near').setAttribute('aria-pressed', 'false');
+  if (state.found) state.found.remove();
+  state.found = L.circleMarker([a.lat, a.lng], { radius: 9, color: '#fff', weight: 3, fillColor: '#db2c49', fillOpacity: 1, interactive: false }).addTo(map);
+  if (ring) ring.setLatLng(state.spot);
+  else ring = L.circle(state.spot, { radius: RADIUS, color: '#0b7f52', weight: 2, dashArray: '6 8', fillColor: '#0b7f52', fillOpacity: 0.05, interactive: false }).addTo(map);
+  map.fitBounds(ring.getBounds(), { paddingTopLeft: [10, 120], paddingBottomRight: [10, 90] });
+  load().then(() => { if (wide() || state.view === 'list') renderList(); });
+  prayerTimesSoon();
 }
 
 // ---------- filters, sheet, boot ----------

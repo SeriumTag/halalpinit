@@ -147,6 +147,16 @@ export function prayerSpots(q, near, list = PRAYER) {
   return hits.sort((a, b) => d(a) - d(b));
 }
 
+/**
+ * A postcode in the search words: 6 digits is Singapore ("529510", "Singapore 529510"), 5 digits is Malaysia ("81100 Johor Bahru").
+ * Longer runs of digits (phone numbers) and unit numbers ("#01-23") are not postcodes.
+ */
+export function postcodeIn(q) {
+  const m = String(q || '').match(/(?:^|[^\d#+-])(\d{5,6})(?![\d-])/) || String(q || '').match(/^(\d{5,6})$/);
+  if (!m) return null;
+  return { code: m[1], country: m[1].length === 6 ? 'sg' : 'my' };
+}
+
 /** Postal codes of the malls whose name contains the search words, e.g. "causeway" → ['738099']. */
 export function mallCodes(q) {
   return spotCodes(q).filter((x) => x.icon === '🛍️').map((x) => x.code);

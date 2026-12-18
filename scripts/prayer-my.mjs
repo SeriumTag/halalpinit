@@ -13,6 +13,17 @@ const STATES = {
   'MY-13': 'Sarawak', 'MY-14': 'Kuala Lumpur', 'MY-15': 'Labuan', 'MY-16': 'Putrajaya'
 };
 export const CELL = 0.5;
+
+/** [mall name as in malls-my.js, where the surau is]. Checked Dec 2026; malls do move them. */
+export const MALL_SURAU = [
+  ['AEON Mall Tebrau City', 'Two prayer rooms: Level 1 next to the Xixili shop, and Level 2 near the toilets by the TGV cinema. Bring your own telekung and prayer mat.'],
+  ['AEON Taman Universiti', 'Lower Ground floor. The ladies\' room has telekung, changed daily.'],
+  ['AEON Mall Bukit Indah', 'Level 1, next to the AEON management office: take the corridor between the shoe shops and keep going. Separate rooms for men and women, wudhu inside.'],
+  ['KSL City Mall', 'Basement level, near pillar B7.'],
+  ['The Mall, Mid Valley Southkey', 'Level 2, North Court, near the Popular bookstore.'],
+  ['Paradigm Mall Johor Bahru', 'Levels 1 and 3, near the lifts on the Jalan Skudai side.'],
+  ['Johor Bahru City Square', 'Level 6: go up from Level 5 past the cinema entrance and take the first door. Separate for men and women, wudhu inside.'],
+];
 export const cellOf = (lat, lng) => `${Math.floor(lat / CELL) * CELL}_${Math.floor(lng / CELL) * CELL}`;
 
 /** 'mosque' for a masjid, 'musollah' for a surau or prayer room, null for anything else (shrines, graves, unnamed). */
@@ -65,6 +76,15 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     }
     console.log(code, state, n);
     await new Promise((res) => setTimeout(res, 3000));
+  }
+  // Surau inside Johor Bahru malls, checked by hand (Dec 2026) from the malls' own pages and prayer-room listings;
+  // OpenStreetMap rarely maps them. Placed at the mall's position from malls-my.js. Directions in our own words.
+  const malls = readFileSync(join(root, 'public', 'malls-my.js'), 'utf8');
+  for (const [mall, how] of MALL_SURAU) {
+    const at = malls.indexOf(`[${JSON.stringify(mall)},`);
+    const m = at >= 0 && malls.slice(at).match(/^\["[^"]+","([^"]+)","([^"]+)",([\d.]+),([\d.]+)/);
+    if (!m) throw new Error(`mall not found: ${mall}`);
+    rows.push(['musollah', `Surau @ ${mall}`, `${mall}, ${m[1]}, ${m[2]}`, +m[3], +m[4], how]);
   }
   // Same name within ~30 m is one place (a building and its point are both mapped).
   const kept = [];

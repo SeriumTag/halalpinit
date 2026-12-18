@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { kindOf, cellOf } from '../scripts/prayer-my.mjs';
+import { kindOf, cellOf, MALL_SURAU } from '../scripts/prayer-my.mjs';
 import { zoneFor, nextPrayer } from '../public/prayer-time.js';
 
 const dir = new URL('../public/prayer-my/', import.meta.url);
@@ -58,4 +58,17 @@ test('JAKIM times give the next prayer and roll over to tomorrow', () => {
   assert.equal(n.time, rows.find((r) => r[0] === '2026-12-19')[1]);
   // A day JAKIM has not published: nothing, not a guess.
   assert.equal(nextPrayer(new Date('2030-01-01T00:00:00Z'), rows, false), null);
+});
+
+test('every hand-checked Johor Bahru mall surau is on the map, in its square, with directions', () => {
+  const rows = [...json('1_103.5.json'), ...json('1.5_103.5.json')].filter((r) => r[5]);
+  assert.equal(rows.length, MALL_SURAU.length);
+  for (const [mall, how] of MALL_SURAU) {
+    const r = rows.find((x) => x[1] === `Surau @ ${mall}`);
+    assert.ok(r, mall);
+    assert.equal(r[0], 'musollah');
+    assert.equal(r[5], how);
+    assert.equal(cellOf(r[3], r[4]), r[3] < 1.5 ? '1_103.5' : '1.5_103.5');
+  }
+  assert.ok(json('index.json').some((r) => r[1] === 'Surau @ KSL City Mall'));
 });
