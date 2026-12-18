@@ -36,10 +36,10 @@ export function h(tag, props, ...kids) {
   return el;
 }
 
-export function toast(msg) {
+export function toast(msg, ms = 3600) {
   const t = h('div', { class: 'toast' }, msg);
   $('toasts').append(t);
-  setTimeout(() => t.remove(), 3600);
+  setTimeout(() => t.remove(), ms);
 }
 export const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
 export const store = {

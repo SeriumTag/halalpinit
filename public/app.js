@@ -453,9 +453,18 @@ function updateCount() {
 /** "Halal near me": find the user, ring 2 km around them, and list what is inside. */
 function nearMe({ quiet = false } = {}) {
   return new Promise((resolve) => {
-    const failed = () => {
+    // Why it failed, in words people can act on: blocked (code 1), or the device could not tell (2, 3).
+    const failed = (err) => {
       $('near').classList.remove('busy');
-      if (!quiet) toast('Turn on location to see halal food near you.');
+      const phone = /Android|iPhone|iPad/.test(navigator.userAgent);
+      if (!quiet) {
+        toast(!navigator.geolocation ? 'This browser cannot share your location. Search a place or postcode instead.'
+          : err?.code === 1
+            ? (phone ? 'Location is off for HalalPinIt. Allow it in your phone settings, then tap Near me again.'
+              : 'Location is blocked for this site. Click the 🔒 left of the web address, allow Location, then tap Near me again.')
+            : (phone ? "Couldn't find you. Turn on Location on your phone, or search a place or postcode instead."
+              : "Couldn't find you. Check that location is on in your computer's settings, or search a place or postcode instead."), 8000);
+      }
       state.mode = 'area';
       $('near').setAttribute('aria-pressed', 'false');
       load();
@@ -463,7 +472,7 @@ function nearMe({ quiet = false } = {}) {
     };
     if (!navigator.geolocation) return failed();
     $('near').classList.add('busy');
-    navigator.geolocation.getCurrentPosition((pos) => {
+    const found = (pos) => {
       $('near').classList.remove('busy');
       state.here = L.latLng(pos.coords.latitude, pos.coords.longitude);
       state.spot = null;
@@ -481,7 +490,13 @@ function nearMe({ quiet = false } = {}) {
       const loaded = load();
       if (!quiet && !state.aiming && !store.get('moodOff')) loaded.then(askMood);
       resolve(state.here);
-    }, failed, { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 });
+    };
+    // First a precise fix (GPS on phones). If that times out or the device cannot tell (a computer without GPS),
+    // try once more with a rough, faster one from Wi-Fi. Blocked stays blocked: no second ask.
+    navigator.geolocation.getCurrentPosition(found, (err) => {
+      if (err?.code === 1) return failed(err);
+      navigator.geolocation.getCurrentPosition(found, failed, { enableHighAccuracy: false, timeout: 15000, maximumAge: 300000 });
+    }, { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 });
   });
 }
 
