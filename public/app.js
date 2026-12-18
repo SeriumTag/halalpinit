@@ -516,7 +516,13 @@ async function showPicks(where) {
   try { info = await rpc('pick_info', { ids: top.map((x) => x.p.id) }); } catch { /* the picks still work without the extras */ }
   for (const x of top) x.s = pickScore(x.p, info[x.p.id] || {}, metres(x.p)) ?? -Infinity;
   top.sort((a, b) => b.s - a.s);
-  state.picks = { where, info, shown: 3, list: [...top, ...ranked.slice(30)].map((x) => x.p), all: state.places.length };
+  // Real choices: a second branch with the same name waits behind every other place.
+  const seen = new Set();
+  const all = [...top, ...ranked.slice(30)].map((x) => x.p);
+  const first = [];
+  const again = [];
+  for (const p of all) { const k = p.name.trim().toLowerCase(); (seen.has(k) ? again : first).push(p); seen.add(k); }
+  state.picks = { where, info, shown: 3, list: [...first, ...again], all: state.places.length };
   renderPicks();
   snap('half');
 }
