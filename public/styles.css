@@ -177,19 +177,52 @@ svg { display: block; }
 .empty b { display: block; color: var(--ink); font-size: 18px; font-weight: 900; }
 
 /* place */
-.place { display: grid; gap: 18px; }
-.where { display: flex; gap: 14px; align-items: center; padding: 14px; border-radius: var(--r); background: var(--mist); }
-.lvl { flex: none; min-width: 66px; padding: 8px 10px; border-radius: 14px; background: #fff; text-align: center; font-size: 13px; color: var(--muted); line-height: 1.15; }
-.lvl b { display: block; font-size: 24px; font-weight: 900; color: var(--ink); line-height: 1.1; }
-.where p { min-width: 0; overflow-wrap: anywhere; line-height: 1.35; }
-.where small { display: block; font-size: 14.5px; color: var(--muted); }
-.where .mall { display: block; font-weight: 800; color: var(--leaf); margin-bottom: 2px; }
+.place { display: grid; gap: 14px; }
+/* The neat card: halal line, address, Go there, 4 labelled buttons, then small rows split by thin lines. */
+.halal-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.halal-row .muis-check { margin: 0; }
+.halal-row .muis-check .muted { display: none; }
+.halal-row .btn.muis { min-height: 32px; padding: 0 12px; font-size: 14px; background: none; text-decoration: underline; text-underline-offset: 3px; }
+.where { display: grid; gap: 2px; padding: 0; background: none; }
+.where p { min-width: 0; overflow-wrap: anywhere; line-height: 1.35; margin: 0; }
+.where-top { display: flex; align-items: center; gap: 8px; }
+.lvl { flex: none; padding: 2px 9px; border-radius: 9px; background: var(--ink); color: #fff; font-size: 14px; font-weight: 900; line-height: 1.5; }
+.lvl-word { font-weight: 800; color: var(--muted); font-size: 15px; }
+.where .mall { font-weight: 800; color: var(--leaf); }
+.where .addr { color: var(--ink); font-size: 15.5px; }
+.btn.go { min-height: 52px; }
+.acts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.act { position: relative; display: grid; justify-items: center; align-content: center; gap: 3px; min-height: 64px; padding: 8px 4px; border-radius: 16px; background: var(--mist); font-size: 13.5px; font-weight: 800; color: var(--ink); }
+.act:active { scale: .96; }
+.act .ico { display: grid; place-items: center; height: 24px; font-size: 21px; line-height: 1; }
+.act .ico svg { width: 22px; height: 22px; }
+.act.fav .ico { color: var(--melon); }
+.act.fav[aria-pressed=true] { background: var(--melon-soft); }
+.act[aria-expanded=true] { background: var(--leaf-soft); }
+.act .count { position: absolute; top: 4px; right: 6px; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; background: var(--leaf); color: #fff; font-size: 12px; line-height: 20px; text-align: center; }
+.act.flag .count { background: var(--melon); }
+.photo-row, .worth-row { display: grid; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
+.photo-row:has(.photos[hidden]) { display: none; }
+.photo-row > .label, .worth-row > .label { margin: 0; text-align: left; font-weight: 800; font-size: 14.5px; color: var(--muted); }
+.place .photos { flex: 1; display: flex; gap: 8px; margin: 0; }
+.place .photo-tile { width: 64px; height: 64px; flex: none; border-radius: 12px; }
+.place .photo-tile.add span { font-size: 20px; }
+.place .photo-tile.add small { font-size: 11px; }
+.place .photo-badge { left: 4px; bottom: 4px; padding: 1px 5px; font-size: 10.5px; }
+.worth-row .worths { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0; }
+.worth-row .worth { justify-content: center; padding: 0 8px; }
+.kind-slot:not(:empty) { padding-top: 12px; border-top: 1px solid var(--line); }
+.kind-ask { display: flex; align-items: center; gap: 6px; }
+.kind-open { flex: 1; text-align: left; font-size: 15px; color: var(--ink); padding: 6px 0; min-height: 44px; }
+.kind-open b { color: var(--leaf); white-space: nowrap; }
+.kind-said { margin: 0; }
 .note { padding-left: 14px; border-left: 4px solid var(--mango); overflow-wrap: anywhere; }
 .closed { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 12px 0; border-top: 1px solid var(--line); }
 .closed p { font-size: 15px; color: var(--muted); }
 .mini { min-height: 42px; padding: 0 14px; border-radius: 21px; background: var(--mist); font-size: 15px; font-weight: 800; }
 .mini[aria-pressed=true] { background: var(--ink); color: #fff; }
-.by { font-size: 14px; color: var(--muted); display: flex; justify-content: space-between; align-items: center; gap: 10px; min-height: 44px; }
+.by { font-size: 13.5px; color: var(--muted); display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 10px; min-height: 44px; padding-top: 10px; border-top: 1px solid var(--line); }
+.by .link { font-size: 13.5px; }
 
 /* forms */
 .form { display: grid; gap: 22px; }
@@ -276,10 +309,10 @@ dialog .x { position: absolute; top: 12px; right: 12px; }
 .h2 + .muted { margin: 2px 0 10px; }
 .muted { color: var(--muted); font-size: 15px; }
 .small { font-size: 14px; }
-.worths { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
-.worth { display: grid; justify-items: center; gap: 2px; min-height: 92px; padding: 10px; border-radius: var(--r); border: 2px solid var(--line); font-weight: 800; }
-.worth .big { font-size: 26px; line-height: 1.1; }
-.worth b { font-size: 18px; }
+.worths { display: flex; flex-wrap: wrap; gap: 8px; }
+.worth { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 12px; border-radius: 20px; border: 2px solid var(--line); font-size: 14px; font-weight: 800; white-space: nowrap; }
+.worth b { min-width: 14px; font-size: 14px; color: var(--muted); }
+.worth[aria-pressed=true] b { color: #075b3a; }
 .worth[aria-pressed=true] { border-color: var(--leaf); background: var(--leaf-soft); }
 .claim { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 60px; padding: 10px 14px; margin-top: 8px; border-radius: 16px; border: 2px solid var(--line); text-align: left; }
 .claim .tick { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; border: 2px solid var(--line); color: transparent; }
@@ -555,3 +588,6 @@ form.local { margin-top: 18px; padding-top: 16px; border-top: 1px dashed var(--l
 .moment-example summary { cursor: pointer; font-weight: 800; }
 .moment-example p { margin: 6px 0 2px; font-style: italic; }
 .moment-example small { color: var(--muted); }
+.confirm-row { padding-top: 12px; border-top: 1px solid var(--line); }
+.confirm-row .h2 { margin: 0; font-size: 14.5px; color: var(--muted); }
+.confirm-row .claim { min-height: 52px; }

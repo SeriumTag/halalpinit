@@ -659,7 +659,7 @@ function act(p, fn) {
  * and stays open while it is being used (the card re-renders after each action).
  * Returns [button, panel]. Which panels are open is kept in state.openPanels for the current place.
  */
-function hiddenPanel(p, key, { id, title, btnClass, btnLabel, icon, iconText, n = 0, body }) {
+function hiddenPanel(p, key, { id, title, btnClass, btnLabel, word, icon, iconText, n = 0, body }) {
   const isOpen = () => state.openPanels.has(key);
   let panel;
   const set = (open, scroll) => {
@@ -668,9 +668,10 @@ function hiddenPanel(p, key, { id, title, btnClass, btnLabel, icon, iconText, n 
     btn.setAttribute('aria-expanded', String(open));
     if (open && scroll) panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
-  const btn = h('button', { class: `btn soft ${btnClass}`, type: 'button', 'aria-controls': id, 'aria-expanded': String(isOpen()),
-    'aria-label': btnLabel, icon, onclick: () => set(!isOpen(), true) },
-  iconText && h('span', { 'aria-hidden': 'true' }, iconText), n > 0 && h('b', { class: 'count', 'aria-hidden': 'true' }, String(n)));
+  const btn = h('button', { class: `act ${btnClass}`, type: 'button', 'aria-controls': id, 'aria-expanded': String(isOpen()),
+    'aria-label': btnLabel, onclick: () => set(!isOpen(), true) },
+  h('span', { class: 'ico', icon, 'aria-hidden': 'true' }, iconText), h('span', { class: 'w', 'aria-hidden': 'true' }, word),
+  n > 0 && h('b', { class: 'count', 'aria-hidden': 'true' }, String(n)));
   panel = h('section', { class: `panel ${key}`, id, hidden: !isOpen() },
     h('div', { class: 'panel-head' }, h('h2', { class: 'h2' }, title),
       h('button', { class: 'icon-btn', type: 'button', 'aria-label': `Close ${title.toLowerCase()}`, icon: I.x, onclick: () => set(false) })),
@@ -688,8 +689,8 @@ function renderPlace(p, posts, flags = []) {
   const claim = account.profile?.claims?.find((c) => c.placeId === p.id);
 
   const worthBtn = (level, label, n) => h('button', { class: 'worth', type: 'button', 'aria-pressed': String(p.myWorth === level),
-    onclick: () => act(p, () => rpc('set_worth', { place_id: p.id, level: p.myWorth === level ? 0 : level })) },
-  h('span', { class: 'big', 'aria-hidden': 'true' }, level === 2 ? '👍👍' : '👍'), h('span', null, label), h('b', null, String(n)));
+    'aria-label': `${label}: ${n}`, onclick: () => act(p, () => rpc('set_worth', { place_id: p.id, level: p.myWorth === level ? 0 : level })) },
+  h('span', { 'aria-hidden': 'true' }, level === 2 ? '👍👍' : '👍'), h('span', null, label), h('b', null, String(n)));
 
   // Badges still waiting for confirmations.
   const pending = [];
@@ -703,7 +704,7 @@ function renderPlace(p, posts, flags = []) {
   const blogs = posts.filter((x) => x.kind !== 'moment');
   const shown = moments.length + (mineHere ? 1 : 0);
   const [blogBtnEl, blogBox] = hiddenPanel(p, 'blog', {
-    id: 'blog-box', title: 'Food Moments', btnClass: 'blog', icon: I.pen, n: shown,
+    id: 'blog-box', title: 'Food Moments', btnClass: 'blog', word: 'Moments', icon: I.pen, n: shown,
     btnLabel: shown ? `Food Moments (${shown})` : 'Food Moments',
     body: [
       mineHere && h('div', { class: 'moment-mine' }, h('p', { class: `review ${mineHere.review || 'live'}` }, mineHere.review === 'live' ? 'Yours' : `Yours · ${MOMENT_STATUS[mineHere.review]}`), momentCard(mineHere)),
@@ -712,9 +713,12 @@ function renderPlace(p, posts, flags = []) {
       blogger?.status !== 'rejected' && h('button', { class: 'btn soft wide', type: 'button', icon: I.pen, onclick: () => shareMoment(p) }, mineHere ? 'Edit your Food Moment' : 'Share a Food Moment'),
       blogs.length > 0 && [h('p', { class: 'label', style: { 'margin-top': '16px' } }, 'Older blog posts'), blogs.map((x) => momentCard(x))]] });
   const [flagBtnEl, changes] = hiddenPanel(p, 'changes', {
-    id: 'flag-box', title: 'Flag a problem', btnClass: 'flag', iconText: '⚑', n: flags.length,
-    btnLabel: flags.length ? `Flag a problem (${count(flags.length, 'flag')} to check)` : 'Flag a problem',
+    id: 'flag-box', title: 'More', btnClass: 'flag', word: 'More', iconText: '⋯', n: flags.length,
+    btnLabel: flags.length ? `More: flag a problem (${count(flags.length, 'flag')} to check)` : 'More: flag a problem, another map app',
     body: [
+    h('button', { class: 'claim flag-opt map-opt', type: 'button', onclick: () => pickNav(p) },
+      h('span', { class: 'tick', 'aria-hidden': 'true' }, '🗺️'), h('span', { class: 'mid' }, h('b', null, 'Open in a different map app'), h('small', null, 'Google Maps, Waze…'))),
+    h('h3', { class: 'label' }, 'Flag a problem'),
     flags.length > 0 && h('div', { class: 'to-check' }, h('p', { class: 'label' }, 'Flags to check'),
       h('p', { class: 'muted' }, 'Compare the old details with the new ones. Only answer what you know.'),
       flags.map((f) => flagCard(p, f))),
@@ -742,38 +746,48 @@ function renderPlace(p, posts, flags = []) {
       ? h('p', { class: 'muted' }, 'Your owner claim is being checked.')
       : h('button', { class: 'link', type: 'button', onclick: () => needLogin(() => claimForm(p)) }, 'I own this place'));
 
+  // The unit only when the address does not already say it.
+  const squash = (t) => String(t || '').toLowerCase().replace(/[\s#]/g, '');
+  const unit = p.unit && !squash(p.address).includes(squash(p.unit)) ? ` · Unit ${p.unit}` : '';
+  const away = centre() ? ` · ${far(metres(p))} away` : '';
+  const sureBadge = badgeText(p).some((b) => b.sure);
   const scroll = h('div', { class: 'scroll' }, h('div', { class: 'place' },
-    tags(p),
-    muisCheck(p),
-    p.ownerConfirmed && h('p', { class: 'muted' }, 'The owner confirmed this.'),
+    h('div', { class: 'halal-row' }, tags(p),
+      p.ownerConfirmed && !sureBadge && h('small', { class: 'muted' }, '✓ Owner confirmed'),
+      muisCheck(p)),
     h('div', { class: 'where' },
-      h('div', { class: 'lvl' }, p.level < 0 ? 'Basement' : p.level === 0 ? 'Ground' : 'Level', h('b', null, levelShort(p.level))),
-      h('p', null, spotOf(p) && h('button', { class: 'mall tap', type: 'button', title: 'What kind of place is this?', onclick: () => openKind(p) }, `${spotOf(p).icon} ${spotOf(p).name}`), p.address, p.unit && h('small', null, `Unit ${p.unit}`), centre() && h('small', null, `${far(metres(p))} from ${fromWhere()}`))),
-    photoStrip({ place_id: p.id }),
-    h('div', { class: 'row actions' },
-      h('button', { class: 'btn primary grow', type: 'button', icon: I.go, onclick: () => goThere(p) }, 'Go there'),
-      h('button', { class: 'btn soft fav', type: 'button', 'aria-pressed': String(!!p.myFavourite),
-        'aria-label': p.myFavourite ? 'Remove from favourites' : 'Add to favourites',
+      h('p', { class: 'where-top' },
+        h('span', { class: 'lvl', title: levelName(p.level) }, p.level > 0 ? `L${p.level}` : levelShort(p.level)),
+        spotOf(p)
+          ? h('button', { class: 'mall tap', type: 'button', title: 'What kind of place is this?', onclick: () => openKind(p) }, `${spotOf(p).icon} ${spotOf(p).name}`)
+          : h('span', { class: 'lvl-word' }, p.level === 0 ? 'Ground floor' : levelName(p.level))),
+      h('p', { class: 'addr' }, p.address, unit, away)),
+    p.note && h('p', { class: 'note' }, p.note),
+    h('button', { class: 'btn primary wide go', type: 'button', icon: I.go, onclick: () => goThere(p) }, 'Go there'),
+    h('div', { class: 'acts' },
+      h('button', { class: 'act fav', type: 'button', 'aria-pressed': String(!!p.myFavourite),
+        'aria-label': p.myFavourite ? 'Saved. Remove from favourites' : 'Save to favourites',
         onclick: () => act(p, async () => {
           const fresh = await rpc('set_favourite', { place_id: p.id, favourite: !p.myFavourite });
-          toast(fresh.myFavourite ? 'Added to your favourites.' : 'Removed from your favourites.');
+          toast(fresh.myFavourite ? 'Saved to your favourites.' : 'Removed from your favourites.');
           return fresh;
-        }) }, h('span', { 'aria-hidden': 'true' }, p.myFavourite ? '♥' : '♡')),
+        }) }, h('span', { class: 'ico', 'aria-hidden': 'true' }, p.myFavourite ? '♥' : '♡'), h('span', { class: 'w', 'aria-hidden': 'true' }, p.myFavourite ? 'Saved' : 'Save')),
+      h('button', { class: 'act share', type: 'button', 'aria-label': 'Share', onclick: () => share(p) },
+        h('span', { class: 'ico', icon: I.share, 'aria-hidden': 'true' }), h('span', { class: 'w', 'aria-hidden': 'true' }, 'Share')),
       blogBtnEl,
-      flagBtnEl,
-      h('button', { class: 'btn soft share', type: 'button', icon: I.share, 'aria-label': 'Share', onclick: () => share(p) }, h('span', { class: 'lbl' }, 'Share'))),
-    store.get('navApp') && h('button', { class: 'link small', type: 'button', onclick: () => pickNav(p) }, 'Use a different map app'),
-    p.note && h('p', { class: 'note' }, p.note),
-    h('section', null, h('h2', { class: 'h2' }, 'Worth it?'),
+      flagBtnEl),
+    h('div', { class: 'photo-row' }, h('span', { class: 'label' }, 'Photos'), photoStrip({ place_id: p.id }, 'Add')),
+    h('div', { class: 'worth-row' }, h('span', { class: 'label' }, 'Worth it?'),
       h('div', { class: 'worths' }, worthBtn(1, "I'd come back", p.worth.one), worthBtn(2, 'Must try', p.worth.two))),
     kindSection(p),
-    pending.length > 0 && h('section', null, h('h2', { class: 'h2' }, 'Can you confirm?'),
+    pending.length > 0 && h('section', { class: 'confirm-row' }, h('h2', { class: 'h2' }, 'Can you confirm?'),
       h('p', { class: 'muted' }, 'Only confirm what you know.'), pending),
     blogBox,
     changes,
     h('div', { class: 'by' },
       h('span', null, `${p.muis && !p.by ? 'From the MUIS halal list' : `Pinned by ${p.by || 'someone'}`}, ${new Date(p.createdAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}`),
-      owner),
+      !p.isOwner && owner),
+    p.isOwner && owner,
     p.mine && p.status !== 'confirmed' && h('button', { class: 'link danger', type: 'button', onclick: () => removePin(p) }, 'Delete my pin')));
   // The one line saying what kind of place it is: the top 3 (the community's, or what we know), else its type.
   // Tapping it opens "What kind of place is this?".
@@ -798,7 +812,21 @@ function openKind(p) {
   slot.replaceChildren(kindBox(p));
   slot.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
-const kindSection = (p) => h('div', { class: 'kind-slot' }, !Array.isArray(p.myKinds) && kindSkipped(p.id) ? null : kindBox(p));
+const kindSection = (p) => {
+  const slot = h('div', { class: 'kind-slot' });
+  if (Array.isArray(p.myKinds)) slot.append(kindBox(p));
+  else if (!kindSkipped(p.id)) {
+    slot.append(h('div', { class: 'kind-ask' },
+      h('button', { class: 'kind-open', type: 'button', onclick: () => openKind(p) },
+        h('span', { 'aria-hidden': 'true' }, '💬 '), 'Help others: what kind of place is this?', h('b', null, ' Answer ›')),
+      h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Not now', icon: I.x, onclick: () => {
+        setKindSkip(p.id, true);
+        slot.replaceChildren();
+        toast('Okay. Tap the label under the name if you want to answer later.');
+      } })));
+  }
+  return slot;
+};
 
 /** "What kind of place is this?" on the place card: the question until they answer (once), then what they said.
  *  What the place already tells us (its mall, its type) starts ticked. */
@@ -806,8 +834,7 @@ function kindBox(p) {
   const totals = kindTotals(p.kinds).slice(0, 3);
   const sofar = totals.length > 0 && h('p', { class: 'muted small' }, (p.myKinds ? '' : 'So far: ') + totals.map(([k, n]) => `${kindLabel(k)} ${n}`).join(' · '));
   if (Array.isArray(p.myKinds)) {
-    return h('section', { class: 'kind-box' }, h('h2', { class: 'h2' }, 'What kind of place is this?'),
-      h('p', null, 'You said: ', h('b', null, p.myKinds.map(kindLabel).join(', '))), sofar);
+    return h('p', { class: 'kind-said muted small' }, 'Kind of place, you said: ', h('b', null, p.myKinds.map(kindLabel).join(', ')));
   }
   const notNow = h('button', { class: 'link small not-now', type: 'button', onclick: () => {
     setKindSkip(p.id, true);
