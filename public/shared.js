@@ -419,3 +419,41 @@ export function plainPost(body) {
     .replace(/\*{1,2}([^*\n]+)\*{1,2}/g, '$1')
     .replace(/\s+/g, ' ').trim();
 }
+
+/**
+ * Which phone or computer and browser this is, for the "turn on location" steps.
+ * ua: navigator.userAgent; brave: whether navigator.brave exists; touch: navigator.maxTouchPoints
+ * (an iPad says "Macintosh" but has touch).
+ */
+export function deviceKind(ua = '', brave = false, touch = 0) {
+  const ios = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && touch > 1);
+  if (ios) return brave ? 'ios-brave' : /CriOS/.test(ua) ? 'ios-chrome' : /FxiOS/.test(ua) ? 'ios-firefox' : /EdgiOS/.test(ua) ? 'ios-edge' : 'ios-safari';
+  if (/Android/.test(ua)) return brave ? 'android-brave' : /SamsungBrowser/.test(ua) ? 'android-samsung' : 'android-chrome';
+  if (/Windows/.test(ua)) return 'windows';
+  if (/Macintosh/.test(ua)) return 'mac';
+  return 'other';
+}
+
+/** Short steps to turn location on, for each deviceKind(). Kept plain: people follow them on a small screen. */
+const IOS_ON = 'Open the Settings app → Privacy & Security → Location Services, and turn it on.';
+const iosApp = (app) => [IOS_ON, `In the same list, tap ${app} → choose "While Using the App" and turn on Precise Location.`,
+  `Come back to ${app}, reload this page and tap Try again. When asked, tap Allow.`];
+const ANDROID_ON = 'Swipe down from the top of the screen and turn on Location.';
+const androidApp = (app) => [ANDROID_ON, `In ${app}, tap the icon left of the web address → Permissions → Location → Allow.`, 'Tap Try again. When asked, tap Allow.'];
+export const LOC_HELP = {
+  'ios-safari': [IOS_ON, 'In the same list, tap Safari Websites → choose "While Using the App".',
+    'Back in Safari, tap aA left of the web address → Website Settings → Location → Allow.', 'Tap Try again.'],
+  'ios-brave': [...iosApp('Brave'), 'Still blocked? Close this tab and open halalpinit.com in a new tab.'],
+  'ios-chrome': iosApp('Chrome'),
+  'ios-firefox': iosApp('Firefox'),
+  'ios-edge': iosApp('Edge'),
+  'android-chrome': androidApp('Chrome'),
+  'android-samsung': androidApp('Samsung Internet'),
+  'android-brave': androidApp('Brave'),
+  windows: ['Press the Windows key, type "Location privacy settings" and open it.',
+    'Turn on Location, "Let apps access your location" and "Let desktop apps access your location".',
+    'In your browser, click the 🔒 left of the web address → Location → Allow.', 'Tap Try again.'],
+  mac: ['Apple menu → System Settings → Privacy & Security → Location Services: turn it on, and turn it on for your browser.',
+    'In your browser, click the 🔒 or ⓘ left of the web address → Location → Allow.', 'Tap Try again.'],
+  other: ["Turn on location in your device's settings.", 'Allow location for halalpinit.com in your browser (often under the 🔒 left of the web address).', 'Tap Try again.']
+};

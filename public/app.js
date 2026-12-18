@@ -1,6 +1,6 @@
 /* global L, maplibregl */
 import { cfg, $, I, h, toast, debounce, store, rpc, account, onAccount, startAccount, refreshAccount, logout, needLogin, openAuth } from './core.js';
-import { PLACE_KINDS, PLACE_KIND_MAX, kindOf, kindLabel, kindTotals, knownKinds, kindShown, kindsShown, kindText, TYPES, CERT_BODIES, levelName, navLinks, badgeText, spotOf, spotCodes, townsFor, MUIS_URL, inSingapore, addressTries, formatPost, PRAYER, prayerSpots, postcodeIn, foodTerms } from './shared.js';
+import { PLACE_KINDS, PLACE_KIND_MAX, kindOf, kindLabel, kindTotals, knownKinds, kindShown, kindsShown, kindText, TYPES, CERT_BODIES, levelName, navLinks, badgeText, spotOf, spotCodes, townsFor, MUIS_URL, inSingapore, addressTries, formatPost, PRAYER, prayerSpots, postcodeIn, foodTerms, deviceKind, LOC_HELP } from './shared.js';
 
 const RADIUS = 2000;
 const state = {
@@ -448,6 +448,7 @@ function updateCount() {
     ? (n ? `${n >= 500 ? '500+' : n} halal ${n === 1 ? 'spot' : 'spots'} within 2 km${state.spot ? ` of ${state.spot.label}` : ''}` : `No spots within 2 km${state.spot ? ` of ${state.spot.label}` : ''} yet`)
     : n >= 500 ? '500+ halal spots here, zoom in to see more' : `${n} halal ${n === 1 ? 'spot' : 'spots'} here`;
   $('count').hidden = state.aiming;
+  paintLoc();
 }
 
 /** "Halal near me": find the user, ring 2 km around them, and list what is inside. */
@@ -456,8 +457,9 @@ function nearMe({ quiet = false } = {}) {
     // Why it failed, in words people can act on: blocked (code 1), or the device could not tell (2, 3).
     const failed = (err) => {
       $('near').classList.remove('busy');
+      state.locOff = true;
       const phone = /Android|iPhone|iPad/.test(navigator.userAgent);
-      if (!quiet) {
+      if (!quiet && !locCard('help')) {
         toast(!navigator.geolocation ? 'This browser cannot share your location. Search a place or postcode instead.'
           : err?.code === 1
             ? (phone ? 'Location is off for HalalPinIt. Allow it in your phone settings, then tap Near me again.'
@@ -474,6 +476,8 @@ function nearMe({ quiet = false } = {}) {
     $('near').classList.add('busy');
     const found = (pos) => {
       $('near').classList.remove('busy');
+      state.locOff = false;
+      if ($('loc')?.open) $('loc').close();
       state.here = L.latLng(pos.coords.latitude, pos.coords.longitude);
       state.spot = null;
       state.match = null;
@@ -498,6 +502,59 @@ function nearMe({ quiet = false } = {}) {
       navigator.geolocation.getCurrentPosition(found, failed, { enableHighAccuracy: false, timeout: 15000, maximumAge: 300000 });
     }, { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 });
   });
+}
+
+// ---------- location card ----------
+/** What the browser says about location for this site: 'granted', 'prompt', 'denied', or 'unknown' when it cannot tell. */
+async function locState() {
+  try { return (await navigator.permissions.query({ name: 'geolocation' })).state; } catch { return 'unknown'; }
+}
+/** The small "📍 Location off" pill above the count, and a dot on Near me, while we cannot see where they are. */
+function paintLoc() {
+  const off = !!state.locOff && !state.here;
+  $('near')?.classList.toggle('off', off);
+  const hint = $('loc-hint');
+  if (hint) hint.hidden = !off || !!state.spot || state.aiming;
+}
+/**
+ * mode 'ask': before the browser's own question, say why (first visit).
+ * mode 'help': location is off; carry on with a place typed or the middle of the map, or see how to turn it on.
+ * Returns false when the card cannot open (then the caller shows a message instead).
+ */
+function locCard(mode) {
+  const dlg = $('loc');
+  if (!dlg || typeof dlg.showModal !== 'function') return false;
+  const close = () => dlg.close();
+  const search = h('button', { class: 'app', type: 'button', onclick: () => { close(); $('q').focus(); } },
+    h('span', { 'aria-hidden': 'true' }, '🔍'), h('b', null, 'Type an area, MRT or postcode'), h('small', null, 'See halal food within 2 km of it'));
+  const middle = h('button', { class: 'app', type: 'button', onclick: () => {
+    close();
+    const c = map.getCenter();
+    nearSpot({ lat: c.lat, lng: c.lng, label: 'the middle of the map' });
+  } }, h('span', { 'aria-hidden': 'true' }, '🗺️'), h('b', null, 'Use the middle of the map'), h('small', null, 'Move the map later and tap this again'));
+  const tryAgain = () => { close(); nearMe(); };
+  if (mode === 'ask') {
+    dlg.replaceChildren(
+      h('button', { class: 'icon-btn x', type: 'button', 'aria-label': 'Close', icon: I.x, onclick: close }),
+      h('div', { class: 'loc-big', 'aria-hidden': 'true' }, '📍'),
+      h('h2', { id: 'loc-title' }, 'Find halal food near you'),
+      h('p', { class: 'muted' }, 'HalalPinIt uses your location only to show places within 2 km of you. It is not saved.'),
+      h('button', { class: 'btn primary wide', type: 'button', onclick: tryAgain }, 'Use my location'),
+      h('p', { class: 'muted small loc-next' }, 'Your phone will ask next: tap ', h('b', null, 'Allow'), '.'),
+      h('button', { class: 'btn soft wide', type: 'button', onclick: () => { close(); $('q').focus(); } }, 'Search an area or postcode instead'));
+  } else {
+    const steps = LOC_HELP[deviceKind(navigator.userAgent, !!navigator.brave, navigator.maxTouchPoints || 0)] || LOC_HELP.other;
+    dlg.replaceChildren(
+      h('button', { class: 'icon-btn x', type: 'button', 'aria-label': 'Close', icon: I.x, onclick: close }),
+      h('h2', { id: 'loc-title' }, "We can't see your location"),
+      h('p', { class: 'muted' }, "That's okay. Pick a place and we'll show halal food within 2 km of it."),
+      h('div', { class: 'apps' }, search, middle),
+      h('details', { class: 'loc-how' }, h('summary', null, 'Turn on location'),
+        h('ol', null, steps.map((t) => h('li', null, t))),
+        h('button', { class: 'btn primary wide', type: 'button', onclick: tryAgain }, 'Try again')));
+  }
+  if (!dlg.open) dlg.showModal();
+  return true;
 }
 
 // ---------- list ----------
@@ -2175,7 +2232,11 @@ function fitFavourites() {
 function buildDock() {
   const btn = (id, label, icon, fn, cls = '') => h('button', { id, class: `dock-btn ${cls}`, type: 'button', onclick: fn }, h('span', { icon }), h('small', null, label));
   $('dock').append(
-    btn('near', 'Near me', I.near, () => { if (state.aiming) return; closeResults(); nearMe(); }),
+    btn('near', 'Near me', I.near, async () => {
+      if (state.aiming) return;
+      closeResults();
+      if (await locState() === 'denied') { state.locOff = true; paintLoc(); locCard('help'); } else nearMe();
+    }),
     btn('list-btn', 'List', I.list, () => { if (state.aiming) stopAim(); leaveHash(); renderList(); }),
     btn('pin-btn', 'Pin it', I.pin, () => { if (!state.aiming && state.view !== 'form') startPin(); }, 'big'),
     btn('posts-btn', 'Moments', I.pen, postsView),
@@ -2267,9 +2328,13 @@ async function boot() {
   addEventListener('hashchange', route);
 
   if (wide()) renderList();
-  // Ask for the location straight away: the map opens on "halal near me".
-  await nearMe({ quiet: true });
-  if (!state.here) toast('Allow location to see halal food within 2 km of you.');
+  $('loc-hint').onclick = () => locCard('help');
+  // Where they are: allowed already, the map opens on "halal near me". Never asked, a card says why before
+  // the phone asks (once). Blocked, a small "Location off" pill offers a place instead.
+  const loc = await locState();
+  if (loc === 'denied') { state.locOff = true; load(); }
+  else if (loc !== 'granted' && !store.get('locAsked')) { store.set('locAsked', true); load(); locCard('ask'); }
+  else await nearMe({ quiet: true });
   if (!deleteRoute() && !reportRoute() && hashId()) openPlace(hashId());
 }
 boot();
