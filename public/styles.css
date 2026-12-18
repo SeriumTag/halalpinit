@@ -608,3 +608,33 @@ form.local { margin-top: 18px; padding-top: 16px; border-top: 1px dashed var(--l
 .confirm-row .h2 { margin: 0; font-size: 14.5px; color: var(--muted); }
 .confirm-row .claim { min-height: 52px; }
 #mood .mood-real { display: block; margin: 16px auto 0; }
+
+/* Top picks: a few big cards that say why, then Go there. */
+.pick-list { display: grid; gap: 16px; padding-top: 12px; }
+.pick { position: relative; display: grid; gap: 10px; padding: 12px; border-radius: 20px; border: 2px solid var(--line); background: #fff; }
+.pick.best { border-color: var(--leaf); }
+.pick-badge { position: absolute; top: -11px; left: 14px; padding: 2px 10px; border-radius: 10px; background: var(--leaf); color: #fff; font-size: 12.5px; font-weight: 800; }
+.pick-main { display: grid; grid-template-columns: 76px 1fr; gap: 12px; align-items: start; text-align: left; width: 100%; }
+.pick-img { width: 76px; height: 76px; border-radius: 14px; object-fit: cover; background: var(--mist); }
+.pick-img.plate { display: grid; place-items: center; font-size: 34px; }
+.pick-text { display: grid; gap: 3px; min-width: 0; }
+.pick-top { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.pick-top b { font-size: 17px; font-weight: 900; overflow-wrap: anywhere; }
+.pick-top small { flex: none; font-size: 13.5px; font-weight: 800; color: var(--leaf); }
+.pick-kind { font-size: 13.5px; color: var(--muted); }
+.pick-line { font-size: 14px; line-height: 1.35; }
+.pick-line.trust, p.trust { color: #075b3a; font-weight: 700; }
+.pick-line.trust.unsure, p.trust.unsure { color: var(--mango-ink); }
+.pick-line.dish, p.dish { font-weight: 700; }
+p.trust, p.dish { margin: 0; font-size: 14.5px; }
+.pick-acts { display: flex; gap: 8px; }
+.pick-acts .btn { min-height: 46px; }
+.see-all { margin: 0; white-space: nowrap; }
+.picks-why { margin-top: 10px; text-align: center; }
+/* "How was it?" after Go there: a small card above the bottom bar. */
+.howwas { position: fixed; z-index: 1500; left: 50%; translate: -50% 0; bottom: calc(var(--dock) + var(--safe-b) + 12px); width: min(440px, calc(100vw - 24px)); padding: 14px 14px 8px; border-radius: 20px; background: #fff; box-shadow: var(--shadow); display: grid; gap: 8px; }
+.howwas-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.howwas-head b { font-size: 16px; }
+.howwas-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+.howwas .worth { flex: 1 1 auto; justify-content: center; }
+.howwas .link { justify-self: center; margin: 0; }

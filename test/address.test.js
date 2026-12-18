@@ -1,7 +1,7 @@
 // Tidying long pasted addresses so the address search can find them (public/shared.js).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { addressTries, postcodeIn, knownKinds, kindShown, kindsShown, kindText, foodTerms, deviceKind, LOC_HELP } from '../public/shared.js';
+import { addressTries, postcodeIn, knownKinds, kindShown, kindsShown, kindText, foodTerms, deviceKind, LOC_HELP, pickScore, walkText, agoText, trustLine, dishText } from '../public/shared.js';
 
 test('a long Malaysian company address loses the company, unit, level and repeats', () => {
   const q = 'Al\u00ADMaidah Global SDN. BHD UNIT C\u00AD12\u00AD4, LEVEL 12, BLOCK C, MEGAN AVENUE II, NO. 12, JALAN YAP KWAN SENG, 50450 KUALA LUMPUR W.P. KUALA LUMPUR MALAYSIA, 50450, KUALA LUMPUR, Wilayah Persekutuan';
@@ -76,4 +76,36 @@ test('location help: the right steps for each phone and browser', () => {
   }
   assert.match(LOC_HELP['ios-brave'].join(' '), /Brave/);
   assert.match(LOC_HELP.windows.join(' '), /desktop apps/);
+});
+
+test('picks: ranking, walking time, trust line and dish line', () => {
+  const base = { status: 'confirmed', certified: true, certifiedConfirmed: true, certBody: 'MUIS', muis: true, worth: { one: 0, two: 0 }, posts: 0 };
+  assert.equal(pickScore({ ...base, flagged: true }), null, 'a flagged place is never a pick');
+  assert.equal(pickScore({ ...base, status: 'removed' }), null);
+  const near = pickScore(base, {}, 300);
+  const farUnsure = pickScore({ ...base, certifiedConfirmed: false, muis: false }, {}, 1900);
+  assert.ok(near > farUnsure, 'certified and close beats unconfirmed and far');
+  // 2 km costs about as much as a strong "Must try" lead (10 votes against 3).
+  const loved = pickScore({ ...base, worth: { one: 0, two: 5 } }, {}, 2000);
+  const meh = pickScore({ ...base, worth: { one: 1, two: 1 } }, {}, 0);
+  assert.ok(Math.abs(loved - meh) < 12, `${loved} vs ${meh}`);
+  assert.ok(pickScore(base, { nope: 3 }) < pickScore(base), '"Not for me" lowers it');
+  assert.ok(pickScore(base, { topDish: { name: 'Mee', n: 2 }, photo: '/img/photo/1.jpg' }) > pickScore(base), 'proof helps');
+
+  assert.equal(walkText(320), '4 min walk');
+  assert.equal(walkText(10), '1 min walk');
+  assert.equal(walkText(1800), '1.8 km');
+
+  const now = new Date('2026-12-20T12:00:00Z').getTime();
+  assert.equal(agoText('2026-12-20T08:00:00Z', now), 'today');
+  assert.equal(agoText('2026-12-17T12:00:00Z', now), '3 days ago');
+  assert.equal(agoText('2026-10-01T12:00:00Z', now), '2 months ago');
+  assert.equal(trustLine({ ...base }, { confirmers: 6, checkedAt: '2026-12-17T12:00:00Z' }, now), '✅ MUIS certified · confirmed by 6 · last checked 3 days ago');
+  assert.equal(trustLine({ ...base, certified: false, muslimOwned: true, muslimConfirmed: true, muis: false }, { confirmers: 3 }, now), '✅ Muslim-owned · confirmed by 3');
+  assert.match(trustLine({ ...base, certifiedConfirmed: false }), /^⚠️ MUIS certified · not confirmed yet/);
+  assert.equal(trustLine({ ...base, flagged: true }), '⚠️ Someone flagged this: being checked');
+
+  assert.equal(dishText({ topDish: { name: 'Nasi lemak', n: 4 } }), 'People order: Nasi lemak (4)');
+  assert.equal(dishText({ topDish: { name: 'Nasi lemak', n: 1 } }), 'Tried here: Nasi lemak');
+  assert.equal(dishText({}), '');
 });

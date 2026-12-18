@@ -457,3 +457,61 @@ export const LOC_HELP = {
     'In your browser, click the 🔒 or ⓘ left of the web address → Location → Allow.', 'Tap Try again.'],
   other: ["Turn on location in your device's settings.", 'Allow location for halalpinit.com in your browser (often under the 🔒 left of the web address).', 'Tap Try again.']
 };
+
+// ---------- deciding where to eat ----------
+/**
+ * How good a pick a place is, for "Top picks". Higher is better; null means never a pick (flagged, being checked,
+ * closed or removed). p: a place from places_near; info: its pick_info (or {}); m: metres away.
+ *  Halal certainty first, then what people say (soft: 100 votes do not drown out 10), proof (moments, a photo),
+ *  minus distance (2 km costs about as much as a strong "Must try" lead).
+ */
+export function pickScore(p, info = {}, m = 0) {
+  if (!p || p.status === 'removed' || p.flagged) return null;
+  let s = p.certified && p.certifiedConfirmed ? 40 : p.muslimOwned && p.muslimConfirmed ? 34 : p.certified ? 20 : p.muslimOwned ? 16 : 0;
+  if (p.muis) s += 6;
+  const love = 2 * (p.worth?.two || 0) + (p.worth?.one || 0);
+  s += 14 * Math.log2(1 + love);
+  s -= 10 * Math.log2(1 + (info.nope || 0));
+  if (p.posts > 0) s += 4;
+  if (info.topDish) s += 3;
+  if (info.photo) s += 3;
+  s -= (Math.max(0, m) / 100) * 1.2;
+  return s;
+}
+
+/** "4 min walk" up to 20 minutes on foot (about 80 m a minute), else "1.8 km". */
+export function walkText(m) {
+  const mins = Math.max(1, Math.round(m / 80));
+  return mins <= 20 ? `${mins} min walk` : `${(m / 1000).toFixed(1)} km`;
+}
+
+/** "today", "yesterday", "3 days ago", "2 weeks ago", "5 months ago", "over a year ago". */
+export function agoText(when, now = Date.now()) {
+  const days = Math.floor((now - new Date(when).getTime()) / 86400000);
+  if (!(days >= 0)) return '';
+  if (days === 0) return 'today';
+  if (days === 1) return 'yesterday';
+  if (days < 14) return `${days} days ago`;
+  if (days < 60) return `${Math.floor(days / 7)} weeks ago`;
+  if (days < 365) return `${Math.floor(days / 30)} months ago`;
+  return 'over a year ago';
+}
+
+/** One plain line: how sure we are it is halal, and how fresh that is. */
+export function trustLine(p, info = {}, now = Date.now()) {
+  if (p.flagged) return '⚠️ Someone flagged this: being checked';
+  const cert = p.certified ? `${p.certBody && p.certBody !== 'Other' ? p.certBody : 'Halal'} certified` : null;
+  const badge = [cert, p.muslimOwned && 'Muslim-owned'].filter(Boolean).join(', ') || 'Halal';
+  const sure = (p.certified && p.certifiedConfirmed) || (p.muslimOwned && p.muslimConfirmed);
+  if (!sure) return `⚠️ ${badge} · not confirmed yet, be the first to check`;
+  const by = p.ownerConfirmed ? 'owner confirmed' : info.confirmers ? `confirmed by ${info.confirmers}` : p.muis ? 'on the MUIS list' : 'confirmed';
+  const when = info.checkedAt ? agoText(info.checkedAt, now) : '';
+  return [`✅ ${badge}`, by, when && `last checked ${when}`].filter(Boolean).join(' · ');
+}
+
+/** "People order: Nasi lemak (4)", or "Tried here: Nasi lemak" for one Food Moment. */
+export function dishText(info = {}) {
+  const d = info.topDish;
+  if (!d?.name) return '';
+  return d.n > 1 ? `People order: ${d.name} (${d.n})` : `Tried here: ${d.name}`;
+}

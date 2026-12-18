@@ -1,6 +1,6 @@
 /* global L, maplibregl */
 import { cfg, $, I, h, toast, debounce, store, rpc, account, onAccount, startAccount, refreshAccount, logout, needLogin, openAuth } from './core.js';
-import { PLACE_KINDS, PLACE_KIND_MAX, kindOf, kindLabel, kindTotals, knownKinds, kindShown, kindsShown, kindText, TYPES, CERT_BODIES, levelName, navLinks, badgeText, spotOf, spotCodes, townsFor, MUIS_URL, inSingapore, addressTries, formatPost, PRAYER, prayerSpots, postcodeIn, foodTerms, deviceKind, LOC_HELP } from './shared.js';
+import { PLACE_KINDS, PLACE_KIND_MAX, kindOf, kindLabel, kindTotals, knownKinds, kindShown, kindsShown, kindText, TYPES, CERT_BODIES, levelName, navLinks, badgeText, spotOf, spotCodes, townsFor, MUIS_URL, inSingapore, addressTries, formatPost, PRAYER, prayerSpots, postcodeIn, foodTerms, deviceKind, LOC_HELP, pickScore, walkText, trustLine, dishText } from './shared.js';
 
 const RADIUS = 2000;
 const state = {
@@ -504,6 +504,88 @@ function nearMe({ quiet = false } = {}) {
   });
 }
 
+// ---------- top picks: decide where to eat ----------
+/** After "What do you feel like?": the best few places within 2 km, with their reasons, instead of a long list. */
+async function showPicks(where) {
+  state.filter.where = where;
+  paintFilters();
+  await load();
+  const ranked = state.places.map((p) => ({ p, s: pickScore(p, {}, metres(p)) })).filter((x) => x.s !== null).sort((a, b) => b.s - a.s);
+  const top = ranked.slice(0, 30);
+  let info = {};
+  try { info = await rpc('pick_info', { ids: top.map((x) => x.p.id) }); } catch { /* the picks still work without the extras */ }
+  for (const x of top) x.s = pickScore(x.p, info[x.p.id] || {}, metres(x.p)) ?? -Infinity;
+  top.sort((a, b) => b.s - a.s);
+  state.picks = { where, info, shown: 3, list: [...top, ...ranked.slice(30)].map((x) => x.p), all: state.places.length };
+  renderPicks();
+  snap('half');
+}
+const MOOD_TITLE = { mall: 'in a shopping mall', hawker: 'at a hawker centre', '': '' };
+function renderPicks() {
+  const pk = state.picks;
+  if (!pk) return renderList();
+  leaveHash();
+  state.view = 'picks';
+  state.current = null;
+  mark();
+  const shown = pk.list.slice(0, pk.shown);
+  const seeAll = h('button', { class: 'link small see-all', type: 'button', onclick: () => renderList() }, `See all ${pk.all >= 500 ? '500+' : pk.all} ›`);
+  const scroll = h('div', { class: 'scroll' },
+    shown.length
+      ? [h('div', { class: 'pick-list' }, shown.map((p, i) => pickCard(p, pk.info[p.id] || {}, i === 0))),
+        pk.list.length > pk.shown && h('button', { class: 'btn soft wide', type: 'button', onclick: () => { pk.shown += 3; renderPicks(); } }, 'Show 3 more'),
+        h('p', { class: 'muted small picks-why' }, 'Picked for you by halal certainty, what people say, and how close it is. Places with a flag being checked are left out.')]
+      : h('div', { class: 'empty' }, h('div', { class: 'big', 'aria-hidden': 'true' }, '🌴'),
+        h('b', null, `No picks ${MOOD_TITLE[pk.where] || ''} within 2 km yet`),
+        h('p', null, 'Try "Anything", see all spots, or pin a place you know.'),
+        h('button', { class: 'btn primary', type: 'button', icon: I.pin, onclick: startPin }, 'Pin a spot')));
+  show(head('Top picks', `${MOOD_TITLE[pk.where] ? `${MOOD_TITLE[pk.where]}, ` : ''}within 2 km of ${fromWhere()}`, { action: seeAll }), scroll);
+}
+/** One pick: photo, name, walk, the trust line, what people say, what people order, and Go there. */
+function pickCard(p, info, best) {
+  const plate = () => h('span', { class: `pick-img plate ${shade(p)}`, 'aria-hidden': 'true' }, iconOf(p));
+  const two = p.worth?.two || 0;
+  const one = p.worth?.one || 0;
+  const said = [two && `👍👍 ${two} must try`, one && `👍 ${one} come back`].filter(Boolean).join(' · ') || 'No votes yet';
+  const sure = !p.flagged && ((p.certified && p.certifiedConfirmed) || (p.muslimOwned && p.muslimConfirmed));
+  return h('article', { class: `pick${best ? ' best' : ''}` },
+    best && h('span', { class: 'pick-badge' }, '⭐ Top pick'),
+    h('button', { class: 'pick-main', type: 'button', 'aria-label': `${p.name}, details`, onclick: () => { state.backTo = 'picks'; go(p.id); } },
+      info.photo ? h('img', { class: 'pick-img', src: info.photo, alt: '', loading: 'lazy', onerror: (e) => e.target.replaceWith(plate()) }) : plate(),
+      h('span', { class: 'pick-text' },
+        h('span', { class: 'pick-top' }, h('b', null, p.name), h('small', null, walkText(metres(p)))),
+        h('small', { class: 'pick-kind' }, kindText(p) || `${iconOf(p)} ${TYPES[p.type]?.label || ''}`),
+        h('span', { class: `pick-line trust${sure ? '' : ' unsure'}` }, trustLine(p, info)),
+        h('span', { class: 'pick-line' }, said),
+        dishText(info) && h('span', { class: 'pick-line dish' }, '🍽️ ', dishText(info)))),
+    h('div', { class: 'pick-acts' },
+      h('button', { class: 'btn primary grow', type: 'button', icon: I.go, onclick: () => goThere(p) }, 'Go there'),
+      h('button', { class: 'btn soft', type: 'button', onclick: () => { state.backTo = 'picks'; go(p.id); } }, 'Details')));
+}
+
+/** Next time after Go there (30 minutes to 3 days later): "How was it?" with one tap. Feeds the picks. */
+function askHowItWas() {
+  const g = store.get('lastGo');
+  if (!g?.id) return;
+  const age = Date.now() - g.at;
+  if (age > 3 * 86400000) { store.set('lastGo', null); return; }
+  if (age < 30 * 60000 || document.querySelector('.howwas')) return;
+  const done = () => { store.set('lastGo', null); card.remove(); };
+  const rate = (level, thanks) => needLogin(async () => {
+    try { await rpc('set_worth', { place_id: g.id, level }); toast(thanks); load(); } catch (e) { toast(e.message); }
+    done();
+  });
+  const card = h('section', { class: 'howwas', 'aria-label': `How was ${g.name}?` },
+    h('div', { class: 'howwas-head' }, h('b', null, `How was ${g.name}?`),
+      h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Close', icon: I.x, onclick: done })),
+    h('div', { class: 'howwas-btns' },
+      h('button', { class: 'worth', type: 'button', onclick: () => rate(2, 'Thanks! Marked as a must try.') }, '👍👍 Must try'),
+      h('button', { class: 'worth', type: 'button', onclick: () => rate(1, "Thanks! Noted you'd come back.") }, "👍 I'd come back"),
+      h('button', { class: 'worth', type: 'button', onclick: () => rate(-1, 'Thanks. We will show it less often.') }, '👎 Not for me')),
+    h('button', { class: 'link small', type: 'button', onclick: done }, "Didn't go"));
+  document.body.append(card);
+}
+
 // ---------- location card ----------
 /** What the browser says about location for this site: 'granted', 'prompt', 'denied', or 'unknown' when it cannot tell. */
 async function locState() {
@@ -623,6 +705,7 @@ function item(p, opts) {
 }
 
 function renderList() {
+  state.backTo = null;
   const was = state.view === 'list' ? $('panel').querySelector('.scroll')?.scrollTop || 0 : 0;
   state.view = 'list';
   state.current = null;
@@ -683,10 +766,10 @@ async function openPlace(id, { quiet = false } = {}) {
   closeResults();
   clearFlagSpot();
   try {
-    const [place, posts, flags] = await Promise.all([rpc('place_detail', { place_id: id }), rpc('posts_for_place', { place_id: id }),
-      rpc('place_flags', { place_id: id }).catch(() => [])]);
+    const [place, posts, flags, infos] = await Promise.all([rpc('place_detail', { place_id: id }), rpc('posts_for_place', { place_id: id }),
+      rpc('place_flags', { place_id: id }).catch(() => []), rpc('pick_info', { ids: [id] }).catch(() => ({}))]);
     if (hashId() !== id || (quiet && state.view !== 'place')) return;
-    renderPlace(place, posts, flags);
+    renderPlace(place, posts, flags, infos[id] || {});
     snap('half');
     focusOn(place.lat, place.lng);
   } catch (e) {
@@ -751,7 +834,7 @@ function hiddenPanel(p, key, { id, title, btnClass, btnLabel, word, icon, iconTe
   return [btn, panel];
 }
 
-function renderPlace(p, posts, flags = []) {
+function renderPlace(p, posts, flags = [], info = {}) {
   const top = state.view === 'place' && state.current?.id === p.id ? $('panel').querySelector('.scroll')?.scrollTop : 0;
   if (state.current?.id !== p.id) state.openPanels = new Set(); // a new place starts with its panels hidden
   state.view = 'place';
@@ -824,9 +907,10 @@ function renderPlace(p, posts, flags = []) {
   const away = centre() ? ` · ${far(metres(p))} away` : '';
   const sureBadge = badgeText(p).some((b) => b.sure);
   const scroll = h('div', { class: 'scroll' }, h('div', { class: 'place' },
-    h('div', { class: 'halal-row' }, tags(p),
-      p.ownerConfirmed && !sureBadge && h('small', { class: 'muted' }, '✓ Owner confirmed'),
+    h('div', { class: 'halal-row' },
+      h('p', { class: `trust${sureBadge && !p.flagged ? '' : ' unsure'}` }, trustLine(p, info)),
       muisCheck(p)),
+    dishText(info) && h('p', { class: 'dish' }, '🍽️ ', dishText(info)),
     h('div', { class: 'where' },
       h('p', { class: 'where-top' },
         h('span', { class: 'lvl', title: levelName(p.level) }, p.level > 0 ? `L${p.level}` : levelShort(p.level)),
@@ -865,7 +949,7 @@ function renderPlace(p, posts, flags = []) {
   // Tapping it opens "What kind of place is this?".
   const sub = h('button', { class: 'tap', type: 'button', title: 'What kind of place is this?', onclick: () => openKind(p) },
     kindText(p) || `${iconOf(p)} ${TYPES[p.type]?.label || ''}`);
-  show(head(p.name, sub, { back: () => { leaveHash(); renderList(); } }), scroll);
+  show(head(p.name, sub, { back: () => { leaveHash(); if (state.backTo === 'picks' && state.picks) renderPicks(); else renderList(); } }), scroll);
   scroll.scrollTop = top || 0;
 }
 
@@ -944,6 +1028,7 @@ function openNav(p, app) {
   else window.open(url, '_blank', 'noopener');
 }
 function goThere(p) {
+  store.set('lastGo', { id: p.id, name: p.name, at: Date.now() });
   const app = store.get('navApp');
   if (app && navLinks(p)[app]) openNav(p, app);
   else pickNav(p);
@@ -982,8 +1067,7 @@ function askMood() {
         const n = count(k);
         return h('button', { class: `app${n ? '' : ' none'}`, type: 'button', onclick: () => {
           dlg.close();
-          setFilter('where', k);
-          if (!wide()) renderList();
+          showPicks(k);
         } }, h('span', { 'aria-hidden': 'true' }, icon), h('b', null, label), h('small', null, n ? `${n >= 500 ? '500+' : n} ${n === 1 ? 'spot' : 'spots'}` : 'none yet'));
       }),
       h('button', { class: 'app', type: 'button', onclick: () => { dlg.close(); $('q').focus(); } },
@@ -2341,6 +2425,7 @@ async function boot() {
   if (loc === 'denied') { state.locOff = true; load(); }
   else if (loc !== 'granted' && !store.get('locAsked')) { store.set('locAsked', true); load(); locCard('ask'); }
   else await nearMe({ quiet: true });
+  askHowItWas();
   if (!deleteRoute() && !reportRoute() && hashId()) openPlace(hashId());
 }
 boot();

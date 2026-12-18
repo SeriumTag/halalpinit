@@ -917,3 +917,45 @@ test('Food Moment photos: 5 flags delete the photo, 2 "inappropriate" hold it fo
   await ok('admin_keep_post_image', { post_id: m2.id, keep: true }, admin);
   assert.ok(await img(p2.id), 'kept');
 });
+
+test('picks: pick_info gives the photo, the dish people order, last check, confirmers and "Not for me"', async () => {
+  const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(300, 3)]);
+  const image = { data: `data:image/jpeg;base64,${jpeg.toString('base64')}`, width: 640, height: 480 };
+  const BODIES = {
+    'nasi lemak': 'Fragrant coconut rice with crispy anchovies, a fried egg and sambal that builds slowly. Worth the queue at lunch time.',
+    rice: 'Came back for the rice plate again, the chicken wing was crunchy and the chilli had real heat this time around too.',
+    'teh tarik': 'Frothy pulled tea, not too sweet when you ask for less sugar. Perfect with a plate of roti after evening prayers nearby.',
+    tea: 'Iced milk tea in a big mug on a hot afternoon, strong and smooth, and the uncle remembered my usual order without asking.'
+  };
+  const say = (w) => BODIES[w];
+  const P = [];
+  for (let i = 0; i < 8; i++) P.push(await sb.createUser(`picker${i}@example.test`, 'test-password', `Picker ${i}`));
+  const [a, b] = [await pin(), await pin()];
+  // Three moments at a: "Nasi Lemak" twice (different case), "Teh tarik" once, and one still waiting (not counted).
+  const m1 = await ok('save_moment', { place_id: a.id, dish: 'Nasi Lemak', body: say('nasi lemak') }, P[1]);
+  const m2 = await ok('save_moment', { place_id: a.id, dish: 'nasi lemak ', body: say('rice') }, P[2]);
+  const m3 = await ok('save_moment', { place_id: a.id, dish: 'Teh tarik', body: say('teh tarik') }, P[3]);
+  await ok('save_moment', { place_id: a.id, dish: 'Teh tarik', body: say('tea') }, P[4]);
+  await sb.db.query("update posts set review = 'live', hidden = false where id = any($1)", [[m1.id, m2.id, m3.id]]);
+  await ok('cast_vote', { place_id: a.id, claim: 'certified', active: true }, P[5]);
+  await ok('set_worth', { place_id: a.id, level: 2 }, P[6]);
+  const nope = await ok('set_worth', { place_id: a.id, level: -1 }, P[7]);
+  assert.deepEqual([nope.worth.one, nope.worth.two, nope.myWorth], [0, 1, -1], '"Not for me" is not a public count');
+  await ok('add_photo', { place_id: a.id, image }, P[1]);
+
+  const info = await ok('pick_info', { ids: [a.id, b.id, 999999] });
+  assert.deepEqual(Object.keys(info).sort(), [String(a.id), String(b.id)].sort());
+  const x = info[a.id];
+  assert.equal(x.topDish.n, 2);
+  assert.match(x.topDish.name, /^nasi lemak$/i);
+  assert.match(x.photo, /^\/img\/photo\/\d+\.jpg$/);
+  assert.ok(x.confirmers >= 1);
+  assert.equal(x.nope, 1);
+  assert.ok(Date.now() - new Date(x.checkedAt).getTime() < 60000);
+  assert.equal(info[b.id].topDish, null);
+  assert.equal(info[b.id].nope, 0);
+
+  assert.equal((await bad('set_worth', { place_id: a.id, level: -2 }, P[7])).message, 'Invalid choice.');
+  assert.match((await bad('pick_info', { ids: Array.from({ length: 31 }, (_, i) => i + 1) })).message, /at most 30/);
+  assert.deepEqual(await ok('pick_info', { ids: { not: 'a list' } }), {});
+});
