@@ -1,5 +1,5 @@
 // Turns place, post and blogger data into plain HTML pages that search engines can read.
-import { kindOf, kindShown, TYPES, levelName, navLinks, badgeText, spotOf, MUIS_URL, inSingapore, AREAS, townOf, spotAreaOf, formatPost, plainPost } from '../../public/shared.js';
+import { kindText, TYPES, levelName, navLinks, badgeText, spotOf, MUIS_URL, inSingapore, AREAS, townOf, spotAreaOf, formatPost, plainPost } from '../../public/shared.js';
 
 const CONFIRM_AT = 5;
 
@@ -99,7 +99,7 @@ export function placeHtml({ place: p, posts }, origin) {
 <p class="kicker">${type.icon} ${esc(type.label)}</p>
 <h1>${esc(p.name)}</h1>
 ${badges(p)}
-<p class="where">${spotOf(p) ? `<b>${spotOf(p).icon} ${esc(spotOf(p).name)}</b><br>` : ''}${kindOf(kindShown(p)) ? `<span class="kind">Kind of place: ${kindOf(kindShown(p))[2]} ${esc(kindOf(kindShown(p))[1])}</span><br>` : ''}<b>${esc(levelName(p.level))}${p.unit ? `, unit ${esc(p.unit)}` : ''}</b><br>${esc(p.address)}</p>
+<p class="where">${spotOf(p) ? `<b>${spotOf(p).icon} ${esc(spotOf(p).name)}</b><br>` : ''}${kindText(p) ? `<span class="kind">Kind of place: ${esc(kindText(p))}</span><br>` : ''}<b>${esc(levelName(p.level))}${p.unit ? `, unit ${esc(p.unit)}` : ''}</b><br>${esc(p.address)}</p>
 ${inSingapore(p) ? `<p class="muis">Double-check it yourself on the <a href="${MUIS_URL}" rel="noopener">MUIS site</a>: search for this place on MUIS's own list of halal-certified places.</p>
 ` : ''}<p class="worth">👍 ${p.worth.one} would come back · 👍👍 ${p.worth.two} say must try</p>
 ${p.note ? `<p class="note">${esc(p.note)}</p>` : ''}

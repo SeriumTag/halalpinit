@@ -1,6 +1,6 @@
 /* global L, maplibregl */
 import { cfg, $, I, h, toast, debounce, store, rpc, account, onAccount, startAccount, refreshAccount, logout, needLogin, openAuth } from './core.js';
-import { PLACE_KINDS, PLACE_KIND_MAX, kindOf, kindLabel, kindTotals, knownKinds, kindShown, TYPES, CERT_BODIES, levelName, navLinks, badgeText, spotOf, spotCodes, townsFor, MUIS_URL, inSingapore, addressTries, formatPost, PRAYER, prayerSpots, postcodeIn } from './shared.js';
+import { PLACE_KINDS, PLACE_KIND_MAX, kindOf, kindLabel, kindTotals, knownKinds, kindShown, kindsShown, kindText, TYPES, CERT_BODIES, levelName, navLinks, badgeText, spotOf, spotCodes, townsFor, MUIS_URL, inSingapore, addressTries, formatPost, PRAYER, prayerSpots, postcodeIn } from './shared.js';
 
 const RADIUS = 2000;
 const state = {
@@ -476,10 +476,8 @@ function nearMe({ quiet = false } = {}) {
 
 // ---------- list ----------
 function tags(p) {
-  const k = kindOf(kindShown(p));
   return h('div', { class: 'tags' }, badgeText(p).map((b) =>
-    h('span', { class: `tag ${b.kind} ${b.sure ? '' : 'unsure'}` }, b.text, h('small', null, b.note))),
-  k && h('span', { class: 'tag kind', title: 'What the community says this place is' }, `${k[2]} ${k[1]}`));
+    h('span', { class: `tag ${b.kind} ${b.sure ? '' : 'unsure'}` }, b.text, h('small', null, b.note))));
 }
 
 /**
@@ -529,7 +527,7 @@ function muisCheck(p) {
 function item(p, opts) {
   const pick = typeof opts === 'object' ? opts?.pick : null;
   const gone = p.status === 'removed';
-  const bits = [far(metres(p)), spotOf(p)?.name, kindLabel(kindShown(p)), levelName(p.level), p.unit].filter(Boolean).join(' · ');
+  const bits = [far(metres(p)), spotOf(p)?.name, kindsShown(p).map(kindLabel).join(', '), levelName(p.level), p.unit].filter(Boolean).join(' · ');
   return h('button', { class: 'item', type: 'button', disabled: gone, onclick: () => (pick ? pick(p) : go(p.id)) },
     h('span', { class: `plate ${shade(p)}`, 'aria-hidden': 'true' }, iconOf(p)),
     h('span', { class: 'mid' },
@@ -765,10 +763,10 @@ function renderPlace(p, posts, flags = []) {
       h('span', null, `${p.muis && !p.by ? 'From the MUIS halal list' : `Pinned by ${p.by || 'someone'}`}, ${new Date(p.createdAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}`),
       owner),
     p.mine && p.status !== 'confirmed' && h('button', { class: 'link danger', type: 'button', onclick: () => removePin(p) }, 'Delete my pin')));
-  // Once people have answered, the label under the name is their top pick; tapping it opens the question.
-  const voted = kindOf(p.kindTop);
+  // The one line saying what kind of place it is: the top 3 (the community's, or what we know), else its type.
+  // Tapping it opens "What kind of place is this?".
   const sub = h('button', { class: 'tap', type: 'button', title: 'What kind of place is this?', onclick: () => openKind(p) },
-    voted ? `${voted[2]} ${voted[1]}` : `${iconOf(p)} ${TYPES[p.type]?.label || ''}`);
+    kindText(p) || `${iconOf(p)} ${TYPES[p.type]?.label || ''}`);
   show(head(p.name, sub, { back: () => { leaveHash(); renderList(); } }), scroll);
   scroll.scrollTop = top || 0;
 }

@@ -221,9 +221,10 @@ test('place page: Food Moments shown whole and escaped, older blog posts below a
 });
 
 test('place page says what kind of place it is: the community first, else what the place tells us', () => {
-  assert.match(placeHtml({ place: { ...place, kindTop: 'hawker' }, posts: [] }, origin), /Kind of place: 🍜 Hawker Centre/);
+  assert.match(placeHtml({ place: { ...place, kindTop: 'hawker', kinds: { hawker: 2 } }, posts: [] }, origin), /Kind of place: 🍜 Hawker Centre/);
   assert.match(placeHtml({ place, posts: [] }, origin), /Kind of place: 🍽️ Restaurant/, 'from its type before anyone answers');
-  assert.match(placeHtml({ place: { ...place, address: '1 Northpoint Drive, Singapore 768019' }, posts: [] }, origin), /Kind of place: 🛍️ Shopping Mall/);
+  assert.match(placeHtml({ place: { ...place, address: '1 Northpoint Drive, Singapore 768019' }, posts: [] }, origin), /Kind of place: 🛍️ Shopping Mall · 🍽️ Restaurant</);
+  assert.match(placeHtml({ place: { ...place, kinds: { cafe: 2, mall: 3, hotel: 1, mrt: 1 } }, posts: [] }, origin), /Kind of place: 🛍️ Shopping Mall · ☕ Cafe · 🚇 MRT Station</);
   assert.match(placeHtml({ place: { ...place, kindTop: 'castle' }, posts: [] }, origin), /Kind of place: 🍽️ Restaurant/);
   assert.doesNotMatch(placeHtml({ place: { ...place, type: 'seafood' }, posts: [] }, origin), /Kind of place:/);
 });
