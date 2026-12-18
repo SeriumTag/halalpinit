@@ -138,11 +138,11 @@ export const PRAYER = PRAYER_SG.map(([kind, name, address, lat, lng, how]) => ({
 const PRAY_WORDS = { mosque: 'mosque', mosques: 'mosque', masjid: 'mosque', musollah: 'musollah', musolla: 'musollah', musalla: 'musollah', surau: 'musollah', prayerroom: 'musollah', prayer: '', pray: '', solat: '' };
 
 /** Places to pray whose name has the search words ("sultan", "wisma"), or all of a kind ("mosque", "prayer"); nearest to `near` first. */
-export function prayerSpots(q, near) {
+export function prayerSpots(q, near, list = PRAYER) {
   const t = squash(q);
   if (t.length < 3) return [];
   const kind = PRAY_WORDS[t];
-  const hits = PRAYER.filter((x) => (kind === undefined ? squash(x.name).includes(t) : !kind || x.kind === kind));
+  const hits = list.filter((x) => (kind === undefined ? squash(x.name).includes(t) : !kind || x.kind === kind));
   const d = (x) => (near ? (x.lat - near.lat) ** 2 + (x.lng - near.lng) ** 2 : 0);
   return hits.sort((a, b) => d(a) - d(b));
 }

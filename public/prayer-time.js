@@ -46,10 +46,14 @@ export function sunTimes(date) {
 const pad = (n) => String(n).padStart(2, '0');
 const clock = (h) => { const m = Math.ceil(h * 60 - 1e-9); return `${pad(Math.floor(m / 60))}:${pad(m % 60)}`; };
 
-/** Times for a Singapore date: from the MUIS table when it has the day, else worked out (estimated: true). */
-export function timesFor(date, table = []) {
+/**
+ * Times for a date: from the table (MUIS or JAKIM rows) when it has the day. Otherwise worked out for Singapore (estimated: true),
+ * or null when `estimate` is false (Malaysia: better nothing than the wrong zone's sun).
+ */
+export function timesFor(date, table = [], estimate = true) {
   const row = table.find((r) => r[0] === date);
   if (row) return { date, estimated: false, times: Object.fromEntries(PRAYERS.map((p, i) => [p, row[i + 1]])) };
+  if (!estimate) return null;
   const s = sunTimes(date);
   return { date, estimated: true, times: Object.fromEntries(PRAYERS.map((p) => [p, clock(s[p] + OFFSET[p] / 60)])) };
 }
@@ -62,15 +66,33 @@ export function sgNow(now = new Date()) {
 const addDay = (date) => new Date(Date.parse(`${date}T00:00:00Z`) + 86400e3).toISOString().slice(0, 10);
 const toMin = (hm) => { const [h, m] = hm.split(':').map(Number); return h * 60 + m; };
 
-/** The next prayer (Syuruk is not a prayer, so it is skipped): { name, time, inMinutes, today, tomorrow }. */
-export function nextPrayer(now = new Date(), table = []) {
+/** The next prayer (Syuruk is not a prayer, so it is skipped): { name, time, inMinutes, today, tomorrow }, or null with no times. */
+export function nextPrayer(now = new Date(), table = [], estimate = true) {
   const { date, minutes } = sgNow(now);
-  const today = timesFor(date, table);
+  const today = timesFor(date, table, estimate);
+  if (!today) return null;
   for (const p of PRAYERS) {
     if (p === 'Syuruk') continue;
     const at = toMin(today.times[p]);
     if (at > minutes) return { name: p, time: today.times[p], inMinutes: at - minutes, today };
   }
-  const tomorrow = timesFor(addDay(date), table);
+  const tomorrow = timesFor(addDay(date), table, estimate);
+  if (!tomorrow) return null;
   return { name: 'Subuh', time: tomorrow.times.Subuh, inMinutes: 24 * 60 - minutes + toMin(tomorrow.times.Subuh), today, tomorrow: true };
+}
+
+/**
+ * The JAKIM zone for a spot: the zone with the nearest town point, within `maxKm`. Special zones (mountain tops) are only picked by hand.
+ * `zones`: [{ code, state, areas, points: [[lat, lng]], auto }].
+ */
+export function zoneFor(lat, lng, zones, maxKm = 60) {
+  let best = null, bestKm = Infinity;
+  for (const z of zones) {
+    if (z.auto === false) continue;
+    for (const [a, b] of z.points || []) {
+      const km = Math.hypot((a - lat) * 111.2, (b - lng) * 111.2 * Math.cos((lat * Math.PI) / 180));
+      if (km < bestKm) { bestKm = km; best = z; }
+    }
+  }
+  return bestKm <= maxKm ? best : null;
 }

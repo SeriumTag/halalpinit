@@ -126,37 +126,46 @@ function startMap() {
   new ResizeObserver(() => map.invalidateSize()).observe($('stage'));
 }
 
-// ---------- places to pray (a fixed list, apart from the food places) ----------
+// ---------- places to pray (fixed lists, apart from the food places) ----------
+// Singapore: public/prayer-sg.js, always loaded. Malaysia: public/prayer-my/<square>.json, loaded for the part of the map in view.
 const PRAY_ZOOM = 15;
 const prayer = {};
 // A prayer mat: an arch (mihrab) on a green rug with a gold border and tassels.
 const MAT = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><rect x="5" y="1.5" width="14" height="18.5" rx="1.5" fill="#1f7a5a"/><rect x="6.7" y="3.2" width="10.6" height="15.1" rx=".6" fill="none" stroke="#e8c25a" stroke-width="1"/><path d="M9.2 16.4V9.6a2.8 2.8 0 0 1 5.6 0v6.8z" fill="#f6edd2"/><path d="M12 10.6l1 1.3-1 1.3-1-1.3z" fill="#1f7a5a"/><path d="M7 20v2.6M9.5 20v2.6M12 20v2.6M14.5 20v2.6M17 20v2.6" stroke="#e8c25a" stroke-width="1.1" stroke-linecap="round"/></svg>';
 const prayIcon = (x) => (x.kind === 'mosque' ? '🕌' : MAT);
-const prayerMarkers = new Map();
+const prayKey = (x) => `${x.name}|${x.lat}|${x.lng}`;
+const prayerMarkers = new Map(); // prayKey → marker (Singapore ones stay; Malaysian ones come and go with the view)
+let pendingPrayer = null; // a Malaysian place picked in search, opened once its square has loaded
 function prayerCard(x) {
   const to = navLinks(x);
+  const label = x.kind === 'mosque' ? (x.my ? 'Masjid' : 'Mosque') : x.my ? 'Surau / musolla' : 'Musollah (prayer room)';
   return h('div', { class: 'pray-card' },
     h('b', null, x.name),
-    h('small', null, x.kind === 'mosque' ? 'Mosque' : 'Musollah (prayer room)'),
-    h('p', null, x.address),
+    h('small', null, label),
+    x.address ? h('p', null, x.address) : null,
     x.how ? h('p', null, x.how) : null,
-    x.kind === 'musollah' && h('p', { class: 'pray-note' }, 'Last checked Sep 2024, it may have moved.'),
+    x.kind === 'musollah' && !x.my ? h('p', { class: 'pray-note' }, 'Last checked Sep 2024, it may have moved.') : null,
     h('div', { class: 'pray-go' }, h('a', { href: to.google, target: '_blank', rel: 'noopener' }, 'Google Maps'), h('a', { href: to.waze, target: '_blank', rel: 'noopener' }, 'Waze')));
+}
+function prayerMarker(x) {
+  return L.marker([x.lat, x.lng], {
+    title: x.name, alt: x.name, zIndexOffset: -1000, keyboard: true,
+    icon: L.divIcon({ className: '', iconSize: [34, 34], iconAnchor: [17, 17], html: `<div class="pray ${x.kind}" aria-hidden="true">${prayIcon(x)}</div>` })
+  }).bindPopup(() => prayerCard(x), { maxWidth: 260 });
 }
 /** 🕌 icons for mosques and musollahs, shown only when zoomed in so the city view stays clean. */
 function startPrayer() {
   prayer.mosque = L.layerGroup();
   prayer.musollah = L.layerGroup();
   for (const x of PRAYER) {
-    const m = L.marker([x.lat, x.lng], {
-      title: x.name, alt: x.name, zIndexOffset: -1000, keyboard: true,
-      icon: L.divIcon({ className: '', iconSize: [34, 34], iconAnchor: [17, 17], html: `<div class="pray ${x.kind}" aria-hidden="true">${prayIcon(x)}</div>` })
-    }).bindPopup(() => prayerCard(x), { maxWidth: 260 });
-    prayerMarkers.set(x.name, m);
+    const m = prayerMarker(x);
+    prayerMarkers.set(prayKey(x), m);
     prayer[x.kind].addLayer(m);
   }
   map.on('zoomend', showPrayer);
+  map.on('moveend', () => showMalaysia().catch(() => {}));
   showPrayer();
+  showMalaysia().catch(() => {});
 }
 /** Each kind shows when it is ticked in Filter and the map is zoomed in. */
 function showPrayer() {
@@ -166,60 +175,134 @@ function showPrayer() {
     if (on !== map.hasLayer(prayer[k])) on ? prayer[k].addTo(map) : prayer[k].remove();
   }
 }
+// Malaysia, by 0.5° square. Only the places near the view are on the map, so there are never thousands of icons at once.
+const MY_CELL = 0.5;
+let myCells = null; // Set of squares that have a file
+const myLoaded = new Map(); // square → rows (or a promise while loading)
+const myShown = new Map(); // prayKey → marker
+const inMalaysiaBox = (lat, lng) => lat > 0.8 && lat < 7.5 && lng > 99.5 && lng < 119.5 && !inSingapore({ lat, lng });
+async function showMalaysia() {
+  const b = map.getBounds().pad(0.3);
+  const c = map.getCenter();
+  const want = map.getZoom() >= PRAY_ZOOM && inMalaysiaBox(c.lat, c.lng);
+  const keep = new Set();
+  if (want) {
+    myCells ||= new Set(await (await fetch('/prayer-my/cells.json')).json());
+    const cells = [];
+    for (let la = Math.floor(b.getSouth() / MY_CELL) * MY_CELL; la < b.getNorth(); la += MY_CELL) {
+      for (let lo = Math.floor(b.getWest() / MY_CELL) * MY_CELL; lo < b.getEast(); lo += MY_CELL) {
+        const k = `${la}_${lo}`;
+        if (myCells.has(k)) cells.push(k);
+      }
+    }
+    for (const k of cells) {
+      if (!myLoaded.has(k)) myLoaded.set(k, fetch(`/prayer-my/${k}.json`).then((r) => r.json()).then((rows) => { myLoaded.set(k, rows); return rows; }));
+    }
+    const lists = await Promise.all(cells.map((k) => myLoaded.get(k)));
+    for (const rows of lists) {
+      for (const [kind, name, address, lat, lng] of rows) {
+        if (!b.contains([lat, lng])) continue;
+        const x = { kind, name, address, lat, lng, my: true };
+        const key = prayKey(x);
+        keep.add(key);
+        if (!myShown.has(key)) { const m = prayerMarker(x); myShown.set(key, m); prayer[kind].addLayer(m); }
+      }
+    }
+  }
+  for (const [key, m] of myShown) if (!keep.has(key)) { m.remove(); prayer.mosque.removeLayer(m); prayer.musollah.removeLayer(m); myShown.delete(key); }
+  if (pendingPrayer) { const m = myShown.get(pendingPrayer); if (m) { pendingPrayer = null; m.openPopup(); } }
+}
+let myIndex = null;
+/** Malaysian masjid and surau by name, for search (loaded on the first search). */
+async function myPrayerSpots(q, near) {
+  myIndex ||= fetch('/prayer-my/index.json').then((r) => r.json())
+    .then((rows) => rows.map(([k, name, lat, lng, where]) => ({ kind: k === 'm' ? 'mosque' : 'musollah', name, address: '', where, lat, lng, my: true })));
+  return prayerSpots(q, near, await myIndex);
+}
 function openPrayer(x) {
   resetSearch();
   map.setView([x.lat, x.lng], Math.max(map.getZoom(), 17));
-  setTimeout(() => prayerMarkers.get(x.name)?.openPopup(), 300);
+  if (x.my) { pendingPrayer = prayKey(x); return; }
+  setTimeout(() => prayerMarkers.get(prayKey(x))?.openPopup(), 300);
 }
 
-// ---------- Singapore prayer times (MUIS timetable, loaded only when needed) ----------
-let pt = null; // { mod, table }
+// ---------- prayer times: MUIS in Singapore, JAKIM in Malaysia (loaded only when needed) ----------
+let pt = null; // { mod, sg, zones, my: { code → rows } }
 const ptMins = (n) => (n < 60 ? `${n} min` : `${Math.floor(n / 60)} h${n % 60 ? ` ${n % 60} min` : ''}`);
-/** Shown when the person (or, if we don't know where they are, the map) is in Singapore. */
-function prayerTimesWanted() {
-  if (state.aiming || !map) return false;
-  const at = state.here || map.getCenter();
-  return inSingapore({ lat: at.lat, lng: at.lng });
+let ptNow = null; // { next, place, source, zone }
+/** Where to show times for: the person if we know where they are, else the middle of the map. */
+const ptSpot = () => { const at = state.here || map.getCenter(); return { lat: at.lat, lng: at.lng }; };
+async function prayerTimesNow() {
+  if (state.aiming || !map) return null;
+  const at = ptSpot();
+  pt ||= { mod: await import('./prayer-time.js'), sg: null, zones: null, my: {} };
+  if (inSingapore(at)) {
+    pt.sg ||= (await import('./prayer-times-sg.js')).PRAYER_TIMES_SG;
+    return { next: pt.mod.nextPrayer(new Date(), pt.sg), place: 'Singapore', source: 'MUIS Muslim Prayer Timetable', estimatedBy: 'MUIS' };
+  }
+  if (!inMalaysiaBox(at.lat, at.lng)) return null;
+  pt.zones ||= await (await fetch('/prayer-times-my/zones.json')).json();
+  const picked = store.get('myZone');
+  // A zone picked by hand counts only near that zone (within 80 km), so travelling elsewhere goes back to the nearest one.
+  const mine = pt.zones.find((z) => z.code === picked);
+  const chosen = mine && pt.mod.zoneFor(at.lat, at.lng, [{ ...mine, auto: true }], 80);
+  const zone = chosen || pt.mod.zoneFor(at.lat, at.lng, pt.zones);
+  if (!zone) return null;
+  pt.my[zone.code] ||= await (await fetch(`/prayer-times-my/${zone.code}.json`)).json();
+  const next = pt.mod.nextPrayer(new Date(), pt.my[zone.code], false);
+  return next && { next, place: 'Malaysia', source: 'JAKIM e-Solat', zone, picked: !!chosen };
 }
 async function updatePrayerTimes() {
   const pill = $('pray-now');
-  if (!prayerTimesWanted()) { pill.hidden = true; closePrayerCard(); return; }
-  if (!pt) {
-    const [mod, data] = await Promise.all([import('./prayer-time.js'), import('./prayer-times-sg.js')]);
-    pt = { mod, table: data.PRAYER_TIMES_SG };
-  }
-  const next = pt.mod.nextPrayer(new Date(), pt.table);
+  const now = await prayerTimesNow();
+  ptNow = now;
+  if (!now) { pill.hidden = true; closePrayerCard(); return; }
+  const { next } = now;
   $('pray-now-text').replaceChildren(h('b', null, `${next.name} ${next.time}`), ` · in ${ptMins(next.inMinutes)}`);
   pill.setAttribute('aria-label', `Next prayer: ${next.name} at ${next.time}, in ${ptMins(next.inMinutes)}. Show today's prayer times`);
   pill.hidden = false;
-  if (!$('pray-card').hidden) fillPrayerCard(next);
+  if (!$('pray-card').hidden) fillPrayerCard();
 }
 const prayerTimesSoon = debounce(() => updatePrayerTimes().catch(() => {}), 300);
-function fillPrayerCard(next) {
+function zonePicker(now) {
+  const states = [...new Set(pt.zones.map((z) => z.state))];
+  const sel = h('select', { id: 'pt-zone', 'aria-label': 'Prayer time zone', onchange: (e) => { store.set('myZone', e.target.value || null); updatePrayerTimes(); } },
+    h('option', { value: '' }, 'Nearest zone (automatic)'),
+    ...states.map((s) => h('optgroup', { label: s }, ...pt.zones.filter((z) => z.state === s).map((z) => h('option', { value: z.code }, `${z.code}: ${z.areas}`)))));
+  sel.value = now.picked ? now.zone.code : '';
+  return h('label', { class: 'pt-zone' }, h('span', null, 'Zone'), sel);
+}
+function fillPrayerCard() {
+  const now = ptNow;
+  if (!now) return;
+  const { next } = now;
   const { today } = next;
   const day = new Date(`${today.date}T12:00:00+08:00`).toLocaleDateString('en-SG', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Asia/Singapore' });
   const nowMin = pt.mod.sgNow().minutes;
   const toMin = (hm) => +hm.slice(0, 2) * 60 + +hm.slice(3);
   $('pray-card').replaceChildren(h('div', null,
     h('p', { class: 'f-head' }, 'Prayer times today'),
-    h('p', { class: 'pt-day' }, day, ' · Singapore'),
+    h('p', { class: 'pt-day' }, day, ' · ', now.place),
+    now.zone ? h('p', { class: 'pt-note pt-area' }, `${now.zone.code}: ${now.zone.areas}`) : null,
     h('ol', { class: 'pt-list' }, ...pt.mod.PRAYERS.map((p) => h('li', {
       class: [p === next.name && !next.tomorrow ? 'next' : '', toMin(today.times[p]) <= nowMin ? 'past' : '', p === 'Syuruk' ? 'sunrise' : ''].join(' ').trim() || null
     }, h('span', null, p === 'Syuruk' ? 'Syuruk (sunrise)' : p), h('b', null, today.times[p])))),
     next.tomorrow ? h('p', { class: 'pt-note' }, `Next: Subuh tomorrow at ${next.time}`) : null,
-    today.estimated ? h('p', { class: 'pt-note' }, 'Estimated: MUIS has not published this date yet.') : null,
-    h('p', { class: 'pt-note' }, 'Source: MUIS Muslim Prayer Timetable.'),
+    today.estimated ? h('p', { class: 'pt-note' }, `Estimated: ${now.estimatedBy} has not published this date yet.`) : null,
+    now.zone ? zonePicker(now) : null,
+    h('p', { class: 'pt-note' }, `Source: ${now.source}.`),
     h('div', { class: 'f-foot' },
       h('button', { class: 'btn', type: 'button', onclick: prayNearHere }, '🕌 Places to pray near here'),
       h('button', { class: 'btn primary', type: 'button', onclick: () => { closePrayerCard(); $('pray-now').focus(); } }, 'Done'))));
 }
 function openPrayerCard() {
+  if (!ptNow) return;
   map.closePopup();
   closeFilterMenu();
-  fillPrayerCard(pt.mod.nextPrayer(new Date(), pt.table));
+  fillPrayerCard();
   $('pray-card').hidden = false;
   $('pray-now').setAttribute('aria-expanded', 'true');
-  $('pray-card').querySelector('button')?.focus();
+  $('pray-card').querySelector('button, select')?.focus();
 }
 function closePrayerCard() {
   if ($('pray-card').hidden) return;
@@ -231,8 +314,7 @@ function prayNearHere() {
   closePrayerCard();
   state.filter.mosque = state.filter.musollah = true;
   paintFilters();
-  const at = state.here && inSingapore({ lat: state.here.lat, lng: state.here.lng }) ? state.here : map.getCenter();
-  map.setView(at, Math.max(map.getZoom(), 16));
+  map.setView(ptSpot(), Math.max(map.getZoom(), 16));
 }
 function startPrayerTimes() {
   const pill = h('button', { id: 'pray-now', class: 'chip pray-now', type: 'button', hidden: true, 'aria-haspopup': 'dialog', 'aria-expanded': 'false', 'aria-controls': 'pray-card',
@@ -1715,8 +1797,12 @@ const search = debounce(async () => {
   const mallHits = malls.map((x, i) => ({ ...x, at: (inMalls[i].value || [])[0] })).filter((m) => m.at);
   if (mallHits.length) kids.push(h('h3', null, 'Malls and MRT stations'), ...mallHits.map((m) => result(h('span', { 'aria-hidden': 'true' }, m.icon), m.name,
     m.icon === '🚇' ? 'See the halal spots at this station' : m.town ? `${m.town}, Malaysia` : 'See the halal spots in this mall', () => pickAddress({ lat: m.at.lat, lng: m.at.lng }))));
-  const pray = state.aiming ? [] : prayerSpots(q, map.getCenter()).filter((x) => state.filter[x.kind]).slice(0, 4);
-  if (pray.length) kids.push(h('h3', null, 'Places to pray'), ...pray.map((x) => result(h('span', { 'aria-hidden': 'true', icon: prayIcon(x) === MAT ? MAT : undefined }, x.kind === 'mosque' ? '🕌' : null), x.name, x.address, () => openPrayer(x))));
+  const near = map.getCenter();
+  const myPray = state.aiming || q.length < 3 ? [] : await myPrayerSpots(q, near).catch(() => []);
+  if (mine !== searchSeq) return;
+  const d2 = (x) => (x.lat - near.lat) ** 2 + (x.lng - near.lng) ** 2;
+  const pray = state.aiming ? [] : [...prayerSpots(q, near), ...myPray].filter((x) => state.filter[x.kind]).sort((x, y) => d2(x) - d2(y)).slice(0, 4);
+  if (pray.length) kids.push(h('h3', null, 'Places to pray'), ...pray.map((x) => result(h('span', { 'aria-hidden': 'true', icon: prayIcon(x) === MAT ? MAT : undefined }, x.kind === 'mosque' ? '🕌' : null), x.name, x.address || `${x.kind === 'mosque' ? 'Masjid' : 'Surau'} · ${x.where || 'Malaysia'}`, () => openPrayer(x))));
   if (places.length) kids.push(h('h3', null, 'Halal spots'), ...places.map((p) => result(h('span', null, iconOf(p)), p.name, [spotOf(p)?.name, levelName(p.level), p.address].filter(Boolean).join(' · '), () => { resetSearch(); go(p.id); })));
   if (found.length) kids.push(h('h3', null, 'Addresses'), ...found.map((a) => result(h('span', { icon: I.pin }), a.name, a.address, () => pickAddress(a))));
   if (!kids.length) kids.push(h('p', null, addr.status === 'rejected' ? 'Address search is not available right now.' : 'Nothing found. Try a street name or postal code.'));
