@@ -16,7 +16,7 @@ export const I = {
   pen: svg('<path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16v4Z"/><path d="M13.5 6.5l4 4"/>'),
   user: svg('<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>'),
   go: svg('<path d="M4 11.5 20 4l-7.5 16-2-6.5-6.5-2Z"/>'),
-  share: svg('<path d="M12 15V4M8 7.5 12 3.5l4 4M5 13v6h14v-6"/>'),
+  share: svg('<path d="M14 4l7 7-7 7"/><path d="M21 11h-8a9 9 0 0 0-9 9"/>'), // curved forward arrow
   check: svg('<path d="M5 12.5l4.5 4.5L19 7.5"/>'),
   shop: svg('<path d="M4 10v10h16V10M3 10l2-6h14l2 6M9 20v-6h6v6"/>')
 };

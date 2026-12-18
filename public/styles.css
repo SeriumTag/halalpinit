@@ -304,10 +304,10 @@ input.in.code { font-size: 26px; letter-spacing: .4em; text-align: center; font-
 label.check { display: flex; gap: 10px; align-items: center; font-weight: 700; cursor: pointer; }
 .setup { position: fixed; inset: 40% 20px auto; padding: 20px; border-radius: 20px; background: #fff; box-shadow: var(--shadow); font-weight: 800; text-align: center; z-index: 5000; }
 
-/* Big screens look like the phone: the same bottom card and tab bar, in a phone-width column over the full map. */
+/* Big screens look like the phone: the search bar and tab bar stretch across, the card stays a comfortable reading width in the middle. */
 @media (min-width: 600px) {
-  #top, #sheet, #dock { left: 50%; right: auto; width: 480px; translate: -50% 0; }
-  #dock { border-radius: 26px 26px 0 0; }
+  #sheet { left: 50%; right: auto; width: min(560px, calc(100% - 24px)); translate: -50% 0; }
+  .dock-btn { max-width: 140px; }
 }
 @media (max-width: 350px) { .types { grid-template-columns: repeat(3, 1fr); } .two { grid-template-columns: 1fr; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; } .yum { display: none; } }
