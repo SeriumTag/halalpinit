@@ -530,7 +530,7 @@ function locCard(mode) {
   const middle = h('button', { class: 'app', type: 'button', onclick: () => {
     close();
     const c = map.getCenter();
-    nearSpot({ lat: c.lat, lng: c.lng, label: 'the middle of the map' });
+    nearSpot({ lat: c.lat, lng: c.lng, label: 'the middle of the map' }, { ask: true });
   } }, h('span', { 'aria-hidden': 'true' }, '🗺️'), h('b', null, 'Use the middle of the map'), h('small', null, 'Move the map later and tap this again'));
   const tryAgain = () => { close(); nearMe(); };
   if (mode === 'ask') {
@@ -976,7 +976,7 @@ function askMood() {
   const off = h('input', { type: 'checkbox', checked: !!store.get('moodOff'), onchange: (e) => store.set('moodOff', e.target.checked) });
   dlg.replaceChildren(
     h('button', { class: 'icon-btn x', type: 'button', 'aria-label': 'Close', icon: I.x, onclick: () => dlg.close() }),
-    h('h2', { id: 'mood-title' }, 'What do you feel like?'), h('p', { class: 'muted' }, 'Halal food within 2 km of you'),
+    h('h2', { id: 'mood-title' }, 'What do you feel like?'), h('p', { class: 'muted' }, `Halal food within 2 km of ${fromWhere()}`),
     h('div', { class: 'apps' },
       MOODS.map(([k, icon, label]) => {
         const n = count(k);
@@ -988,7 +988,8 @@ function askMood() {
       }),
       h('button', { class: 'app', type: 'button', onclick: () => { dlg.close(); $('q').focus(); } },
         h('span', { 'aria-hidden': 'true' }, '🔍'), h('b', null, 'Search for a food or place'), h('small', null, 'noodle, Indian, prata…'))),
-    h('label', { class: 'check' }, off, h('span', null, "Don't ask me again")));
+    h('label', { class: 'check' }, off, h('span', null, "Don't ask me again")),
+    state.spot && state.locOff && h('button', { class: 'link small mood-real', type: 'button', onclick: () => { dlg.close(); locCard('help'); } }, '📍 Use my real location instead'));
   dlg.showModal();
 }
 function renderPlaceAgain() { if (state.current) openPlace(state.current.id); }
@@ -2072,10 +2073,10 @@ const search = debounce(async () => {
   if (ft.cat && !state.aiming) kids.push(h('h3', null, 'Food'), result(h('span', { 'aria-hidden': 'true' }, ft.cat.icon), `${ft.cat.label}: every spot within 2 km`,
     centre() ? `Around ${state.spot ? state.spot.label : 'you'}, on the map` : 'Around the middle of the map', () => showMatch(ft)));
   if (towns.length) kids.push(h('h3', null, 'Areas'), ...towns.slice(0, 3).map((x) => result(h('span', { 'aria-hidden': 'true' }, '📍'), x.name,
-    'See the halal spots in this area', () => pickAddress({ lat: x.lat, lng: x.lng }, 15))));
+    'Halal food within 2 km of this area', () => pickAddress({ lat: x.lat, lng: x.lng, name: x.name }, 15))));
   const mallHits = malls.map((x, i) => ({ ...x, at: (inMalls[i].value || [])[0] })).filter((m) => m.at);
   if (mallHits.length) kids.push(h('h3', null, 'Malls and MRT stations'), ...mallHits.map((m) => result(h('span', { 'aria-hidden': 'true' }, m.icon), m.name,
-    m.icon === '🚇' ? 'See the halal spots at this station' : m.town ? `${m.town}, Malaysia` : 'See the halal spots in this mall', () => pickAddress({ lat: m.at.lat, lng: m.at.lng }))));
+    m.icon === '🚇' ? 'Halal food around this station' : m.town ? `${m.town}, Malaysia` : 'Halal food in and around this mall', () => pickAddress({ lat: m.at.lat, lng: m.at.lng, name: m.name }))));
   const near = map.getCenter();
   const myPray = state.aiming || q.length < 3 ? [] : await myPrayerSpots(q, near).catch(() => []);
   if (mine !== searchSeq) return;
@@ -2091,29 +2092,22 @@ const search = debounce(async () => {
   if (pc && /^\d+$/.test(q.trim())) found.splice(0, found.length, ...found.filter(inCountry));
   if (pcAt) kids.unshift(h('h3', null, 'Postcode'), result(h('span', { 'aria-hidden': 'true' }, '📍'), `Halal food within 2 km of ${pc.code}`,
     pcAt.address.replace(new RegExp(`\\b${pc.code}\\b,? ?`), '').replace(/^,\s*|,\s*$/g, '') || (pc.country === 'sg' ? 'Singapore' : 'Malaysia'),
-    () => nearSpot({ lat: pcAt.lat, lng: pcAt.lng, label: pc.code })));
+    () => nearSpot({ lat: pcAt.lat, lng: pcAt.lng, label: pc.code }, { ask: true })));
   if (found.length) kids.push(h('h3', null, 'Addresses'), ...found.map((a) => result(h('span', { icon: I.pin }), a.name, a.address, () => pickAddress(a))));
   if (!kids.length) kids.push(h('p', null, addr.status === 'rejected' ? 'Address search is not available right now.' : 'Nothing found. Try a street name or postal code.'));
   $('results').replaceChildren(...kids);
   $('results').hidden = false;
 }, 350);
 function resetSearch() { searchSeq++; $('q').value = ''; $('q-clear').hidden = true; closeResults(); $('q').blur(); }
-function pickAddress(a, zoom = 17) {
+/** A place picked in search: while pinning it moves the pin; otherwise it is "near me" around that place (circle, list, pop-up). */
+function pickAddress(a) {
   resetSearch();
-  if (state.aiming) {
-    aimAt(a);
-  } else {
-    state.mode = 'area';
-    state.spot = null;
-    $('near').setAttribute('aria-pressed', 'false');
-    map.setView([a.lat, a.lng], zoom);
-    if (state.found) state.found.remove();
-    state.found = L.circleMarker([a.lat, a.lng], { radius: 9, color: '#fff', weight: 3, fillColor: '#db2c49', fillOpacity: 1, interactive: false }).addTo(map);
-  }
+  if (state.aiming) aimAt(a);
+  else nearSpot({ lat: a.lat, lng: a.lng, label: a.name || 'this place' }, { ask: true });
 }
 
 /** Halal spots within 2 km of a searched postcode: like Near me, but around that spot instead of the person. */
-function nearSpot(a) {
+function nearSpot(a, { ask = false } = {}) {
   resetSearch();
   state.spot = { lat: a.lat, lng: a.lng, label: a.label };
   state.mode = 'near';
@@ -2124,7 +2118,10 @@ function nearSpot(a) {
   if (ring) ring.setLatLng(state.spot);
   else ring = L.circle(state.spot, { radius: RADIUS, color: '#0b7f52', weight: 2, dashArray: '6 8', fillColor: '#0b7f52', fillOpacity: 0.05, interactive: false }).addTo(map);
   map.fitBounds(ring.getBounds(), { paddingTopLeft: [10, 120], paddingBottomRight: [10, 90] });
-  load().then(() => { if (wide() || state.view === 'list') renderList(); });
+  load().then(() => {
+    if (wide() || state.view === 'list') renderList();
+    if (ask && !state.aiming && !store.get('moodOff')) askMood();
+  });
   prayerTimesSoon();
 }
 
@@ -2235,7 +2232,16 @@ function buildDock() {
     btn('near', 'Near me', I.near, async () => {
       if (state.aiming) return;
       closeResults();
-      if (await locState() === 'denied') { state.locOff = true; paintLoc(); locCard('help'); } else nearMe();
+      if (await locState() !== 'denied') return nearMe();
+      state.locOff = true;
+      paintLoc();
+      // Location is blocked, but they picked a place: "near me" means near that place.
+      if (state.spot && !store.get('moodOff')) {
+        state.mode = 'near';
+        if (ring) map.fitBounds(ring.getBounds(), { paddingTopLeft: [10, 120], paddingBottomRight: [10, 90] });
+        await load();
+        askMood();
+      } else locCard('help');
     }),
     btn('list-btn', 'List', I.list, () => { if (state.aiming) stopAim(); leaveHash(); renderList(); }),
     btn('pin-btn', 'Pin it', I.pin, () => { if (!state.aiming && state.view !== 'form') startPin(); }, 'big'),

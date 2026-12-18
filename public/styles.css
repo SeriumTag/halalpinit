@@ -607,3 +607,4 @@ form.local { margin-top: 18px; padding-top: 16px; border-top: 1px dashed var(--l
 .confirm-row { padding-top: 12px; border-top: 1px solid var(--line); }
 .confirm-row .h2 { margin: 0; font-size: 14.5px; color: var(--muted); }
 .confirm-row .claim { min-height: 52px; }
+#mood .mood-real { display: block; margin: 16px auto 0; }
