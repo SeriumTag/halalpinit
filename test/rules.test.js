@@ -17,6 +17,7 @@ before(async () => {
   await sb.db.query("update profiles set role = 'admin' where id = $1", [admin]);
   assert.equal((await sb.db.query('select pins_per_day from settings')).rows[0].pins_per_day, 10);
   await sb.db.query('update settings set pins_per_day = 1000'); // the tests pin a lot as one user
+  await sb.db.query('update settings set blog_open = true'); // the older blog tests still write long posts
 });
 
 const ok = async (fn, args, uid) => {
@@ -637,4 +638,70 @@ test('blog photos: one per post, checked, hidden until the post is up, gone with
   assert.equal(plain.image, null);
   await ok('delete_post', { post_id: post.id }, U[5]);
   assert.equal((await sb.db.query('select count(*)::int as n from post_images where post_id = $1', [post.id])).rows[0].n, 0);
+});
+
+test('Food Moments: one per person per place, 10 to 50 words, checked until trusted, editable, no pen name needed', async () => {
+  const [a, b2, c] = [await pin(), await pin(), await pin()];
+  const me = U[6];
+  const words = (n, w = 'tasty') => Array.from({ length: n }, (_, i) => `${w}${i}`).join(' ');
+  const say = 'The chicken was crispy on the outside and tender inside. The curry was rich, with a generous portion of rice.';
+
+  // Long blog posts are closed.
+  await sb.db.query('update settings set blog_open = false');
+  assert.match((await bad('create_post', { place_id: a.id, title: 'Long post', body: words(80) }, me)).message, /Food Moments/);
+  await sb.db.query('update settings set blog_open = true');
+
+  // Checks: guests, the dish name, 10 to 50 words, no links.
+  assert.equal((await bad('save_moment', { place_id: a.id, dish: 'Katsu curry', body: say })).code, '42501');
+  assert.equal((await bad('save_moment', { place_id: a.id, dish: 'K', body: say }, me)).hint, 'dish');
+  assert.match((await bad('save_moment', { place_id: a.id, dish: 'Katsu curry', body: words(9) }, me)).message, /now 9/);
+  assert.match((await bad('save_moment', { place_id: a.id, dish: 'Katsu curry', body: words(51) }, me)).message, /now 51/);
+  assert.match((await bad('save_moment', { place_id: a.id, dish: 'Katsu curry', body: `${say} www.shop.example` }, me)).message, /links/);
+
+  // No pen name step: the writer is named after the account. A new writer's moment waits.
+  const m = await ok('save_moment', { place_id: a.id, dish: '  Chicken Katsu Curry ', body: `  ${say}\n\n` }, me);
+  assert.deepEqual([m.kind, m.title, m.body, m.penName, m.review], ['moment', 'Chicken Katsu Curry', say, 'User 6', 'waiting']);
+  assert.equal((await ok('place_page', { slug: a.slug })).posts.length, 0);
+  assert.equal((await ok('my_profile', {}, me)).posts.find((x) => x.id === m.id).review, 'waiting');
+
+  // One per place: saving again changes the same moment (and adds a photo).
+  const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(500, 7)]);
+  const image = { data: `data:image/jpeg;base64,${jpeg.toString('base64')}`, width: 800, height: 600 };
+  const m2 = await ok('save_moment', { place_id: a.id, dish: 'Katsu curry', body: words(12), image }, me);
+  assert.equal(m2.id, m.id);
+  assert.equal(m2.image.src, `/img/post/${m.id}.jpg`);
+  assert.equal((await sb.db.query("select count(*)::int as n from posts where kind = 'moment' and blogger_id = $1", [me])).rows[0].n, 1);
+  assert.equal((await ok('save_moment', { place_id: a.id, dish: 'Katsu curry', body: words(12), remove_image: true }, me)).image, null);
+  assert.match((await bad('save_moment', { place_id: b2.id, dish: 'Same words', body: words(12) }, me)).message, /already/);
+
+  // Approved: on the place page, moments before older blog posts, with the whole text; not in the sitemap.
+  await ok('admin_review_post', { post_id: m.id, approve: true }, admin);
+  const page = await ok('place_page', { slug: a.slug });
+  assert.deepEqual([page.posts[0].id, page.posts[0].kind, page.posts[0].body], [m.id, 'moment', words(12)]);
+  assert.equal((await ok('sitemap_entries', {})).posts.some((x) => x.slug === m2.slug), false);
+  assert.ok((await ok('posts_recent', {})).some((x) => x.id === m.id));
+
+  // An untrusted writer's change goes back to a check; after 3 approved, the writer is trusted and changes stay up.
+  assert.equal((await ok('save_moment', { place_id: a.id, dish: 'Katsu curry', body: say }, me)).review, 'waiting');
+  await ok('admin_review_post', { post_id: m.id, approve: true }, admin);
+  for (const p of [b2, c]) {
+    const x = await ok('save_moment', { place_id: p.id, dish: 'Nasi lemak', body: `${words(15, `p${p.id}w`)}` }, me);
+    await ok('admin_review_post', { post_id: x.id, approve: true }, admin);
+  }
+  assert.equal((await ok('my_profile', {}, me)).blogger.trusted, true);
+  assert.equal((await ok('save_moment', { place_id: a.id, dish: 'Katsu curry', body: `${say} Worth it.` }, me)).review, 'live');
+
+  // Merging a place listed twice keeps one moment per person: the one at the kept place.
+  const twin = await pin();
+  const other = await ok('save_moment', { place_id: twin.id, dish: 'Twin dish', body: words(11, 'twin') }, me);
+  const someone = await ok('save_moment', { place_id: twin.id, dish: 'Their dish', body: words(11, 'their') }, U[7]);
+  await ok('admin_merge_place', { keep_id: a.id, drop_id: twin.id }, admin);
+  const left = (await sb.db.query("select id, place_id from posts where id = any($1::bigint[])", [[m.id, other.id, someone.id]])).rows;
+  assert.deepEqual(left.map((r) => [Number(r.id), Number(r.place_id)]).sort((x, y) => x[0] - y[0]), [[m.id, a.id], [someone.id, a.id]]);
+
+  // Delete it, then the place is free for a new one.
+  await ok('delete_post', { post_id: m.id }, me);
+  const again = await ok('save_moment', { place_id: a.id, dish: 'Teh tarik', body: words(20, 'sweet') }, me);
+  assert.notEqual(again.id, m.id);
+  assert.equal(again.review, 'live');
 });

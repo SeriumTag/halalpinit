@@ -47,3 +47,8 @@ footer { max-width: 720px; margin: 0 auto; padding: 20px 16px 40px; border-top: 
 .post .text blockquote p { margin: 0; }
 .card.has-img { grid-template-columns: 72px 1fr; column-gap: 14px; }
 .card.has-img img { grid-row: span 3; width: 72px; height: 72px; object-fit: cover; border-radius: 12px; background: var(--mist); }
+.moment { display: grid; gap: 4px; padding: 14px 0; border-bottom: 1px solid var(--line); }
+.moment img { width: 100%; height: auto; max-height: 360px; object-fit: cover; border-radius: 14px; }
+.moment b { font-size: 19px; font-weight: 800; }
+.moment p { margin: 0; font-size: 17px; line-height: 1.5; }
+.moment small { color: var(--muted); font-size: 14px; }

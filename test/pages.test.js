@@ -206,3 +206,16 @@ test('IndexNow only announces real place and post pages', async () => {
   assert.equal(await pageToAnnounce('https://evil.example/food/real-1', fake), null);
   assert.equal(await pageToAnnounce('/admin', fake), null);
 });
+
+test('place page: Food Moments shown whole and escaped, older blog posts below as links', () => {
+  const moment = { id: 9, kind: 'moment', slug: 'katsu-9', title: `Katsu ${evil}`, body: `Crispy and tender ${evil}`, penName: 'Aisyah <b>',
+    createdAt: '2026-12-18T10:00:00Z', image: { src: '/img/post/9.jpg', w: 800, h: 600 } };
+  const html = placeHtml({ place, posts: [moment, post] }, origin);
+  noRawUserHtml(html);
+  assert.match(html, /<h2>Food Moments<\/h2>\n<div class="moment"><img src="\/img\/post\/9\.jpg"/);
+  assert.match(html, /Crispy and tender &lt;\/script&gt;/);
+  assert.match(html, /by Aisyah &lt;b&gt;/);
+  assert.match(html, /<h2>Older blog posts<\/h2>\n<a class="card" href="\/blog\/great-soup-3"/);
+  assert.match(html, /<meta name="description" content="[^"]*1 Food Moment\./);
+  assert.match(placeHtml({ place, posts: [] }, origin), /No Food Moments yet/);
+});

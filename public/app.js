@@ -31,7 +31,8 @@ const centre = () => state.spot || state.here;
 const fromWhere = () => (state.spot ? state.spot.label : 'you');
 const metres = (p) => (centre() ? L.latLng(p.lat, p.lng).distanceTo(centre()) : null);
 const far = (m) => (m === null ? '' : m < 950 ? `${Math.max(10, Math.round(m / 10) * 10)} m` : `${(m / 1000).toFixed(m < 9500 ? 1 : 0)} km`);
-const wide = () => matchMedia('(min-width: 860px)').matches;
+// Computers get the same layout as phones (a bottom card over the map), so the side-list layout is off.
+const wide = () => false;
 const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const loved = (p) => p.worth.two * 2 + p.worth.one;
 
@@ -657,13 +658,19 @@ function renderPlace(p, posts, flags = []) {
 
   const flagBtn = (label, hint, fn) => h('button', { class: 'claim flag-opt', type: 'button', onclick: () => needLogin(fn) },
     h('span', { class: 'tick', 'aria-hidden': 'true' }, '⚑'), h('span', { class: 'mid' }, h('b', null, label), hint && h('small', null, hint)));
+  const mineHere = myMoment(p.id);
+  const moments = posts.filter((x) => x.kind === 'moment' && x.id !== mineHere?.id);
+  const blogs = posts.filter((x) => x.kind !== 'moment');
+  const shown = moments.length + (mineHere ? 1 : 0);
   const [blogBtnEl, blogBox] = hiddenPanel(p, 'blog', {
-    id: 'blog-box', title: 'From food bloggers', btnClass: 'blog', icon: I.pen, n: posts.length,
-    btnLabel: posts.length ? `Food bloggers (${count(posts.length, 'post')})` : 'Food bloggers',
+    id: 'blog-box', title: 'Food Moments', btnClass: 'blog', icon: I.pen, n: shown,
+    btnLabel: shown ? `Food Moments (${shown})` : 'Food Moments',
     body: [
-      posts.length ? posts.map((x) => h('a', { class: x.image ? 'post has-img' : 'post', href: `/blog/${encodeURIComponent(x.slug)}` }, postThumb(x), h('b', null, x.title), h('small', null, `by ${x.penName}`), h('span', null, x.excerpt)))
-        : h('p', { class: 'muted' }, 'No posts yet.'),
-      blogger?.status !== 'rejected' && h('button', { class: 'btn soft wide', type: 'button', icon: I.pen, onclick: () => writeAbout(p) }, 'Write about this place')] });
+      mineHere && h('div', { class: 'moment-mine' }, h('p', { class: `review ${mineHere.review || 'live'}` }, mineHere.review === 'live' ? 'Yours' : `Yours · ${MOMENT_STATUS[mineHere.review]}`), momentCard(mineHere)),
+      moments.map((x) => momentCard(x)),
+      !shown && h('p', { class: 'muted' }, 'No Food Moments yet. Ate here? Share one dish in a few words.'),
+      blogger?.status !== 'rejected' && h('button', { class: 'btn soft wide', type: 'button', icon: I.pen, onclick: () => shareMoment(p) }, mineHere ? 'Edit your Food Moment' : 'Share a Food Moment'),
+      blogs.length > 0 && [h('p', { class: 'label', style: { 'margin-top': '16px' } }, 'Older blog posts'), blogs.map((x) => momentCard(x))]] });
   const [flagBtnEl, changes] = hiddenPanel(p, 'changes', {
     id: 'flag-box', title: 'Flag a problem', btnClass: 'flag', iconText: '⚑', n: flags.length,
     btnLabel: flags.length ? `Flag a problem (${count(flags.length, 'flag')} to check)` : 'Flag a problem',
@@ -901,67 +908,71 @@ function ownerForm(p) {
 }
 
 /** A small square of a post's photo, for lists of posts. */
+// ---------- Food Moments ----------
+// One dish or one meal in 10 to 50 words, with an optional photo. One per person per place, editable any time.
+const MOMENT_EXAMPLE = {
+  dish: 'Chicken Katsu Curry',
+  body: 'The chicken was crispy on the outside and tender inside. The curry was rich and flavourful, with a generous portion of rice. A satisfying meal for anyone craving Japanese comfort food!'
+};
+const MOMENT_STATUS = { live: 'Up', waiting: '⏳ Waiting for a quick check', reported: 'Being checked', rejected: 'Not approved: edit it to try again', hidden: 'Hidden' };
+const wordCount = (t) => (t.trim() ? t.trim().split(/\s+/).length : 0);
+const myMoment = (placeId) => (account.profile?.posts || []).find((x) => x.kind === 'moment' && x.placeId === placeId);
 const postThumb = (x) => x.image && h('img', { class: 'thumb', src: x.image.src, alt: '', width: 64, height: 64, loading: 'lazy' });
 
-function postForm(p) {
+/** A Food Moment card (photo, dish, words, who), or a link card for an older blog post. */
+function momentCard(x, { place = false } = {}) {
+  if (x.kind !== 'moment') {
+    return h('a', { class: x.image ? 'post has-img' : 'post', href: `/blog/${encodeURIComponent(x.slug)}` }, postThumb(x),
+      h('b', null, x.title), h('small', null, place ? `${x.placeName} · by ${x.penName}` : `by ${x.penName}`), h('span', null, x.excerpt));
+  }
+  const mine = account.profile?.posts?.some((m) => m.id === x.id);
+  return h('article', { class: x.image ? 'moment has-img' : 'moment' },
+    x.image && h('img', { class: 'moment-img', src: x.image.src, alt: x.title, width: x.image.w, height: x.image.h, loading: 'lazy', onerror: (e) => e.target.remove() }),
+    h('div', { class: 'moment-text' },
+      h('b', null, x.title),
+      place && h('a', { class: 'moment-place', href: `/food/${encodeURIComponent(x.placeSlug)}`, onclick: (e) => { e.preventDefault(); go(x.placeId); } }, `📍 ${x.placeName}`),
+      h('p', null, x.body),
+      h('small', null, `by ${x.penName}`,
+        !mine && [' · ', h('button', { class: 'link report-link', type: 'button', onclick: () => needLogin(() => reportView(x.id)) }, 'Report')])));
+}
+
+/** "Share a Food Moment" at a place: sign in, then the form (which edits the one already there, if any). */
+function shareMoment(p) {
+  needLogin(() => momentForm(p));
+}
+
+function momentForm(p) {
   state.view = 'form';
+  const mine = myMoment(p.id);
   const fields = {};
-  const title = h('input', { class: 'in', maxlength: 100 });
-  const body = h('textarea', { class: 'in', rows: 12, maxlength: 5000, 'data-field': '', placeholder: 'What did you eat? What was it like? Leave a blank line between paragraphs.' });
-  const left = h('p', { class: 'muted small' });
-  const tally = () => { const n = body.value.trim().length; left.textContent = n < 300 ? `${300 - n} more characters to go` : `${n} / 5,000`; };
-  body.addEventListener('input', tally);
-  tally();
-
-  // Formatting: the buttons add simple marks (**bold**, ## heading, - list…) that the post page turns into safe HTML.
-  const edit = (fn) => {
-    const { selectionStart: a, selectionEnd: b, value: v } = body;
-    const [text, selA, selB] = fn(v.slice(0, a), v.slice(a, b), v.slice(b));
-    body.value = text;
-    body.focus();
-    body.setSelectionRange(selA, selB);
-    body.dispatchEvent(new Event('input'));
+  const dish = h('input', { class: 'in', maxlength: 60, value: mine?.title || '', placeholder: `e.g. ${MOMENT_EXAMPLE.dish}`, autocomplete: 'off' });
+  const body = h('textarea', { class: 'in', rows: 5, maxlength: 600, placeholder: 'How did it taste? Was the portion good? How did it look? Worth the money?' });
+  body.value = mine?.body || '';
+  const tally = h('p', { class: 'words', 'aria-live': 'polite' });
+  const tallyUp = () => {
+    const n = wordCount(body.value);
+    tally.textContent = `${count(n, 'word')} · 10 to 50`;
+    tally.className = `words ${n < 10 || n > 50 ? 'off' : n >= 20 && n <= 40 ? 'good' : ''}`;
   };
-  const wrap = (mark, end, hint) => edit((before, sel, after) => {
-    const inner = sel || hint;
-    return [before + mark + inner + end + after, before.length + mark.length, before.length + mark.length + inner.length];
-  });
-  // Puts a mark at the start of each chosen line (or the current line); a list counts 1, 2, 3.
-  const lines = (mark) => edit((before, sel, after) => {
-    const start = before.lastIndexOf('\n') + 1;
-    const head = before.slice(0, start);
-    const chunk = before.slice(start) + sel;
-    const out = chunk.split('\n').map((l, i) => (typeof mark === 'function' ? mark(i) : mark) + l.replace(/^\s*(#{1,3}|>|[-*]|[0-9]{1,3}[.)])\s+/, '')).join('\n');
-    return [head + out + after, head.length, head.length + out.length];
-  });
-  const link = () => {
-    const url = (prompt('Web address for the link (starts with https://)', 'https://') || '').trim();
-    if (!url || url === 'https://') return;
-    if (!/^https?:\/\/[^\s)]+$/.test(url)) return toast('Use a full web address that starts with https://');
-    wrap('[', `](${url})`, 'link text');
-  };
-  const tool = (label, aria, fn) => h('button', { class: 'tool', type: 'button', 'aria-label': aria, title: aria, onclick: fn }, label);
-  const bar = h('div', { class: 'toolbar', role: 'toolbar', 'aria-label': 'Formatting' },
-    tool(h('b', null, 'B'), 'Bold', () => wrap('**', '**', 'bold text')),
-    tool(h('i', null, 'I'), 'Italic', () => wrap('*', '*', 'italic text')),
-    tool('H', 'Heading', () => lines('## ')),
-    tool('• List', 'Bullet list', () => lines('- ')),
-    tool('1. List', 'Numbered list', () => lines((i) => `${i + 1}. `)),
-    tool('❝', 'Quote', () => lines('> ')),
-    tool('🔗', 'Link', link));
+  body.addEventListener('input', tallyUp);
+  tallyUp();
+  const tips = h('div', { class: 'moment-tips', 'aria-label': 'Ideas for what to write' },
+    ...['😋 Taste', '🍛 Portion', '📸 Looks', '💰 Value', '⭐ Overall'].map((t) => h('span', null, t)));
+  const example = h('details', { class: 'moment-example' }, h('summary', null, 'See an example'),
+    h('b', null, MOMENT_EXAMPLE.dish), h('p', null, `"${MOMENT_EXAMPLE.body}"`), h('small', null, count(wordCount(MOMENT_EXAMPLE.body), 'word')));
 
-  // One optional photo, shrunk here so it sends quickly.
+  // One optional photo, shrunk here so it sends quickly. When editing, the current one stays unless removed or replaced.
   let photo = null;
+  let removeOld = false;
   const file = h('input', { type: 'file', accept: 'image/*', class: 'sr-only', id: 'f-photo' });
-  const caption = h('input', { class: 'in', maxlength: 120, placeholder: 'Caption (optional), e.g. The beef rendang' });
   const photoBox = h('div', { class: 'proof' });
-  const pickLabel = h('label', { for: 'f-photo', class: 'btn soft wide' }, 'Add a photo');
+  const pickLabel = h('label', { for: 'f-photo', class: 'btn soft wide' });
   const drawPhoto = () => {
-    photoBox.replaceChildren(...(photo ? [
-      h('img', { src: photo.data, alt: 'Your photo' }),
-      h('button', { class: 'link danger', type: 'button', onclick: () => { photo = null; file.value = ''; drawPhoto(); } }, 'Remove photo')] : []));
-    caption.hidden = !photo;
-    pickLabel.textContent = photo ? 'Choose another photo' : 'Add a photo';
+    const old = !photo && mine?.image && !removeOld;
+    photoBox.replaceChildren(...(photo || old ? [
+      h('img', { src: photo ? photo.data : mine.image.src, alt: 'Your photo', onerror: (e) => e.target.remove() }),
+      h('button', { class: 'link danger', type: 'button', onclick: () => { if (photo) { photo = null; file.value = ''; } else removeOld = true; drawPhoto(); } }, 'Remove photo')] : []));
+    pickLabel.textContent = photo || old ? 'Choose another photo' : 'Add a photo';
   };
   file.addEventListener('change', async () => {
     const f = file.files[0];
@@ -977,64 +988,50 @@ function postForm(p) {
   });
   drawPhoto();
 
-  // Preview: the post as readers will see it.
-  const preview = h('div', { class: 'post-preview', hidden: true });
-  const previewBtn = h('button', { class: 'btn soft', type: 'button' }, 'Preview');
-  previewBtn.addEventListener('click', () => {
-    const on = preview.hidden;
-    if (on) {
-      preview.replaceChildren(
-        h('h2', null, title.value.trim() || 'Your title'),
-        photo && h('figure', { class: 'photo' }, h('img', { src: photo.data, alt: '' }), caption.value.trim() && h('figcaption', null, caption.value.trim())),
-        Object.assign(h('div', { class: 'text' }), { innerHTML: formatPost(body.value) })); // formatPost escapes everything it is given
-    }
-    preview.hidden = !on;
-    bar.hidden = on;
-    body.hidden = on;
-    previewBtn.textContent = on ? 'Back to editing' : 'Preview';
-  });
-
-  const submit = h('button', { class: 'btn primary wide', type: 'submit', icon: I.pen }, 'Publish');
-  const w = account.profile?.blogger;
+  const del = async () => {
+    if (!confirm(`Delete your Food Moment at ${p.name}? You can share a new one after.`)) return;
+    try {
+      await rpc('delete_post', { post_id: mine.id });
+      await refreshAccount().catch(() => {});
+      toast('Deleted.');
+      go(p.id);
+    } catch (e) { toast(e.message); }
+  };
+  const trusted = account.profile?.blogger?.trusted;
+  const submit = h('button', { class: 'btn primary wide', type: 'submit', icon: I.pen }, mine ? 'Save changes' : 'Share');
   const form = h('form', { class: 'form', novalidate: true },
-    formField(fields, 'title', 'Title', title),
-    formField(fields, 'image', 'Photo', h('div', null, file, pickLabel, photoBox)),
-    formField(fields, 'caption', '', caption),
-    formField(fields, 'body', 'Your post', h('div', { class: 'writer' }, bar, body, preview)),
-    h('div', { class: 'row between' }, left, previewBtn),
-    h('p', { class: 'muted small' }, 'Tip: select some words, then tap B, I or 🔗. Start a line with H, a list or a quote.'),
-    w && !w.trusted && h('p', { class: 'muted small' }, `To keep HalalPinIt friendly, a new writer's first ${w.trustAfter || 3} posts are checked before they appear. Please write about the food, in your own words, with at most 2 links.`),
-    submit);
+    h('p', { class: 'muted' }, 'One dish or one meal, in a few words. You can share one Food Moment per place and change it any time.'),
+    mine && mine.review !== 'live' && h('p', { class: `status ${mine.review === 'rejected' ? 'rejected' : 'pending'}` }, MOMENT_STATUS[mine.review]),
+    formField(fields, 'dish', 'Dish or meal', dish),
+    formField(fields, 'image', 'Photo', h('div', null, file, pickLabel, photoBox), '(optional)'),
+    formField(fields, 'body', 'Your Food Moment', body),
+    tally, tips, example,
+    !trusted && h('p', { class: 'muted small' }, 'To keep HalalPinIt friendly, a new member\'s first 3 Food Moments are checked before they appear. Please write about the food, in your own words.'),
+    submit,
+    mine && h('button', { class: 'link danger', type: 'button', style: { 'margin-top': '10px' }, onclick: del }, 'Delete my Food Moment'));
   form.addEventListener('submit', async (e) => {
     e.preventDefault(); clearErrors(form); submit.disabled = true;
     try {
-      const image = photo ? { ...photo, caption: caption.value } : null;
-      const post = await rpc('create_post', { place_id: p.id, title: title.value, body: body.value, image });
+      const m = await rpc('save_moment', { place_id: p.id, dish: dish.value, body: body.value, image: photo, remove_image: removeOld && !photo });
       celebrate();
-      refreshAccount().catch(() => {});
-      if (post.review === 'waiting') return postWaiting(p);
-      announce(`/blog/${encodeURIComponent(post.slug)}`);
-      location.href = `/blog/${encodeURIComponent(post.slug)}`;
+      await refreshAccount().catch(() => {});
+      if (m.review === 'waiting') return momentWaiting(p);
+      toast(mine ? 'Saved.' : 'Shared. Thank you!');
+      go(p.id);
     } catch (err) { submit.disabled = false; showError(fields, err); }
   });
-  show(head('Write about it', p.name, { back: () => openPlace(p.id) }), h('div', { class: 'scroll' }, form));
+  show(head(mine ? 'Your Food Moment' : 'Share a Food Moment', p.name, { back: () => go(p.id) }), h('div', { class: 'scroll' }, form));
   snap('full');
 }
 
-function postWaiting(p) {
+function momentWaiting(p) {
   state.view = 'form';
-  const n = account.profile?.blogger?.trustAfter || 3;
-  show(head('Thank you!', p.name, { back: () => openPlace(p.id) }), h('div', { class: 'scroll' },
+  show(head('Thank you!', p.name, { back: () => go(p.id) }), h('div', { class: 'scroll' },
     h('div', { class: 'empty empty-card' }, h('div', { class: 'big', 'aria-hidden': 'true' }, '⏳'),
-      h('b', null, 'Your post is waiting for a quick check'),
-      h('p', null, `A new writer's first ${n} posts are read by us before they appear, usually within a day. After that, your posts go up straight away.`),
-      h('button', { class: 'btn primary', type: 'button', onclick: () => openPlace(p.id) }, 'Back to the place'))));
+      h('b', null, 'Your Food Moment is waiting for a quick check'),
+      h('p', null, 'A new member\'s first 3 Food Moments are read by us before they appear, usually within a day. After that, yours go up straight away.'),
+      h('button', { class: 'btn primary', type: 'button', onclick: () => go(p.id) }, 'Back to the place'))));
   snap('full');
-}
-
-/** "Write about this place": sign in, pick a pen name if there is none yet, then the post form. */
-function writeAbout(p) {
-  needLogin(() => (account.profile?.blogger ? postForm(p) : bloggerView({ next: () => postForm(p) })));
 }
 
 // ---------- report a post ----------
@@ -1490,9 +1487,7 @@ async function postsView() {
   state.current = null;
   mark();
   const box = h('div', null, h('p', { class: 'muted' }, 'Loading…'));
-  const blogger = account.profile?.blogger;
-  const action = bloggerButton();
-  show(head('Food blog', 'Written by our bloggers', { action: !wide() && close() }), h('div', { class: 'scroll' }, action, box));
+  show(head('Food Moments', 'One dish, a few words, from people who ate there', { action: !wide() && close() }), h('div', { class: 'scroll' }, momentButton(), box));
   snap('full');
   let last = null;
   const more = async () => {
@@ -1500,60 +1495,12 @@ async function postsView() {
       const rows = await rpc('posts_recent', { before_id: last, lim: 20 });
       if (last === null) box.replaceChildren();
       box.querySelector('.more')?.remove();
-      if (!rows.length && last === null) box.append(h('div', { class: 'empty' }, h('div', { class: 'big' }, '✍️'), h('b', null, 'No posts yet'), h('p', null, 'Be the first to write about a halal spot.')));
-      box.append(...rows.map((x) => h('a', { class: x.image ? 'post has-img' : 'post', href: `/blog/${encodeURIComponent(x.slug)}` }, postThumb(x),
-        h('b', null, x.title), h('small', null, `${x.placeName} · by ${x.penName}`), h('span', null, x.excerpt))));
+      if (!rows.length && last === null) box.append(h('div', { class: 'empty' }, h('div', { class: 'big' }, '🍽️'), h('b', null, 'No Food Moments yet'), h('p', null, 'Open a place you ate at and share what you had.')));
+      box.append(...rows.map((x) => momentCard(x, { place: true })));
       if (rows.length === 20) { last = rows[rows.length - 1].id; box.append(h('button', { class: 'btn soft wide more', type: 'button', onclick: more }, 'Show more')); }
     } catch (e) { box.replaceChildren(h('p', null, e.message)); }
   };
   more();
-}
-
-/** The writer profile: a pen name to start writing, the ladder explained, and how each post is doing. */
-function bloggerView(opts) {
-  const next = typeof opts?.next === 'function' ? opts.next : null;
-  state.view = 'form';
-  const b = account.profile?.blogger;
-  const n = b?.trustAfter || 3;
-  const fields = {};
-  const pen = h('input', { class: 'in', maxlength: 30, value: b?.penName || '', autocomplete: 'off' });
-  const bio = h('textarea', { class: 'in', rows: 3, maxlength: 300, value: b?.bio || '', placeholder: 'A line or two about you and the food you love.' });
-  const site = h('input', { class: 'in', type: 'url', maxlength: 200, value: b?.site || '', placeholder: 'https://', inputmode: 'url' });
-  const submit = h('button', { class: 'btn primary wide', type: 'submit', icon: I.pen }, b ? 'Save' : 'Save and start writing');
-  const back = () => (state.meTab && state.view !== 'posts' ? meView() : postsView());
-  if (b?.status === 'rejected') {
-    show(head('Writing paused', null, { back }), h('div', { class: 'scroll' },
-      h('p', { class: 'status rejected' }, 'Your writing on HalalPinIt has been paused, so your posts are hidden. If you think this is a mistake, write to us from the Privacy page.')));
-    snap('full');
-    return;
-  }
-  const status = !b ? null : b.trusted
-    ? `Trusted writer: your posts go up straight away. Your page: ${location.origin}/b/${encodeURIComponent(b.penName)}`
-    : `You can write now. Your first ${n} posts are checked by us before they appear; after that they go up straight away.`;
-  const REVIEW = { live: 'Up', waiting: 'Waiting for a check', reported: 'Being checked', rejected: 'Not approved', hidden: 'Hidden' };
-  const mine = account.profile?.posts || [];
-  const form = h('form', { class: 'form', novalidate: true },
-    status && h('p', { class: `status ${b.trusted ? 'approved' : 'pending'}` }, status),
-    !b && h('p', { class: 'muted' }, `Anyone can write about the halal places on the map, under a pen name. To keep it friendly, your first ${n} posts are read by us before they appear. After that, your posts go up straight away.`),
-    formField(fields, 'penName', 'Pen name', pen),
-    formField(fields, 'bio', 'About you', bio, '(optional)'),
-    formField(fields, 'site', 'Your blog or site', site, '(optional)'),
-    submit,
-    mine.length > 0 && h('h2', { class: 'h2' }, 'Your posts'),
-    ...mine.map((x) => h('div', { class: 'my-post' }, h('b', null, x.title),
-      h('small', null, `${x.placeName} · `, h('span', { class: `review ${x.review || 'live'}` }, REVIEW[x.review] || 'Up')))));
-  form.addEventListener('submit', async (e) => {
-    e.preventDefault(); clearErrors(form); submit.disabled = true;
-    try {
-      account.profile = await rpc('apply_blogger', { pen_name: pen.value, bio: bio.value, site_url: site.value });
-      showAccount();
-      if (!b) { toast('You are all set. Happy writing!'); return next ? next() : writeBlogView(); }
-      toast('Saved.');
-      bloggerView();
-    } catch (err) { submit.disabled = false; showError(fields, err); }
-  });
-  show(head(b ? 'Your writer profile' : 'Choose your pen name', null, { back }), h('div', { class: 'scroll' }, form));
-  snap('full');
 }
 
 async function meView() {
@@ -1583,7 +1530,7 @@ async function meView() {
     h('div', { class: 'me-stats' }, stat('fav', favN, '♥ Favourites'), stat('pins', pinN, '📍 My pins')));
 
   const tabs = h('div', { class: 'seg me-tabs', role: 'tablist', 'aria-label': 'Me' },
-    tabBtn('fav', '♥ Favourites'), tabBtn('pins', '📍 My pins'), tabBtn('account', '⚙️ Account'));
+    tabBtn('fav', '♥ Favourites'), tabBtn('pins', '📍 My pins'), tabBtn('moments', '🍽️ Moments'), tabBtn('account', '⚙️ Account'));
 
   const body = h('div', { class: 'me-body', role: 'tabpanel' }, tab === 'account' ? accountTab(pr, line) : loading());
   show(head('Me', null, { action: !wide() && close() }), h('div', { class: 'scroll' }, card, tabs, body));
@@ -1614,6 +1561,13 @@ async function meView() {
       ].filter(Boolean) : [h('div', { class: 'empty empty-card' }, h('div', { class: 'big', 'aria-hidden': 'true' }, '♡'),
         h('b', null, 'No favourites yet'), h('p', null, `Tap ♡ on a place you love. You can keep up to ${f.max}.`))]));
     } catch (e) { body.replaceChildren(h('p', null, e.message)); }
+  } else if (tab === 'moments') {
+    const ms = (pr.posts || []).filter((x) => x.kind === 'moment');
+    body.replaceChildren(...(ms.length ? ms.map((x) => h('div', { class: 'my-moment' },
+      h('p', { class: `review ${x.review || 'live'}` }, MOMENT_STATUS[x.review] || 'Up'), momentCard(x, { place: true }),
+      h('button', { class: 'mini', type: 'button', onclick: () => momentForm({ id: x.placeId, name: x.placeName }) }, 'Edit')))
+      : [h('div', { class: 'empty empty-card' }, h('div', { class: 'big', 'aria-hidden': 'true' }, '🍽️'),
+        h('b', null, 'No Food Moments yet'), h('p', null, 'Ate somewhere good? Share one dish in a few words.'), momentButton())]));
   } else if (tab === 'pins') {
     try {
       const ps = await pins;
@@ -1643,9 +1597,8 @@ async function meView() {
 function accountTab(pr, line) {
   return [
     h('section', { class: 'me-section' }, h('h2', null, 'Your roles'),
-      pr.role === 'admin' && h('a', { class: 'btn soft wide', href: '/admin' }, 'Admin: claims, bloggers, posts'),
-      bloggerButton(),
-      pr.blogger && pr.blogger.status !== 'rejected' && h('button', { class: 'link', type: 'button', onclick: () => bloggerView() }, 'Your pen name and posts')),
+      pr.role === 'admin' && h('a', { class: 'btn soft wide', href: '/admin' }, 'Admin: claims, writers, Food Moments'),
+      momentButton()),
     h('details', { class: 'me-section me-how' }, h('summary', null, 'How HalalPinIt works'),
       h('div', { class: 'how' },
         line('📍', 'Pin places you can sit down and eat at.'),
@@ -1658,21 +1611,19 @@ function accountTab(pr, line) {
       h('a', { class: 'btn soft wide', href: '/privacy' }, 'Privacy'),
       h('button', { class: 'btn soft wide', type: 'button', onclick: async () => { await logout(); closeSheet(); load(); toast('Logged out.'); } }, 'Log out')),
     h('section', { class: 'me-section danger-zone' }, h('h2', null, 'Delete account'),
-      h('p', { class: 'muted' }, 'Deleting your account removes your name, favourites, confirmations and blog posts. Places you pinned stay on the map without your name.'),
+      h('p', { class: 'muted' }, 'Deleting your account removes your name, favourites, confirmations and Food Moments. Places you pinned stay on the map without your name.'),
       h('button', { id: 'delete-account', class: 'btn soft wide danger', type: 'button', onclick: deleteAccount }, 'Delete my account'))
   ];
 }
 
-/** Approved bloggers get "Write a blog"; everyone else applies, or checks their application. */
-function bloggerButton() {
-  const b = account.profile?.blogger;
-  if (b?.status === 'rejected') return h('p', { class: 'muted' }, 'Your writing on HalalPinIt has been paused.');
-  return h('button', { class: 'btn soft wide', type: 'button', icon: I.pen, onclick: () => needLogin(writeBlogView) }, 'Write a blog');
+/** "Share a Food Moment" from the feed or the Me page: pick the place first. */
+function momentButton() {
+  if (account.profile?.blogger?.status === 'rejected') return h('p', { class: 'muted' }, 'Your writing on HalalPinIt has been paused.');
+  return h('button', { class: 'btn soft wide', type: 'button', icon: I.pen, onclick: () => needLogin(pickMomentPlace) }, 'Share a Food Moment');
 }
 
-/** Every post is about a place, so first pick one: a favourite, one of your pins, or any place on the map. */
-async function writeBlogView() {
-  if (!account.profile?.blogger) return bloggerView({ next: writeBlogView });
+/** Every Food Moment is about a place, so first pick one: a favourite, one of your pins, or any place on the map. */
+async function pickMomentPlace() {
   const from = state.view;
   state.view = 'write';
   const back = () => (from === 'posts' ? postsView() : meView());
@@ -1680,23 +1631,23 @@ async function writeBlogView() {
   const other = h('button', { class: 'btn soft wide', type: 'button', style: { 'margin-top': '14px' }, onclick: () => {
     closeSheet();
     $('q').focus();
-    toast('Open the place, then tap "Write about this place".');
+    toast('Find the place, open it, then tap "Share a Food Moment".');
   } }, 'Another place? Find it on the map');
-  show(head('Write a blog', 'Which place is it about?', { back }), h('div', { class: 'scroll' }, box, other));
+  show(head('Share a Food Moment', 'Where did you eat?', { back }), h('div', { class: 'scroll' }, box, other));
   snap('full');
-  const pick = { pick: postForm };
+  const pick = { pick: momentForm };
   const [f, ps] = await Promise.all([rpc('my_favourites').catch(() => ({ places: [] })), rpc('my_places').catch(() => [])]);
   const favs = f.places.filter((p) => p.status !== 'removed');
   const pins = ps.filter((p) => p.status !== 'removed' && !favs.some((x) => x.id === p.id)).slice(0, 10);
   box.replaceChildren(...[
     favs.length && h('h2', { class: 'h2' }, 'Your favourites'), ...favs.map((p) => item(p, pick)),
     pins.length && h('h2', { class: 'h2' }, 'Your pins'), ...pins.map((p) => item(p, pick)),
-    !favs.length && !pins.length && h('p', { class: 'muted' }, 'Find the place on the map, open it, and tap "Write about this place".')
+    !favs.length && !pins.length && h('p', { class: 'muted' }, 'Find the place on the map, open it, and tap "Share a Food Moment".')
   ].filter(Boolean));
 }
 
 async function deleteAccount() {
-  if (!confirm('Delete your HalalPinIt account for good?\n\nYour name, favourites, confirmations and blog posts will be removed. This cannot be undone.')) return;
+  if (!confirm('Delete your HalalPinIt account for good?\n\nYour name, favourites, confirmations and Food Moments will be removed. This cannot be undone.')) return;
   try {
     await rpc('delete_my_account');
   } catch (e) { return toast(e.message); }
@@ -1933,7 +1884,7 @@ function buildDock() {
     btn('near', 'Near me', I.near, () => { if (state.aiming) return; closeResults(); nearMe(); }),
     btn('list-btn', 'List', I.list, () => { if (state.aiming) stopAim(); leaveHash(); renderList(); }),
     btn('pin-btn', 'Pin it', I.pin, () => { if (!state.aiming && state.view !== 'form') startPin(); }, 'big'),
-    btn('posts-btn', 'Posts', I.pen, postsView),
+    btn('posts-btn', 'Moments', I.pen, postsView),
     btn('me', 'Log in', I.user, meView));
 }
 function showAccount() {

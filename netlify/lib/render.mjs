@@ -60,6 +60,10 @@ function goThere(p) {
 const postCard = (x, withPlace = true) => `<a class="card${x.image ? ' has-img' : ''}" href="/blog/${esc(x.slug)}">${x.image ? `<img src="${esc(x.image.src)}" alt="" width="72" height="72" loading="lazy">` : ''}<b>${esc(x.title)}</b>
 <small>by ${esc(x.penName)}${withPlace ? ` · ${esc(x.placeName)}` : ''} · ${date(x.createdAt)}</small><span>${esc(clip(x.excerpt, 160))}</span></a>`;
 
+/** A Food Moment, shown whole: one dish, a few words, an optional photo. */
+const momentCard = (x) => `<div class="moment">${x.image ? `<img src="${esc(x.image.src)}" alt="${esc(x.title)}" width="${x.image.w}" height="${x.image.h}" loading="lazy">` : ''}<b>${esc(x.title)}</b>
+<p>${esc(x.body || x.excerpt)}</p><small>by ${esc(x.penName)} · ${date(x.createdAt)} · <a href="/#/report/${x.id}" rel="nofollow">Report</a></small></div>`;
+
 const restaurantLd = (p, origin) => ({
   '@context': 'https://schema.org', '@type': 'Restaurant', name: p.name, url: `${origin}/food/${p.slug}`,
   servesCuisine: 'Halal', address: { '@type': 'PostalAddress', streetAddress: p.address },
@@ -80,13 +84,15 @@ const areaLink = (a) => a && [a.name, `/halal/${a.slug}`];
 const placeTrail = (p) => [areaLink(townOf(p)), areaLink(spotAreaOf(p))].filter(Boolean);
 
 export function placeHtml({ place: p, posts }, origin) {
+  const moments = posts.filter((x) => x.kind === 'moment');
+  const blogs = posts.filter((x) => x.kind !== 'moment');
   const type = TYPES[p.type] || { label: 'Restaurant', icon: '🍽️' };
   const halal = badgeText(p, CONFIRM_AT).map((b) => b.text).join(', ');
   const trail = crumbs([...placeTrail(p), [p.name, `/food/${p.slug}`]], origin);
   return page({
     origin, path: `/food/${p.slug}`,
     title: `${p.name}: ${halal} | HalalPinIt`,
-    description: clip(`${p.name} is a ${type.label.toLowerCase()} at ${spotOf(p) ? `${spotOf(p).name}, ` : ''}${p.address} (${levelName(p.level)}). ${halal}. ${posts.length ? `${posts.length} food blog post${posts.length > 1 ? 's' : ''}.` : ''}`, 160),
+    description: clip(`${p.name} is a ${type.label.toLowerCase()} at ${spotOf(p) ? `${spotOf(p).name}, ` : ''}${p.address} (${levelName(p.level)}). ${halal}. ${moments.length ? `${moments.length} Food Moment${moments.length > 1 ? 's' : ''}.` : ''}`, 160),
     jsonLd: [restaurantLd(p, origin), trail.ld],
     body: `${trail.html}
 <article>
@@ -99,9 +105,12 @@ ${inSingapore(p) ? `<p class="muis">Double-check it yourself on the <a href="${M
 ${p.note ? `<p class="note">${esc(p.note)}</p>` : ''}
 ${goThere(p)}
 </article>
-<section><h2>From our food bloggers</h2>
-${posts.length ? posts.map((x) => postCard(x, false)).join('\n') : '<p class="muted">No posts yet. Bloggers, this one is waiting for you.</p>'}
-</section>`
+<section><h2>Food Moments</h2>
+${moments.length ? moments.map(momentCard).join('\n') : '<p class="muted">No Food Moments yet. Ate here? <a href="/#/p/' + p.id + '">Share one dish in a few words</a>.</p>'}
+</section>${blogs.length ? `
+<section><h2>Older blog posts</h2>
+${blogs.map((x) => postCard(x, false)).join('\n')}
+</section>` : ''}`
   });
 }
 

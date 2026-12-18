@@ -1,4 +1,4 @@
-// Admin page: owner claims, blogger applications and posts. The database checks the admin role on every call.
+// Admin page: owner claims, writers, and Food Moments (and older blog posts). The database checks the admin role on every call.
 import { $, h, toast, rpc, account, onAccount, startAccount, openAuth, logout } from './core.js';
 
 let tab = 'claims';
@@ -42,7 +42,7 @@ async function render() {
       : [h('p', { class: 'muted' }, 'No owner claims waiting. Before approving one, call the shop to check.')];
   } else if (tab === 'bloggers') {
     const state = (b) => (b.status === 'rejected' ? ['rejected', 'stopped'] : b.trusted ? ['approved', 'trusted'] : ['pending', 'new writer']);
-    list = [h('p', { class: 'muted' }, `Anyone can pick a pen name and write. A new writer's posts wait in Posts → To check; after ${q.settings.trustAfter} approved posts they are trusted and go up at once.`),
+    list = [h('p', { class: 'muted' }, `Anyone signed in can share Food Moments, under their account name. A new writer's Food Moments wait in Food Moments → To check; after ${q.settings.trustAfter} approved they are trusted and go up at once.`),
       ...(q.bloggers.length ? q.bloggers.map((b) => h('div', { class: 'box' },
         h('h3', null, b.penName, ' ', h('span', { class: `pill ${state(b)[0]}` }, state(b)[1])),
         h('p', null, `${b.user} (${b.email})`),
@@ -68,45 +68,45 @@ async function render() {
     const review = (p, approve) => async () => {
       try {
         const r = await rpc('admin_review_post', { post_id: p.id, approve });
-        if (approve) announce(`/blog/${encodeURIComponent(r.slug)}`);
-        toast(approve ? 'Post is up.' : p.review === 'waiting' ? 'Post not approved. It stays hidden.' : 'Post hidden.');
+        if (approve) announce(p.kind === 'moment' ? `/food/${encodeURIComponent(p.placeSlug)}` : `/blog/${encodeURIComponent(r.slug)}`);
+        toast(approve ? 'It is up.' : p.review === 'waiting' ? 'Not approved. It stays hidden.' : 'Hidden.');
         render();
       } catch (e) { toast(e.message); }
     };
     const check = q.review.map((p) => h('div', { class: 'box' },
-      h('h3', null, p.title, ' ', h('span', { class: `pill ${p.review === 'waiting' ? 'pending' : 'rejected'}` }, p.review === 'waiting' ? 'new writer' : `reported ${p.reports.length}×`)),
+      h('h3', null, p.kind === 'moment' ? '🍽️ ' : '📝 ', p.title, ' ', h('span', { class: `pill ${p.review === 'waiting' ? 'pending' : 'rejected'}` }, p.review === 'waiting' ? 'new writer' : `reported ${p.reports.length}×`)),
       h('p', { class: 'muted' }, `${p.placeName} · by ${p.penName} · ${when(p.createdAt)}`),
       p.reports.length > 0 && h('p', null, h('b', null, 'Reports: '), p.reports.join(' · ')),
       p.image && postPhoto(p),
-      h('details', { open: p.review === 'waiting' }, h('summary', null, 'Read the post'), h('p', { style: { 'white-space': 'pre-line' } }, p.body)),
+      h('details', { open: p.review === 'waiting' || p.kind === 'moment' }, h('summary', null, p.kind === 'moment' ? 'Food Moment' : 'Read the post'), h('p', { style: { 'white-space': 'pre-line' } }, p.body)),
       h('div', { class: 'row' },
         h('button', { class: 'btn primary', type: 'button', onclick: review(p, true) }, p.review === 'waiting' ? 'Approve' : 'Keep it up'),
         h('button', { class: 'btn soft', type: 'button', onclick: review(p, false) }, p.review === 'waiting' ? 'Reject' : 'Hide it'))));
     const words = h('textarea', { class: 'in', rows: 4, value: q.bannedWords, placeholder: 'One word or phrase per line' });
     const wordsBox = h('details', { class: 'box' }, h('summary', null, h('b', null, 'Banned words'), ` (${q.bannedWords ? q.bannedWords.split('\n').length : 0})`),
-      h('p', { class: 'muted small' }, 'Posts with any of these whole words or phrases are refused. One per line.'),
+      h('p', { class: 'muted small' }, 'Food Moments with any of these whole words or phrases are refused. One per line.'),
       words,
       h('div', { class: 'row' }, h('button', { class: 'btn primary', type: 'button', onclick: decide('admin_set_banned_words', { get words() { return words.value; } }, 'Banned words saved.') }, 'Save')));
     const PILL = { live: null, waiting: ['pending', 'waiting'], reported: ['rejected', 'reported'], rejected: ['rejected', 'not approved'], hidden: ['hidden', 'hidden'] };
     const all = q.posts.map((p) => h('div', { class: 'box' },
-      h('h3', null, p.title, ' ', PILL[p.review] && h('span', { class: `pill ${PILL[p.review][0]}` }, PILL[p.review][1])),
+      h('h3', null, p.kind === 'moment' ? '🍽️ ' : '📝 ', p.title, ' ', PILL[p.review] && h('span', { class: `pill ${PILL[p.review][0]}` }, PILL[p.review][1])),
       h('p', { class: 'muted' }, `${p.placeName} · by ${p.penName} · ${when(p.createdAt)}${p.reports ? ` · ${p.reports} report${p.reports > 1 ? 's' : ''}` : ''}`),
-      h('p', null, p.excerpt),
+      h('p', null, p.body || p.excerpt),
       h('div', { class: 'row' },
-        p.review === 'live' && h('a', { class: 'btn soft', href: `/blog/${encodeURIComponent(p.slug)}`, target: '_blank', rel: 'noopener' }, 'Read'),
+        p.review === 'live' && h('a', { class: 'btn soft', href: p.kind === 'moment' ? `/food/${encodeURIComponent(p.placeSlug)}` : `/blog/${encodeURIComponent(p.slug)}`, target: '_blank', rel: 'noopener' }, 'Read'),
         ['live', 'hidden', 'rejected'].includes(p.review) && h('button', { class: 'btn soft', type: 'button', onclick: decide('admin_set_post_hidden', { post_id: p.id, hidden: p.review === 'live' }, p.review === 'live' ? 'Post hidden.' : 'Post is up.') }, p.review === 'live' ? 'Hide' : 'Put it up'))));
     list = [
       h('h2', { class: 'h2' }, `To check (${check.length})`),
-      ...(check.length ? check : [h('p', { class: 'muted' }, 'Nothing to check. New writers\' posts and reported posts show up here.')]),
+      ...(check.length ? check : [h('p', { class: 'muted' }, 'Nothing to check. New writers\' Food Moments and reported ones show up here.')]),
       wordsBox,
-      h('h2', { class: 'h2' }, 'All posts'),
+      h('h2', { class: 'h2' }, 'All Food Moments and blog posts'),
       ...(all.length ? all : [h('p', { class: 'muted' }, 'No posts yet.')])];
   }
   root.replaceChildren(
     h('div', { class: 'top' }, h('img', { src: '/icon.svg', width: 36, height: 36, alt: '' }), h('h1', null, 'Admin'),
       h('a', { class: 'mini', href: '/', style: { 'text-decoration': 'none', display: 'inline-grid', 'place-items': 'center' } }, 'Map'),
       h('button', { class: 'mini', type: 'button', onclick: logout }, 'Log out')),
-    h('div', { class: 'tabs' }, tabBtn('claims', `Owner claims (${q.claims.length})`), tabBtn('bloggers', `Writers (${q.bloggers.length})`), tabBtn('flags', `Flags (${fl.waiting.length} new)`), tabBtn('posts', toCheck ? `Posts (${toCheck} to check)` : 'Posts'), tabBtn('dups', 'Duplicates'), tabBtn('muis', 'MUIS list')),
+    h('div', { class: 'tabs' }, tabBtn('claims', `Owner claims (${q.claims.length})`), tabBtn('bloggers', `Writers (${q.bloggers.length})`), tabBtn('flags', `Flags (${fl.waiting.length} new)`), tabBtn('posts', toCheck ? `Food Moments (${toCheck} to check)` : 'Food Moments'), tabBtn('dups', 'Duplicates'), tabBtn('muis', 'MUIS list')),
     ...list);
 }
 
@@ -124,7 +124,7 @@ async function dupsList(decide) {
   let pairs;
   try { pairs = await rpc('admin_duplicates'); } catch (e) { return [h('p', null, e.message)]; }
   const intro = h('p', { class: 'muted' }, 'Places that may be listed twice: the same or a very similar name close by, or the same unit and postal code. ' +
-    'Keep the better one: the other leaves the map as "Listed twice", and its favourites, "worth it" votes and blog posts move to the one you keep.');
+    'Keep the better one: the other leaves the map as "Listed twice", and its favourites, "worth it" votes and Food Moments move to the one you keep.');
   if (!pairs.length) return [intro, h('p', { class: 'muted' }, 'No duplicates found.')];
   const side = (x, other) => h('div', { class: 'dup-side' },
     h('h3', null, h('a', { href: `/food/${encodeURIComponent(x.slug)}`, target: '_blank', rel: 'noopener' }, x.name)),
