@@ -14,6 +14,23 @@ export const TYPES = {
 };
 export const CERT_BODIES = ['MUIS', 'JAKIM', 'Other'];
 
+/** "What kind of place is this?": where a food place is, as the community answers it (up to 3 each, once).
+ *  Same keys and order as _kind_list() in supabase/migrations/20261219000001_place_kind.sql: a tie goes to the earlier one. */
+export const PLACE_KINDS = [
+  ['mall', 'Shopping Mall', '🛍️'], ['shopping_centre', 'Shopping Centre', '🏬'], ['hawker', 'Hawker Centre', '🍜'],
+  ['food_court', 'Food Court', '🍱'], ['restaurant', 'Restaurant', '🍽️'], ['cafe', 'Cafe', '☕'],
+  ['kopitiam', 'Coffee Shop / Kopitiam', '🫖'], ['kiosk', 'Food Kiosk', '🥡'], ['market', 'Market', '🧺'],
+  ['mrt', 'MRT Station', '🚇'], ['airport', 'Airport', '✈️'], ['hotel', 'Hotel', '🏨'],
+  ['petrol', 'Petrol Station', '⛽'], ['hospital', 'Hospital', '🏥'], ['school', 'School', '🏫'],
+  ['office', 'Office Building', '🏢'], ['neighbourhood', 'Neighbourhood', '🏘️'], ['street', 'Street / Roadside', '🛣️']
+];
+export const PLACE_KIND_MAX = 3;
+export const kindOf = (key) => PLACE_KINDS.find(([k]) => k === key) || null;
+export const kindLabel = (key) => kindOf(key)?.[1] || '';
+/** The most picked first (ties in list order), as [key, count]. */
+export const kindTotals = (counts) => Object.entries(counts || {}).filter(([k, n]) => kindOf(k) && n > 0)
+  .sort((a, b) => b[1] - a[1] || PLACE_KINDS.findIndex(([k]) => k === a[0]) - PLACE_KINDS.findIndex(([k]) => k === b[0]));
+
 export const levelName = (n) => (n < 0 ? `Basement ${-n}` : n === 0 ? 'Ground' : `Level ${n}`);
 
 /** Links that open a place in each navigation app. */

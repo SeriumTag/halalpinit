@@ -705,3 +705,64 @@ test('Food Moments: one per person per place, 10 to 50 words, checked until trus
   assert.notEqual(again.id, m.id);
   assert.equal(again.review, 'live');
 });
+
+test('"What kind of place is this?": 1 to 3 picks, once per person per place, the most picked shows', async () => {
+  const p = await pin({ name: 'Kind Of Place Diner' });
+  const fresh = await ok('place_detail', { place_id: p.id }, U[1]);
+  assert.equal(fresh.kindTop, null);
+  assert.deepEqual(fresh.kinds, {});
+  assert.equal(fresh.myKinds, null);
+
+  // Guests and unconfirmed emails cannot answer; a bad answer is refused and leaves nothing behind.
+  assert.equal((await bad('submit_place_kind', { place_id: p.id, kinds: ['hawker'] })).code, '42501');
+  assert.equal((await bad('submit_place_kind', { place_id: p.id, kinds: ['hawker'] }, unconfirmed)).hint, 'confirm');
+  for (const kinds of [[], ['mall', 'hawker', 'cafe', 'hotel'], ['castle'], ['mall', 'mall'], null]) {
+    await bad('submit_place_kind', { place_id: p.id, kinds }, U[1]);
+  }
+  assert.equal((await sb.db.query('select count(*)::int as n from place_kinds where place_id = $1', [p.id])).rows[0].n, 0);
+
+  // Up to 3, then final.
+  const a = await ok('submit_place_kind', { place_id: p.id, kinds: ['food_court', 'mall', 'mrt'] }, U[1]);
+  assert.deepEqual(a.myKinds, ['food_court', 'mall', 'mrt']);
+  assert.deepEqual(a.kinds, { food_court: 1, mall: 1, mrt: 1 });
+  assert.equal(a.kindTop, 'mall', 'a tie goes to the kind earlier in the list');
+  assert.equal((await bad('submit_place_kind', { place_id: p.id, kinds: ['hawker'] }, U[1])).hint, 'answered');
+  assert.deepEqual((await ok('place_detail', { place_id: p.id }, U[1])).myKinds, ['food_court', 'mall', 'mrt']);
+
+  // The most picked wins as soon as it leads; others see the counts, not who said what.
+  await ok('submit_place_kind', { place_id: p.id, kinds: ['food_court'] }, U[2]);
+  const seen = await ok('place_detail', { place_id: p.id }, U[3]);
+  assert.equal(seen.kindTop, 'food_court');
+  assert.deepEqual(seen.kinds, { food_court: 2, mall: 1, mrt: 1 });
+  assert.equal(seen.myKinds, null);
+  assert.equal((await ok('place_detail', { place_id: p.id })).kindTop, 'food_court', 'guests see it too');
+  assert.ok((await ok('places_near', { lat: p.lat, lng: p.lng, radius: 200 })).some((x) => x.id === p.id && x.kindTop === 'food_court'));
+
+  // The table cannot be read or written directly.
+  await assert.rejects(sb.db.transaction(async (tx) => {
+    await tx.exec('set local role authenticated');
+    await tx.query('select * from place_kinds');
+  }), /permission denied/);
+});
+
+test('place kinds: merging carries answers over, and a deleted account takes its answers with it', async () => {
+  const keep = await pin({ name: 'Kind Keep' });
+  const drop = await pin({ name: 'Kind Drop Elsewhere' });
+  await ok('submit_place_kind', { place_id: drop.id, kinds: ['hawker'] }, U[4]);
+  await ok('submit_place_kind', { place_id: drop.id, kinds: ['market'] }, U[5]);
+  await ok('submit_place_kind', { place_id: keep.id, kinds: ['cafe'] }, U[5]);
+  await ok('admin_merge_place', { keep_id: keep.id, drop_id: drop.id }, admin);
+  const kept = await ok('place_detail', { place_id: keep.id }, U[5]);
+  assert.deepEqual(kept.myKinds, ['cafe'], 'someone who answered at both keeps the kept place\'s answer');
+  assert.deepEqual(kept.kinds, { hawker: 1, cafe: 1 });
+  assert.equal((await ok('place_detail', { place_id: keep.id }, U[4])).myKinds[0], 'hawker');
+
+  const gone = await sb.createUser('kinds-leaving@example.test', 'test-password', 'Kinds Leaving');
+  const p = await pin({ name: 'Kind Of Goodbye' });
+  await ok('submit_place_kind', { place_id: p.id, kinds: ['airport'] }, gone);
+  assert.equal((await ok('place_detail', { place_id: p.id })).kindTop, 'airport');
+  await ok('delete_my_account', {}, gone);
+  const after = await ok('place_detail', { place_id: p.id });
+  assert.equal(after.kindTop, null);
+  assert.deepEqual(after.kinds, {});
+});

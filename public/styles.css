@@ -215,6 +215,14 @@ input.in:focus, textarea.in:focus { border-color: var(--leaf); }
 .card.c[aria-pressed=true] { border-color: var(--leaf); background: var(--leaf-soft); }
 .card.m[aria-pressed=true] { border-color: #e09200; background: var(--mango-soft); }
 .picks { display: flex; gap: 8px; }
+/* "What kind of place is this?": up to 3 chips, wrapping. */
+.kinds { display: flex; flex-wrap: wrap; gap: 8px; }
+.kind { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 13px; border-radius: 20px; border: 2px solid var(--line); background: #fff; font-weight: 700; font-size: 14.5px; }
+.kind[aria-pressed=true] { border-color: var(--leaf); background: var(--leaf-soft); }
+.kind-pick .kind-note { min-height: 1.2em; margin: 8px 0; }
+.kind-box b { font-weight: 800; }
+.tag.kind { background: var(--mist); color: var(--ink); }
+.f-where select { flex: 1; min-width: 0; height: 38px; padding: 0 8px; border: 1px solid #d6e2dc; border-radius: 10px; background: #fff; color: var(--ink); font: inherit; font-weight: 700; }
 .pick { flex: 1; min-height: 46px; border-radius: 23px; border: 2px solid var(--line); font-weight: 800; }
 .pick[aria-pressed=true] { border-color: var(--leaf); background: var(--leaf-soft); }
 .field > .check { display: flex; margin: 0; gap: 12px; align-items: flex-start; cursor: pointer; font-weight: 700; line-height: 1.35; }

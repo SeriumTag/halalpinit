@@ -219,3 +219,9 @@ test('place page: Food Moments shown whole and escaped, older blog posts below a
   assert.match(html, /<meta name="description" content="[^"]*1 Food Moment\./);
   assert.match(placeHtml({ place, posts: [] }, origin), /No Food Moments yet/);
 });
+
+test('place page says what kind of place it is, once the community has said', () => {
+  assert.match(placeHtml({ place: { ...place, kindTop: 'hawker' }, posts: [] }, origin), /Inside: 🍜 Hawker Centre/);
+  assert.doesNotMatch(placeHtml({ place, posts: [] }, origin), /Inside:/);
+  assert.doesNotMatch(placeHtml({ place: { ...place, kindTop: 'castle' }, posts: [] }, origin), /Inside:/);
+});

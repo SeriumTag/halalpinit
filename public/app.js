@@ -1,6 +1,6 @@
 /* global L, maplibregl */
 import { cfg, $, I, h, toast, debounce, store, rpc, account, onAccount, startAccount, refreshAccount, logout, needLogin, openAuth } from './core.js';
-import { TYPES, CERT_BODIES, levelName, navLinks, badgeText, spotOf, spotCodes, townsFor, MUIS_URL, inSingapore, addressTries, formatPost, PRAYER, prayerSpots, postcodeIn } from './shared.js';
+import { PLACE_KINDS, PLACE_KIND_MAX, kindOf, kindLabel, kindTotals, TYPES, CERT_BODIES, levelName, navLinks, badgeText, spotOf, spotCodes, townsFor, MUIS_URL, inSingapore, addressTries, formatPost, PRAYER, prayerSpots, postcodeIn } from './shared.js';
 
 const RADIUS = 2000;
 const state = {
@@ -386,6 +386,8 @@ async function load() {
       places = await rpc('places_in_box', { s: b.getSouth(), w: b.getWest(), n: b.getNorth(), e: b.getEast(), kind });
     }
     if (mine !== seq) return;
+    // "Where": only places whose most-picked kind is the one chosen.
+    if (state.filter.where) places = places.filter((p) => p.kindTop === state.filter.where);
     state.places = places;
     drawMarkers();
     updateCount();
@@ -474,8 +476,37 @@ function nearMe({ quiet = false } = {}) {
 
 // ---------- list ----------
 function tags(p) {
+  const k = kindOf(p.kindTop);
   return h('div', { class: 'tags' }, badgeText(p).map((b) =>
-    h('span', { class: `tag ${b.kind} ${b.sure ? '' : 'unsure'}` }, b.text, h('small', null, b.note))));
+    h('span', { class: `tag ${b.kind} ${b.sure ? '' : 'unsure'}` }, b.text, h('small', null, b.note))),
+  k && h('span', { class: 'tag kind', title: 'What the community says this place is' }, `${k[2]} ${k[1]}`));
+}
+
+/**
+ * "What kind of place is this?": up to 3 chips. With onSubmit it has its own Submit selection button;
+ * with onChange (the pin form) it reports the picks as they change.
+ */
+function kindPicker({ onSubmit, onChange, picked = [] } = {}) {
+  picked = picked.slice(0, PLACE_KIND_MAX);
+  const note = h('p', { class: 'muted small kind-note', 'aria-live': 'polite' });
+  let send;
+  const say = (msg) => { note.textContent = msg ?? (picked.length ? `${picked.length} of ${PLACE_KIND_MAX} picked` : ''); };
+  const chips = PLACE_KINDS.map(([k, label, icon]) => {
+    const b = h('button', { class: 'kind', type: 'button', 'aria-pressed': String(picked.includes(k)), onclick: () => {
+      const i = picked.indexOf(k);
+      if (i >= 0) picked.splice(i, 1);
+      else if (picked.length >= PLACE_KIND_MAX) return say(`Up to ${PLACE_KIND_MAX}. Tap one to take it off first.`);
+      else picked.push(k);
+      b.setAttribute('aria-pressed', String(picked.includes(k)));
+      if (send) send.disabled = !picked.length;
+      say();
+      onChange?.(picked.slice());
+    } }, h('span', { 'aria-hidden': 'true' }, icon), label);
+    return b;
+  });
+  if (onSubmit) send = h('button', { class: 'btn primary wide', type: 'button', disabled: !picked.length, onclick: () => onSubmit(picked.slice()) }, 'Submit selection');
+  say();
+  return h('div', { class: 'kind-pick' }, h('div', { class: 'kinds', role: 'group', 'aria-label': 'What kind of place is this?' }, chips), note, send);
 }
 
 /** Let search engines know about a new page now (best effort: never in the way of the person posting). */
@@ -498,7 +529,7 @@ function muisCheck(p) {
 function item(p, opts) {
   const pick = typeof opts === 'object' ? opts?.pick : null;
   const gone = p.status === 'removed';
-  const bits = [far(metres(p)), spotOf(p)?.name, levelName(p.level), p.unit].filter(Boolean).join(' · ');
+  const bits = [far(metres(p)), spotOf(p)?.name, kindLabel(p.kindTop), levelName(p.level), p.unit].filter(Boolean).join(' · ');
   return h('button', { class: 'item', type: 'button', disabled: gone, onclick: () => (pick ? pick(p) : go(p.id)) },
     h('span', { class: `plate ${shade(p)}`, 'aria-hidden': 'true' }, iconOf(p)),
     h('span', { class: 'mid' },
@@ -725,6 +756,7 @@ function renderPlace(p, posts, flags = []) {
     p.note && h('p', { class: 'note' }, p.note),
     h('section', null, h('h2', { class: 'h2' }, 'Worth it?'),
       h('div', { class: 'worths' }, worthBtn(1, "I'd come back", p.worth.one), worthBtn(2, 'Must try', p.worth.two))),
+    kindSection(p),
     pending.length > 0 && h('section', null, h('h2', { class: 'h2' }, 'Can you confirm?'),
       h('p', { class: 'muted' }, 'Only confirm what you know.'), pending),
     blogBox,
@@ -735,6 +767,23 @@ function renderPlace(p, posts, flags = []) {
     p.mine && p.status !== 'confirmed' && h('button', { class: 'link danger', type: 'button', onclick: () => removePin(p) }, 'Delete my pin')));
   show(head(p.name, `${iconOf(p)} ${TYPES[p.type]?.label || ''}`, { back: () => { leaveHash(); renderList(); } }), scroll);
   scroll.scrollTop = top || 0;
+}
+
+/** "What kind of place is this?" on the place card: the question until they answer (once), then what they said. */
+function kindSection(p) {
+  const totals = kindTotals(p.kinds).slice(0, 3);
+  const sofar = totals.length > 0 && h('p', { class: 'muted small' }, (p.myKinds ? '' : 'So far: ') + totals.map(([k, n]) => `${kindLabel(k)} ${n}`).join(' · '));
+  if (Array.isArray(p.myKinds)) {
+    return h('section', { class: 'kind-box' }, h('h2', { class: 'h2' }, 'What kind of place is this?'),
+      h('p', null, 'You said: ', h('b', null, p.myKinds.map(kindLabel).join(', '))), sofar);
+  }
+  return h('section', { class: 'kind-box' }, h('h2', { class: 'h2' }, 'What kind of place is this?'),
+    h('p', { class: 'muted' }, `Select up to ${PLACE_KIND_MAX}. You can answer once for each place.`), sofar,
+    kindPicker({ onSubmit: (kinds) => act(p, async () => {
+      const fresh = await rpc('submit_place_kind', { place_id: p.id, kinds });
+      toast('Thanks! Saved.');
+      return fresh;
+    }) }));
 }
 
 async function removePin(p) {
@@ -1425,6 +1474,7 @@ function renderForm() {
     cert,
     field('type', 'Kind of place', h('div', { class: 'types' },
       toggles(Object.entries(TYPES).map(([id, t]) => [id, { class: 'type' }, h('span', { 'aria-hidden': 'true' }, t.icon), t.label]), (id) => d.type === id, (id) => { d.type = id; }))),
+    field('kinds', 'What kind of place is this?', kindPicker({ picked: d.kinds || [], onChange: (k) => { d.kinds = k; } }), `(up to ${PLACE_KIND_MAX}, optional)`),
     field('note', 'Tip', note, '(optional)'),
     field('dineIn', '', check('dineIn', 'You can sit down and eat here. It is not catering or a factory.')),
     field('confident', '', check('confident', 'A Muslim can eat here confidently, without doubt.')),
@@ -1462,6 +1512,8 @@ function renderForm() {
     try {
       const place = await rpc('create_place', { place: d });
       if (place.slug) announce(`/food/${encodeURIComponent(place.slug)}`);
+      // The pinner's own answer to "What kind of place is this?": their one submission for it.
+      if (d.kinds?.length) await rpc('submit_place_kind', { place_id: place.id, kinds: d.kinds }).catch((e) => toast(e.message));
       state.draft = null;
       celebrate();
       toast('Pinned! Ask friends who know it to confirm.');
@@ -1807,7 +1859,7 @@ function nearSpot(a) {
 
 // ---------- filters, sheet, boot ----------
 // What the map shows. Food ticks add up: both on is every spot, one on is just that kind, none on hides food.
-const FILTER_DEFAULT = { certified: true, muslim: true, fav: false, mosque: true, musollah: true };
+const FILTER_DEFAULT = { certified: true, muslim: true, fav: false, mosque: true, musollah: true, where: '' };
 const FUNNEL = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h18l-7 8.5V19l-4 2v-7.5z"/></svg>';
 state.filter = { ...FILTER_DEFAULT };
 function foodKind() {
@@ -1822,6 +1874,8 @@ function paintFilters() {
   $('f-badge').textContent = n || '';
   $('f-badge').hidden = !n;
   for (const box of $('filter-menu').querySelectorAll('input')) box.checked = !!state.filter[box.name];
+  const where = $('f-where');
+  if (where) where.value = state.filter.where || '';
   showPrayer();
 }
 /** Turn one filter on or off. Favourites needs an account, so it asks to sign in first. */
@@ -1855,6 +1909,10 @@ function buildFilters() {
     row('certified', dot('var(--leaf)'), 'Halal certified'),
     row('muslim', dot('var(--mango)'), 'Muslim-owned'),
     row('fav', h('i', { class: 'heart' }, '♥'), 'Favourites'),
+    h('p', { class: 'f-head' }, 'Where'),
+    h('label', { class: 'f-row f-where' }, h('span', { class: 'f-icon', 'aria-hidden': 'true' }, '📍'), h('span', { class: 'sr-only' }, 'Kind of place'),
+      h('select', { id: 'f-where', onchange: (e) => setFilter('where', e.target.value) },
+        h('option', { value: '' }, 'Anywhere'), PLACE_KINDS.map(([k, label, icon]) => h('option', { value: k }, `${icon} ${label}`)))),
     h('p', { class: 'f-head' }, 'Places to pray'),
     row('mosque', '🕌', 'Mosques'),
     row('musollah', mat, 'Musollahs'),
