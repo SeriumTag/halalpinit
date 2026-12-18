@@ -1,6 +1,6 @@
 /* global L, maplibregl */
 import { cfg, $, I, h, toast, debounce, store, rpc, account, onAccount, startAccount, refreshAccount, logout, needLogin, openAuth } from './core.js';
-import { PLACE_KINDS, PLACE_KIND_MAX, kindOf, kindLabel, kindTotals, TYPES, CERT_BODIES, levelName, navLinks, badgeText, spotOf, spotCodes, townsFor, MUIS_URL, inSingapore, addressTries, formatPost, PRAYER, prayerSpots, postcodeIn } from './shared.js';
+import { PLACE_KINDS, PLACE_KIND_MAX, kindOf, kindLabel, kindTotals, knownKinds, kindShown, TYPES, CERT_BODIES, levelName, navLinks, badgeText, spotOf, spotCodes, townsFor, MUIS_URL, inSingapore, addressTries, formatPost, PRAYER, prayerSpots, postcodeIn } from './shared.js';
 
 const RADIUS = 2000;
 const state = {
@@ -387,7 +387,7 @@ async function load() {
     }
     if (mine !== seq) return;
     // "Where": only places whose most-picked kind is the one chosen.
-    if (state.filter.where) places = places.filter((p) => p.kindTop === state.filter.where);
+    if (state.filter.where) places = places.filter((p) => kindShown(p) === state.filter.where);
     state.places = places;
     drawMarkers();
     updateCount();
@@ -476,7 +476,7 @@ function nearMe({ quiet = false } = {}) {
 
 // ---------- list ----------
 function tags(p) {
-  const k = kindOf(p.kindTop);
+  const k = kindOf(kindShown(p));
   return h('div', { class: 'tags' }, badgeText(p).map((b) =>
     h('span', { class: `tag ${b.kind} ${b.sure ? '' : 'unsure'}` }, b.text, h('small', null, b.note))),
   k && h('span', { class: 'tag kind', title: 'What the community says this place is' }, `${k[2]} ${k[1]}`));
@@ -529,7 +529,7 @@ function muisCheck(p) {
 function item(p, opts) {
   const pick = typeof opts === 'object' ? opts?.pick : null;
   const gone = p.status === 'removed';
-  const bits = [far(metres(p)), spotOf(p)?.name, kindLabel(p.kindTop), levelName(p.level), p.unit].filter(Boolean).join(' · ');
+  const bits = [far(metres(p)), spotOf(p)?.name, kindLabel(kindShown(p)), levelName(p.level), p.unit].filter(Boolean).join(' · ');
   return h('button', { class: 'item', type: 'button', disabled: gone, onclick: () => (pick ? pick(p) : go(p.id)) },
     h('span', { class: `plate ${shade(p)}`, 'aria-hidden': 'true' }, iconOf(p)),
     h('span', { class: 'mid' },
@@ -739,7 +739,7 @@ function renderPlace(p, posts, flags = []) {
     p.ownerConfirmed && h('p', { class: 'muted' }, 'The owner confirmed this.'),
     h('div', { class: 'where' },
       h('div', { class: 'lvl' }, p.level < 0 ? 'Basement' : p.level === 0 ? 'Ground' : 'Level', h('b', null, levelShort(p.level))),
-      h('p', null, spotOf(p) && h('b', { class: 'mall' }, `${spotOf(p).icon} ${spotOf(p).name}`), p.address, p.unit && h('small', null, `Unit ${p.unit}`), centre() && h('small', null, `${far(metres(p))} from ${fromWhere()}`))),
+      h('p', null, spotOf(p) && h('button', { class: 'mall tap', type: 'button', title: 'What kind of place is this?', onclick: () => openKind(p) }, `${spotOf(p).icon} ${spotOf(p).name}`), p.address, p.unit && h('small', null, `Unit ${p.unit}`), centre() && h('small', null, `${far(metres(p))} from ${fromWhere()}`))),
     h('div', { class: 'row actions' },
       h('button', { class: 'btn primary grow', type: 'button', icon: I.go, onclick: () => goThere(p) }, 'Go there'),
       h('button', { class: 'btn soft fav', type: 'button', 'aria-pressed': String(!!p.myFavourite),
@@ -765,21 +765,48 @@ function renderPlace(p, posts, flags = []) {
       h('span', null, `${p.muis && !p.by ? 'From the MUIS halal list' : `Pinned by ${p.by || 'someone'}`}, ${new Date(p.createdAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}`),
       owner),
     p.mine && p.status !== 'confirmed' && h('button', { class: 'link danger', type: 'button', onclick: () => removePin(p) }, 'Delete my pin')));
-  show(head(p.name, `${iconOf(p)} ${TYPES[p.type]?.label || ''}`, { back: () => { leaveHash(); renderList(); } }), scroll);
+  // Once people have answered, the label under the name is their top pick; tapping it opens the question.
+  const voted = kindOf(p.kindTop);
+  const sub = h('button', { class: 'tap', type: 'button', title: 'What kind of place is this?', onclick: () => openKind(p) },
+    voted ? `${voted[2]} ${voted[1]}` : `${iconOf(p)} ${TYPES[p.type]?.label || ''}`);
+  show(head(p.name, sub, { back: () => { leaveHash(); renderList(); } }), scroll);
   scroll.scrollTop = top || 0;
 }
 
-/** "What kind of place is this?" on the place card: the question until they answer (once), then what they said. */
-function kindSection(p) {
+/** Places where this person tapped "Not now": the question stays closed there (on this device) unless they ask for it. */
+const kindSkipped = (id) => (store.get('kindSkip') || []).includes(id);
+function setKindSkip(id, skip) {
+  const list = (store.get('kindSkip') || []).filter((x) => x !== id);
+  if (skip) list.push(id);
+  store.set('kindSkip', list.slice(-500));
+}
+/** Opens "What kind of place is this?" on the card (even after Not now) and scrolls to it. */
+function openKind(p) {
+  const slot = document.querySelector('.kind-slot');
+  if (!slot) return;
+  setKindSkip(p.id, false);
+  slot.replaceChildren(kindBox(p));
+  slot.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+const kindSection = (p) => h('div', { class: 'kind-slot' }, !Array.isArray(p.myKinds) && kindSkipped(p.id) ? null : kindBox(p));
+
+/** "What kind of place is this?" on the place card: the question until they answer (once), then what they said.
+ *  What the place already tells us (its mall, its type) starts ticked. */
+function kindBox(p) {
   const totals = kindTotals(p.kinds).slice(0, 3);
   const sofar = totals.length > 0 && h('p', { class: 'muted small' }, (p.myKinds ? '' : 'So far: ') + totals.map(([k, n]) => `${kindLabel(k)} ${n}`).join(' · '));
   if (Array.isArray(p.myKinds)) {
     return h('section', { class: 'kind-box' }, h('h2', { class: 'h2' }, 'What kind of place is this?'),
       h('p', null, 'You said: ', h('b', null, p.myKinds.map(kindLabel).join(', '))), sofar);
   }
-  return h('section', { class: 'kind-box' }, h('h2', { class: 'h2' }, 'What kind of place is this?'),
+  const notNow = h('button', { class: 'link small not-now', type: 'button', onclick: () => {
+    setKindSkip(p.id, true);
+    document.querySelector('.kind-slot')?.replaceChildren();
+    toast('Okay. Tap the label under the name if you want to answer later.');
+  } }, 'Not now ✕');
+  return h('section', { class: 'kind-box' }, h('div', { class: 'kind-head' }, h('h2', { class: 'h2' }, 'What kind of place is this?'), notNow),
     h('p', { class: 'muted' }, `Select up to ${PLACE_KIND_MAX}. You can answer once for each place.`), sofar,
-    kindPicker({ onSubmit: (kinds) => act(p, async () => {
+    kindPicker({ picked: knownKinds(p), onSubmit: (kinds) => act(p, async () => {
       const fresh = await rpc('submit_place_kind', { place_id: p.id, kinds });
       toast('Thanks! Saved.');
       return fresh;

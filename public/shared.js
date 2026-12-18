@@ -27,6 +27,14 @@ export const PLACE_KINDS = [
 export const PLACE_KIND_MAX = 3;
 export const kindOf = (key) => PLACE_KINDS.find(([k]) => k === key) || null;
 export const kindLabel = (key) => kindOf(key)?.[1] || '';
+/** What the place already tells us, before anyone answers: its mall or MRT station, then its type. At most 3. */
+const TYPE_KIND = { cafe: 'cafe', bakery: 'cafe', stall: 'hawker', restaurant: 'restaurant' };
+export function knownKinds(p) {
+  const s = spotOf(p);
+  return [s?.icon === '🛍️' && 'mall', s?.icon === '🚇' && 'mrt', TYPE_KIND[p?.type]].filter(Boolean).slice(0, PLACE_KIND_MAX);
+}
+/** The kind a place shows: the community's top pick, or else what the place already tells us. */
+export const kindShown = (p) => (kindOf(p?.kindTop) ? p.kindTop : knownKinds(p)[0] || null);
 /** The most picked first (ties in list order), as [key, count]. */
 export const kindTotals = (counts) => Object.entries(counts || {}).filter(([k, n]) => kindOf(k) && n > 0)
   .sort((a, b) => b[1] - a[1] || PLACE_KINDS.findIndex(([k]) => k === a[0]) - PLACE_KINDS.findIndex(([k]) => k === b[0]));

@@ -221,6 +221,12 @@ input.in:focus, textarea.in:focus { border-color: var(--leaf); }
 .kind[aria-pressed=true] { border-color: var(--leaf); background: var(--leaf-soft); }
 .kind-pick .kind-note { min-height: 1.2em; margin: 8px 0; }
 .kind-box b { font-weight: 800; }
+.kind-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.kind-head .not-now { flex: none; color: var(--muted); }
+/* The label under a place's name and its mall line open "What kind of place is this?". */
+button.tap { font: inherit; color: inherit; background: none; border: 0; padding: 0; text-align: left; cursor: pointer;
+  text-decoration: underline dotted; text-underline-offset: 3px; }
+.where button.mall { display: block; }
 .tag.kind { background: var(--mist); color: var(--ink); }
 .f-where select { flex: 1; min-width: 0; height: 38px; padding: 0 8px; border: 1px solid #d6e2dc; border-radius: 10px; background: #fff; color: var(--ink); font: inherit; font-weight: 700; }
 .pick { flex: 1; min-height: 46px; border-radius: 23px; border: 2px solid var(--line); font-weight: 800; }

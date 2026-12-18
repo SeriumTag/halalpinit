@@ -1,7 +1,7 @@
 // Tidying long pasted addresses so the address search can find them (public/shared.js).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { addressTries, postcodeIn } from '../public/shared.js';
+import { addressTries, postcodeIn, knownKinds, kindShown } from '../public/shared.js';
 
 test('a long Malaysian company address loses the company, unit, level and repeats', () => {
   const q = 'Al\u00ADMaidah Global SDN. BHD UNIT C\u00AD12\u00AD4, LEVEL 12, BLOCK C, MEGAN AVENUE II, NO. 12, JALAN YAP KWAN SENG, 50450 KUALA LUMPUR W.P. KUALA LUMPUR MALAYSIA, 50450, KUALA LUMPUR, Wilayah Persekutuan';
@@ -24,4 +24,14 @@ test('a postcode in the search: 6 digits is Singapore, 5 is Malaysia, phone and 
   assert.deepEqual(postcodeIn('Singapore 529510'), { code: '529510', country: 'sg' });
   assert.deepEqual(postcodeIn('81100 Johor Bahru'), { code: '81100', country: 'my' });
   for (const q of ['+65 91234567', '91234567', '#01-23', 'blk 123', 'nasi lemak', '']) assert.equal(postcodeIn(q), null, q);
+});
+
+test('what a place already tells us about its kind', () => {
+  const mallCafe = { type: 'cafe', address: '1 Northpoint Drive, Singapore 768019' };
+  assert.deepEqual(knownKinds(mallCafe), ['mall', 'cafe']);
+  assert.deepEqual(knownKinds({ type: 'stall', address: '200 Victoria Street, Singapore 188476' }), ['mrt', 'hawker']);
+  assert.deepEqual(knownKinds({ type: 'seafood', address: '1 Road' }), []);
+  assert.equal(kindShown(mallCafe), 'mall');
+  assert.equal(kindShown({ ...mallCafe, kindTop: 'food_court' }), 'food_court', 'the community wins');
+  assert.equal(kindShown({ type: 'grill' }), null);
 });
