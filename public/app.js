@@ -1,6 +1,6 @@
 /* global L, maplibregl */
 import { cfg, $, I, h, toast, debounce, store, rpc, account, onAccount, startAccount, refreshAccount, logout, needLogin, openAuth } from './core.js';
-import { PLACE_KINDS, PLACE_KIND_MAX, kindOf, kindLabel, kindTotals, knownKinds, kindShown, kindsShown, kindText, TYPES, CERT_BODIES, levelName, navLinks, badgeText, spotOf, spotCodes, townsFor, MUIS_URL, inSingapore, addressTries, formatPost, PRAYER, prayerSpots, postcodeIn, foodTerms, deviceKind, LOC_HELP, pickScore, walkText, trustLine, dishText, AVATARS, COLOURS, FOODS, levelOf, badgesOf, foodMatch } from './shared.js';
+import { PLACE_KINDS, PLACE_KIND_MAX, kindOf, kindLabel, kindTotals, knownKinds, kindShown, kindsShown, kindText, TYPES, CERT_BODIES, levelName, navLinks, badgeText, spotOf, spotCodes, townsFor, MUIS_URL, inSingapore, addressTries, formatPost, PRAYER, prayerSpots, postcodeIn, foodTerms, deviceKind, LOC_HELP, pickScore, walkText, walkMins, walkingLink, trustLine, dishText, AVATARS, COLOURS, FOODS, levelOf, badgesOf, foodMatch } from './shared.js';
 
 const RADIUS = 2000;
 const state = {
@@ -187,7 +187,8 @@ const MY_CELL = 0.5;
 let myCells = null; // Set of squares that have a file
 const myLoaded = new Map(); // square → rows (or a promise while loading)
 const myShown = new Map(); // prayKey → marker
-const inMalaysiaBox = (lat, lng) => lat > 0.8 && lat < 7.5 && lng > 99.5 && lng < 119.5 && !inSingapore({ lat, lng });
+// The Singapore box takes in Johor Bahru too, so the north of it also loads the Malaysian squares.
+const inMalaysiaBox = (lat, lng) => lat > 0.8 && lat < 7.5 && lng > 99.5 && lng < 119.5 && (lat > 1.4 || !inSingapore({ lat, lng }));
 async function showMalaysia() {
   const b = map.getBounds().pad(0.3);
   const c = map.getCenter();
@@ -222,9 +223,7 @@ async function showMalaysia() {
 let myIndex = null;
 /** Malaysian masjid and surau by name, for search (loaded on the first search). */
 async function myPrayerSpots(q, near) {
-  myIndex ||= fetch('/prayer-my/index.json').then((r) => r.json())
-    .then((rows) => rows.map(([k, name, lat, lng, where]) => ({ kind: k === 'm' ? 'mosque' : 'musollah', name, address: '', where, lat, lng, my: true })));
-  return prayerSpots(q, near, await myIndex);
+  return prayerSpots(q, near, await myAll());
 }
 function openPrayer(x) {
   resetSearch();
@@ -322,6 +321,59 @@ function prayNearHere() {
   state.filter.mosque = state.filter.musollah = true;
   paintFilters();
   map.setView(ptSpot(), Math.max(map.getZoom(), 16));
+  prayerList();
+}
+/** Malaysian masjid and surau, all of them (the search index), loaded once. */
+const myAll = () => (myIndex ||= fetch('/prayer-my/index.json').then((r) => r.json())
+  .then((rows) => rows.map(([k, name, lat, lng, where]) => ({ kind: k === 'm' ? 'mosque' : 'musollah', name, address: '', where, lat, lng, my: true }))));
+/** Every mosque and musollah, nearest first, with how long it takes to walk there. */
+async function prayerList(kind = '') {
+  if (state.aiming) stopAim();
+  closeResults();
+  closeFilterMenu();
+  leaveHash();
+  state.view = 'pray';
+  state.current = null;
+  state.prayKind = kind;
+  mark();
+  const from = centre() || map.getCenter();
+  const fromText = centre() ? (state.spot ? `Nearest to ${state.spot.label}` : 'Nearest to you') : 'Nearest to the middle of the map';
+  const apple = /iPhone|iPad|Macintosh/.test(navigator.userAgent);
+  const chip = (k, label) => h('button', { class: 'chip', type: 'button', 'aria-pressed': String(kind === k), onclick: () => prayerList(k) }, label);
+  const list = h('div', { class: 'pray-list' }, h('p', { class: 'muted' }, 'Loading…'));
+  show(head('Places to pray', fromText, { action: close() }), h('div', { class: 'scroll' },
+    h('div', { class: 'pray-chips', role: 'group', 'aria-label': 'Show' }, chip('', 'All'), chip('mosque', '🕌 Mosques'), chip('musollah', 'Musollahs')),
+    list,
+    h('p', { class: 'pt-note pray-foot' }, 'Walking times are estimates (about 5 km/h in a straight line); the real route may be longer.')));
+  snap('full');
+  let all = PRAYER;
+  // The Singapore box takes in Johor Bahru too, so near the north the Malaysian list is added.
+  if (!inSingapore(from) || from.lat > 1.4) all = [...all, ...(await myAll().catch(() => []))];
+  if (state.view !== 'pray' || state.prayKind !== kind) return;
+  const here = L.latLng(from.lat, from.lng);
+  const rows = all.filter((x) => !kind || x.kind === kind).map((x) => ({ x, m: here.distanceTo([x.lat, x.lng]) })).sort((a, b) => a.m - b.m);
+  if (!rows.length) return list.replaceChildren(h('p', { class: 'muted' }, 'No places to pray found here yet.'));
+  const row = ({ x, m }) => {
+    const walk = walkMins(m);
+    const label = x.kind === 'mosque' ? (x.my ? 'Masjid' : 'Mosque') : x.my ? 'Surau' : 'Musollah';
+    return h('div', { class: 'pray-row' },
+      h('button', { class: 'pray-main', type: 'button', onclick: () => { snap('half'); openPrayer(x); } },
+        h('span', { class: 'pray-ico', 'aria-hidden': 'true', icon: x.kind === 'mosque' ? undefined : MAT }, x.kind === 'mosque' ? '🕌' : null),
+        h('span', { class: 'pray-text' }, h('b', null, x.name), h('small', null, [label, x.address || x.where].filter(Boolean).join(' · '))),
+        h('span', { class: 'pray-time' }, h('b', null, walk ? `🚶 ${walk}` : '🚗 far'), h('small', null, far(m)))),
+      walk && h('a', { class: 'pray-walk', href: walkingLink(x, apple), target: '_blank', rel: 'noopener' }, 'Walk there'));
+  };
+  let shown = 0;
+  const more = h('button', { class: 'btn soft wide', type: 'button' });
+  const next = () => {
+    more.before(...rows.slice(shown, shown + 20).map(row));
+    shown = Math.min(rows.length, shown + 20);
+    more.textContent = `Show ${Math.min(20, rows.length - shown)} more`;
+    more.hidden = shown >= rows.length;
+  };
+  more.onclick = next;
+  list.replaceChildren(more);
+  next();
 }
 function startPrayerTimes() {
   const pill = h('button', { id: 'pray-now', class: 'chip pray-now', type: 'button', hidden: true, 'aria-haspopup': 'dialog', 'aria-expanded': 'false', 'aria-controls': 'pray-card',
@@ -2426,7 +2478,10 @@ const search = debounce(async () => {
   if (mine !== searchSeq) return;
   const d2 = (x) => (x.lat - near.lat) ** 2 + (x.lng - near.lng) ** 2;
   const pray = state.aiming ? [] : [...prayerSpots(q, near), ...myPray].filter((x) => state.filter[x.kind]).sort((x, y) => d2(x) - d2(y)).slice(0, 4);
-  if (pray.length) kids.push(h('h3', null, 'Places to pray'), ...pray.map((x) => result(h('span', { 'aria-hidden': 'true', icon: prayIcon(x) === MAT ? MAT : undefined }, x.kind === 'mosque' ? '🕌' : null), x.name, x.address || `${x.kind === 'mosque' ? 'Masjid' : 'Surau'} · ${x.where || 'Malaysia'}`, () => openPrayer(x))));
+  const prayWord = !state.aiming && /^(mosques?|masjids?|musoll?ah?s?|musalla|surau|prayer( room)?s?|pray|solat|places? to pray)$/i.test(q.trim());
+  if (pray.length || prayWord) kids.push(h('h3', null, 'Places to pray'));
+  if (prayWord) kids.push(result(h('span', { 'aria-hidden': 'true' }, '📋'), 'See all places to pray near here', 'Nearest first, with walking time', () => { resetSearch(); prayerList(); }));
+  if (pray.length) kids.push(...pray.map((x) => result(h('span', { 'aria-hidden': 'true', icon: prayIcon(x) === MAT ? MAT : undefined }, x.kind === 'mosque' ? '🕌' : null), x.name, x.address || `${x.kind === 'mosque' ? 'Masjid' : 'Surau'} · ${x.where || 'Malaysia'}`, () => openPrayer(x))));
   if (places.length) kids.push(h('h3', null, 'Halal spots'), ...places.map((p) => result(h('span', null, iconOf(p)), p.name, [centre() && far(metres(p)), spotOf(p)?.name, levelName(p.level), p.address].filter(Boolean).join(' · '), () => { resetSearch(); go(p.id); })));
   // A postcode: offer the 2 km circle around it, first.
   const pc = state.aiming ? null : postcodeIn(q);
@@ -2549,6 +2604,7 @@ function buildFilters() {
     h('p', { class: 'f-head' }, 'Places to pray'),
     row('mosque', '🕌', 'Mosques'),
     row('musollah', mat, 'Musollahs'),
+    h('button', { class: 'btn soft wide f-praylist', type: 'button', onclick: () => prayerList() }, '📋 See the list, nearest first'),
     h('div', { class: 'f-foot' },
       h('button', { class: 'btn', type: 'button', onclick: () => { resetFilters(); } }, 'Reset'),
       h('button', { class: 'btn primary', type: 'button', onclick: () => { closeFilterMenu(); $('f-open').focus(); } }, 'Done')));

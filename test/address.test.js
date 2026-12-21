@@ -1,7 +1,7 @@
 // Tidying long pasted addresses so the address search can find them (public/shared.js).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { addressTries, postcodeIn, knownKinds, kindShown, kindsShown, kindText, foodTerms, deviceKind, LOC_HELP, pickScore, walkText, agoText, trustLine, dishText, levelOf, badgesOf, foodMatch, FOODS, AVATARS } from '../public/shared.js';
+import { addressTries, postcodeIn, knownKinds, kindShown, kindsShown, kindText, foodTerms, deviceKind, LOC_HELP, pickScore, walkText, walkMins, walkingLink, agoText, trustLine, dishText, levelOf, badgesOf, foodMatch, FOODS, AVATARS } from '../public/shared.js';
 
 test('a long Malaysian company address loses the company, unit, level and repeats', () => {
   const q = 'Al\u00ADMaidah Global SDN. BHD UNIT C\u00AD12\u00AD4, LEVEL 12, BLOCK C, MEGAN AVENUE II, NO. 12, JALAN YAP KWAN SENG, 50450 KUALA LUMPUR W.P. KUALA LUMPUR MALAYSIA, 50450, KUALA LUMPUR, Wilayah Persekutuan';
@@ -124,4 +124,14 @@ test('Me page: levels, badges and favourite food matches', () => {
   assert.deepEqual(foodMatch({ name: 'Kopi Corner' }, { topDish: { name: 'Mee Goreng' } }, ['mee']), ['mee', '🍝 Mee and noodles']);
   assert.equal(foodMatch({ name: 'Scampi House' }, {}, ['satay']), null);
   assert.equal(foodMatch({ name: 'Ramen Kaisen' }, {}, []), null);
+});
+
+test('walking time to a place to pray', () => {
+  assert.equal(walkMins(10), '1 min');
+  assert.equal(walkMins(450), '6 min');
+  assert.equal(walkMins(4800), '1 h');
+  assert.equal(walkMins(5600), '1 h 10 min');
+  assert.equal(walkMins(12000), null);
+  assert.match(walkingLink({ lat: 1.3, lng: 103.8, name: 'Masjid Sultan' }), /destination=1\.3,103\.8&travelmode=walking$/);
+  assert.match(walkingLink({ lat: 1.3, lng: 103.8, name: 'Masjid Sultan' }, true), /dirflg=w&q=Masjid%20Sultan$/);
 });

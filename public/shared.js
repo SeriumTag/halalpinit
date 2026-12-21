@@ -485,6 +485,18 @@ export function walkText(m) {
   return mins <= 20 ? `${mins} min walk` : `${(m / 1000).toFixed(1)} km`;
 }
 
+/** Walking time at about 5 km/h ("1 min", "6 min", "1 h 10 min"), or null when it is over 2 hours on foot. */
+export function walkMins(m) {
+  const mins = Math.max(1, Math.round(m / 80));
+  if (mins > 120) return null;
+  return mins < 60 ? `${mins} min` : `${Math.floor(mins / 60)} h${mins % 60 ? ` ${mins % 60} min` : ''}`;
+}
+/** Walking directions to a place: Apple Maps on Apple devices, Google Maps elsewhere. */
+export function walkingLink(p, apple = false) {
+  const at = `${p.lat},${p.lng}`;
+  return apple ? `https://maps.apple.com/?daddr=${at}&dirflg=w&q=${encodeURIComponent(p.name)}` : `https://www.google.com/maps/dir/?api=1&destination=${at}&travelmode=walking`;
+}
+
 /** "today", "yesterday", "3 days ago", "2 weeks ago", "5 months ago", "over a year ago". */
 export function agoText(when, now = Date.now()) {
   const days = Math.floor((now - new Date(when).getTime()) / 86400000);
