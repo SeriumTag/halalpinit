@@ -709,9 +709,13 @@ p.trust, p.dish { margin: 0; font-size: 14.5px; }
 .food-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .food-chips .chip { min-height: 38px; font-size: 14px; }
 .food-chips .chip[aria-pressed=true] { background: var(--leaf); color: #fff; }
-.strict-seg button, .map-seg button { font-size: 13.5px; padding: 0 6px; }
+.strict-seg button { font-size: 13.5px; padding: 0 6px; }
 .pick-line.likes { color: var(--leaf); font-weight: 800; }
 .no-prayer #pray-now, .no-prayer #pray-card { display: none !important; }
 #profile .field { display: grid; gap: 6px; } #profile .field input { width: 100%; }
 .ladder li, .me-body .me-section > h2, .me-body .pick-label, .me-body .me-section > p { text-align: left; }
 .ladder li b { text-align: left; }
+.map-apps .app { position: relative; }
+.map-apps .app[aria-pressed=true] { box-shadow: inset 0 0 0 2px var(--leaf); background: #e9f7f0; }
+.map-tick { position: absolute; right: 16px; color: var(--leaf); font-size: 18px; }
+#profile h2 { padding-right: 36px; }

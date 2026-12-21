@@ -2195,10 +2195,34 @@ function settingRow(icon, label, sub, key, after) {
     h('span', { class: 'set-text' }, h('b', null, label), sub && h('small', null, sub)), box, h('span', { class: 'switch', 'aria-hidden': 'true' }));
 }
 
+/** The map app Go there opens, in words. */
+function mapAppName() {
+  const id = store.get('navApp');
+  return APPS.find(([k]) => k === id)?.[1] || 'Ask me each time';
+}
+/** "Which map app should Go there open?": the same apps as the Open in chooser, plus "Ask me each time". */
+function mapAppPicker(sub) {
+  const dlg = $('profile');
+  const apple = /iPhone|iPad|Macintosh/.test(navigator.userAgent);
+  const android = /Android/.test(navigator.userAgent);
+  const now = store.get('navApp') || '';
+  const apps = [...APPS.filter(([id]) => (id !== 'other' || android) && (id !== 'apple' || apple || !android)), ['', 'Ask me each time', '❓']];
+  dlg.replaceChildren(
+    h('button', { class: 'icon-btn x', type: 'button', 'aria-label': 'Close', icon: I.x, onclick: () => dlg.close() }),
+    h('h2', { id: 'profile-title' }, 'Which map app should Go there open?'),
+    h('p', { class: 'muted' }, 'You can change this any time.'),
+    h('div', { class: 'apps map-apps' }, apps.map(([id, label, icon]) => h('button', { class: 'app', type: 'button', 'aria-pressed': String(now === id), onclick: () => {
+      store.set('navApp', id || null);
+      dlg.close();
+      sub.textContent = mapAppName();
+      toast(id ? `Go there will open ${label}.` : 'Go there will ask which map app to use.');
+    } }, h('span', { 'aria-hidden': 'true' }, icon), label, now === id && h('b', { class: 'map-tick', 'aria-hidden': 'true' }, '✓')))));
+  dlg.showModal();
+}
+
 function accountTab(pr, line) {
   const foods = new Set(pr.foods || []);
-  const mapApp = store.get('navApp') || '';
-  const appBtn = (id, label) => h('button', { type: 'button', 'aria-pressed': String(mapApp === id), onclick: () => { store.set('navApp', id || null); meView(); } }, label);
+  const mapSub = h('small', null, mapAppName());
   return [
     h('section', { class: 'me-section' }, h('h2', null, '🍽️ My food profile'),
       h('p', { class: 'muted small' }, 'Saved to your account, so it follows you to every phone and computer.'),
@@ -2228,8 +2252,10 @@ function accountTab(pr, line) {
         } }, label)))),
     h('section', { class: 'me-section' }, h('h2', null, '📱 App settings'),
       h('p', { class: 'muted small' }, 'Saved on this device.'),
-      h('p', { class: 'pick-label' }, 'Go there opens'),
-      h('div', { class: 'seg map-seg' }, appBtn('', 'Ask me'), appBtn('google', 'Google'), appBtn('waze', 'Waze'), appBtn('apple', 'Apple')),
+      h('button', { class: 'set-row', type: 'button', onclick: () => mapAppPicker(mapSub) },
+        h('span', { class: 'set-ico', 'aria-hidden': 'true' }, '🧭'),
+        h('span', { class: 'set-text' }, h('b', null, 'Map app for directions'), mapSub),
+        h('span', { class: 'set-go', 'aria-hidden': 'true' }, '›')),
       settingRow('🍽️', 'Ask "What do you feel like?"', 'After Near me or a search', SETTING_KEYS.mood),
       settingRow('🕌', 'Show prayer times', 'The next prayer at the top of the map', SETTING_KEYS.prayer, applyPrayerSetting),
       settingRow('💬', 'Ask me how a place was', 'After you tap Go there', SETTING_KEYS.how)),
