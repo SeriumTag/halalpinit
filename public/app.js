@@ -1977,6 +1977,9 @@ async function postsView() {
 
 async function meView() {
   if (!account.user) return openAuth({ done: meView });
+  // Already on Me (a change was saved, or another tab was tapped): keep the page where it was.
+  const old = state.view === 'me' && $('panel').dataset.view === 'me' && $('panel').querySelector('.scroll');
+  const keep = old ? { top: old.scrollTop, tab: state.meShown, bodyH: old.querySelector('.me-body')?.offsetHeight || 0 } : null;
   if (state.aiming) stopAim();
   leaveHash();
   state.view = 'me';
@@ -2017,8 +2020,15 @@ async function meView() {
     tabBtn('fav', '♥ Saved'), tabBtn('pins', '📍 Pins'), tabBtn('moments', '🍽️ Moments'), tabBtn('badges', '🏅 Badges'), tabBtn('account', '⚙️ Settings'));
 
   const body = h('div', { class: 'me-body', role: 'tabpanel' }, tab === 'account' ? accountTab(pr, line) : tab === 'badges' ? badgesTab(pr) : loading());
+  if (keep) body.style.minHeight = `${keep.bodyH}px`;
   show(head('Me', null, { action: !wide() && close() }), h('div', { class: 'scroll' }, card, tabs, body));
-  snap('full');
+  if (!keep) snap('full');
+  state.meShown = tab;
+  const sc = $('panel').querySelector('.scroll');
+  const tabTop = tabs.getBoundingClientRect().top - sc.getBoundingClientRect().top;
+  // The same tab stays at the same spot; another tab opens at its start (just under the tab bar).
+  const place = () => { if (keep) sc.scrollTop = tab === keep.tab ? keep.top : Math.min(keep.top, tabTop); };
+  place();
 
   // The counters fill in for every tab; the open tab also lists them.
   const favs = rpc('my_favourites').then((f) => {
@@ -2029,6 +2039,8 @@ async function meView() {
   const pins = rpc('my_places').then((ps) => { pinN.textContent = String(ps.length); return ps; });
   favs.catch(() => { favN.textContent = '–'; });
   pins.catch(() => { pinN.textContent = '–'; });
+  // Lists fill in a moment later: put the page back once they have, then let the space shrink to fit.
+  if (keep) Promise.allSettled([favs, pins]).then(() => setTimeout(() => { place(); body.style.minHeight = ''; }, 0));
 
   if (tab === 'fav') {
     try {
