@@ -974,3 +974,48 @@ test('Android testers: people say yes or no for their own sign-in email; only ad
   await ok('delete_my_account', {}, t);
   assert.equal((await sb.db.query('select count(*)::int as n from play_testers where user_id = $1', [t])).rows[0].n, 0);
 });
+
+test('profile: name, avatar, food profile; points, badges and "helped" come from what people did', async () => {
+  const me = await sb.createUser('profile-me@example.test', 'test-password', 'Profile Person');
+  const other = await sb.createUser('profile-other@example.test', 'test-password', 'Profile Friend');
+  const base = { name: 'Aisyah Eats', avatar: '🍜', colour: 'mango', home: { label: 'Tampines', lat: 1.3526, lng: 103.9447 }, foods: ['ramen', 'satay'], strict: 'certified' };
+  assert.equal((await bad('save_profile', base)).code, '42501');
+  const fresh = await ok('my_profile', {}, me);
+  assert.equal(fresh.stats.points, 0);
+  assert.equal(fresh.avatar, null);
+  const saved = await ok('save_profile', base, me);
+  assert.deepEqual([saved.name, saved.avatar, saved.colour, saved.strict, saved.home.label], ['Aisyah Eats', '🍜', 'mango', 'certified', 'Tampines']);
+  assert.deepEqual([...saved.foods].sort(), ['ramen', 'satay']);
+  assert.ok(saved.memberSince);
+
+  assert.equal((await bad('save_profile', { ...base, name: 'A' }, me)).hint, 'name');
+  assert.match((await bad('save_profile', { ...base, avatar: '💩' }, me)).message, /not available/);
+  assert.match((await bad('save_profile', { ...base, colour: 'neon' }, me)).message, /not available/);
+  assert.match((await bad('save_profile', { ...base, foods: ['ramen', 'pork'] }, me)).message, /not available/);
+  assert.equal((await bad('save_profile', { ...base, foods: ['ramen', 'satay', 'mee', 'thai', 'pizza', 'korean'] }, me)).hint, 'foods');
+  assert.equal((await bad('save_profile', { ...base, home: { label: 'London', lat: 51.5, lng: -0.12 } }, me)).hint, 'home');
+  await ok('admin_set_banned_words', { words: 'scam' }, admin);
+  assert.equal((await bad('save_profile', { ...base, name: 'Total scam' }, me)).hint, 'name');
+  await ok('admin_set_banned_words', { words: '' }, admin);
+
+  // A pin (5), a confirmation on someone else's place (2), and another person's 👍 on my pin.
+  const mine = await pin({ name: 'Profile Pin Diner' }, me);
+  const theirs = await pin({ name: 'Profile Other Diner' }, other);
+  await ok('cast_vote', { place_id: theirs.id, claim: 'certified', active: true }, me);
+  await ok('set_worth', { place_id: mine.id, level: 2 }, other);
+  const st = (await ok('my_profile', {}, me)).stats;
+  assert.deepEqual([st.pins, st.confirms, st.helped, st.points], [1, 2, 1, 9], 'pinning also confirms its badge');
+  const card = await ok('place_detail', { place_id: mine.id });
+  assert.deepEqual(card.byAvatar, { avatar: '🍜', colour: 'mango' });
+  assert.equal(card.by, 'Aisyah Eats');
+
+  // Renaming changes the name on Food Moments too.
+  await ok('save_moment', { place_id: theirs.id, dish: 'Satay', body: 'Smoky chicken satay with thick peanut sauce, ketupat on the side, and the stall uncle grills every stick to order while you wait.' }, me);
+  await ok('save_profile', { ...base, name: 'Aisyah Makan' }, me);
+  const pr = await ok('my_profile', {}, me);
+  assert.equal(pr.blogger.penName, 'Aisyah Makan');
+  assert.equal(pr.posts[0].penName, 'Aisyah Makan');
+  assert.deepEqual(pr.posts[0].avatar, { avatar: '🍜', colour: 'mango' });
+  // Clearing the home area works.
+  assert.equal((await ok('save_profile', { ...base, home: null }, me)).home, null);
+});

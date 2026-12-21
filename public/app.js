@@ -1,6 +1,6 @@
 /* global L, maplibregl */
 import { cfg, $, I, h, toast, debounce, store, rpc, account, onAccount, startAccount, refreshAccount, logout, needLogin, openAuth } from './core.js';
-import { PLACE_KINDS, PLACE_KIND_MAX, kindOf, kindLabel, kindTotals, knownKinds, kindShown, kindsShown, kindText, TYPES, CERT_BODIES, levelName, navLinks, badgeText, spotOf, spotCodes, townsFor, MUIS_URL, inSingapore, addressTries, formatPost, PRAYER, prayerSpots, postcodeIn, foodTerms, deviceKind, LOC_HELP, pickScore, walkText, trustLine, dishText } from './shared.js';
+import { PLACE_KINDS, PLACE_KIND_MAX, kindOf, kindLabel, kindTotals, knownKinds, kindShown, kindsShown, kindText, TYPES, CERT_BODIES, levelName, navLinks, badgeText, spotOf, spotCodes, townsFor, MUIS_URL, inSingapore, addressTries, formatPost, PRAYER, prayerSpots, postcodeIn, foodTerms, deviceKind, LOC_HELP, pickScore, walkText, trustLine, dishText, AVATARS, COLOURS, FOODS, levelOf, badgesOf, foodMatch } from './shared.js';
 
 const RADIUS = 2000;
 const state = {
@@ -514,7 +514,11 @@ async function showPicks(where) {
   const top = ranked.slice(0, 30);
   let info = {};
   try { info = await rpc('pick_info', { ids: top.map((x) => x.p.id) }); } catch { /* the picks still work without the extras */ }
-  for (const x of top) x.s = pickScore(x.p, info[x.p.id] || {}, metres(x.p)) ?? -Infinity;
+  const foods = account.user ? account.profile?.foods || [] : [];
+  for (const x of top) {
+    const s = pickScore(x.p, info[x.p.id] || {}, metres(x.p));
+    x.s = s === null ? -Infinity : s + (foodMatch(x.p, info[x.p.id] || {}, foods) ? 8 : 0);
+  }
   top.sort((a, b) => b.s - a.s);
   // Real choices: a second branch with the same name waits behind every other place.
   const seen = new Set();
@@ -563,7 +567,8 @@ function pickCard(p, info, best) {
         h('small', { class: 'pick-kind' }, kindText(p) || `${iconOf(p)} ${TYPES[p.type]?.label || ''}`),
         h('span', { class: `pick-line trust${sure ? '' : ' unsure'}` }, trustLine(p, info)),
         h('span', { class: 'pick-line' }, said),
-        dishText(info) && h('span', { class: 'pick-line dish' }, '🍽️ ', dishText(info)))),
+        dishText(info) && h('span', { class: 'pick-line dish' }, '🍽️ ', dishText(info)),
+        (() => { const f = account.user && foodMatch(p, info, account.profile?.foods || []); return f && h('span', { class: 'pick-line likes' }, `💚 You like ${f[1].replace(/^\S+\s/, '')}`); })())),
     h('div', { class: 'pick-acts' },
       h('button', { class: 'btn primary grow', type: 'button', icon: I.go, onclick: () => goThere(p) }, 'Go there'),
       h('button', { class: 'btn soft', type: 'button', onclick: () => { state.backTo = 'picks'; go(p.id); } }, 'Details')));
@@ -571,6 +576,7 @@ function pickCard(p, info, best) {
 
 /** Next time after Go there (30 minutes to 3 days later): "How was it?" with one tap. Feeds the picks. */
 function askHowItWas() {
+  if (store.get('howOff')) return;
   const g = store.get('lastGo');
   if (!g?.id) return;
   const age = Date.now() - g.at;
@@ -650,6 +656,13 @@ function paintLoc() {
  * mode 'help': location is off; carry on with a place typed or the middle of the map, or see how to turn it on.
  * Returns false when the card cannot open (then the caller shows a message instead).
  */
+/** "Use my home area (Tampines)", for people who set one on the Me page. */
+function homeBtn(close) {
+  const home = account.user && account.profile?.home;
+  if (!home) return null;
+  return h('button', { class: 'app', type: 'button', onclick: () => { close(); nearSpot({ lat: home.lat, lng: home.lng, label: home.label || 'home' }, { ask: true }); } },
+    h('span', { 'aria-hidden': 'true' }, '🏠'), h('b', null, `Use my home area (${home.label || 'home'})`), h('small', null, 'Set on your Me page'));
+}
 function locCard(mode) {
   const dlg = $('loc');
   if (!dlg || typeof dlg.showModal !== 'function') return false;
@@ -677,7 +690,7 @@ function locCard(mode) {
       h('button', { class: 'icon-btn x', type: 'button', 'aria-label': 'Close', icon: I.x, onclick: close }),
       h('h2', { id: 'loc-title' }, "We can't see your location"),
       h('p', { class: 'muted' }, "That's okay. Pick a place and we'll show halal food within 2 km of it."),
-      h('div', { class: 'apps' }, search, middle),
+      h('div', { class: 'apps' }, homeBtn(close), search, middle),
       h('details', { class: 'loc-how' }, h('summary', null, 'Turn on location'),
         h('ol', null, steps.map((t) => h('li', null, t))),
         h('button', { class: 'btn primary wide', type: 'button', onclick: tryAgain }, 'Try again')));
@@ -988,7 +1001,7 @@ function renderPlace(p, posts, flags = [], info = {}) {
     blogBox,
     changes,
     h('div', { class: 'by' },
-      h('span', null, `${p.muis && !p.by ? 'From the MUIS halal list' : `Pinned by ${p.by || 'someone'}`}, ${new Date(p.createdAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}`),
+      h('span', { class: 'by-who' }, p.by && avatarEl({ ...p.byAvatar, name: p.by }), `${p.muis && !p.by ? 'From the MUIS halal list' : `Pinned by ${p.by || 'someone'}`}, ${new Date(p.createdAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}`),
       !p.isOwner && owner),
     p.isOwner && owner,
     p.mine && p.status !== 'confirmed' && h('button', { class: 'link danger', type: 'button', onclick: () => removePin(p) }, 'Delete my pin')));
@@ -1379,7 +1392,7 @@ function momentCard(x, { place = false } = {}) {
       h('b', null, x.title),
       place && h('a', { class: 'moment-place', href: `/food/${encodeURIComponent(x.placeSlug)}`, onclick: (e) => { e.preventDefault(); go(x.placeId); } }, `📍 ${x.placeName}`),
       h('p', null, x.body),
-      h('small', null, `by ${x.penName}`,
+      h('small', { class: 'by-who' }, avatarEl({ ...x.avatar, name: x.penName }), `by ${x.penName}`,
         !mine && [' · ', h('button', { class: 'link report-link', type: 'button', onclick: () => needLogin(() => reportView(x.id)) }, 'Report')],
         !mine && x.image && [' · ', h('button', { class: 'link report-link', type: 'button', onclick: () => needLogin(() => flagPostPhoto(x)) }, 'Flag photo')])));
 }
@@ -1971,19 +1984,31 @@ async function meView() {
   const stat = (t, num, label) => h('button', { class: 'me-stat', type: 'button', 'aria-pressed': String(tab === t), onclick: () => open(t) }, num, h('small', null, label));
   const tabBtn = (t, label) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(tab === t), 'aria-pressed': String(tab === t), onclick: () => open(t) }, label);
 
+  const st = pr.stats || {};
+  const lv = levelOf(st.points || 0);
+  const since = pr.memberSince && new Date(pr.memberSince).toLocaleDateString(undefined, { month: 'short', year: 'numeric' });
   const card = h('div', { class: 'me-card' },
     h('div', { class: 'me-who' },
-      h('div', { class: 'me-avatar', 'aria-hidden': 'true' }, (pr.name || account.user.email || '?').trim().charAt(0).toUpperCase()),
-      h('div', { class: 'me-name' }, h('b', null, pr.name), h('small', null, account.user.email),
+      h('button', { class: 'me-av-btn', type: 'button', 'aria-label': 'Change your avatar', onclick: editProfile }, avatarEl(pr, 'me-avatar')),
+      h('div', { class: 'me-name' },
+        h('div', { class: 'me-name-row' }, h('b', null, pr.name),
+          h('button', { class: 'icon-btn me-edit', type: 'button', 'aria-label': 'Edit your profile', icon: I.pen, onclick: editProfile })),
+        h('small', null, account.user.email),
         (pr.role === 'admin' || pr.blogger) && h('div', { class: 'me-badges' },
           pr.role === 'admin' && h('span', { class: 'me-badge' }, 'Admin'),
           pr.blogger && pr.blogger.status !== 'rejected' && h('span', { class: 'me-badge' }, pr.blogger.trusted ? '✍️ Trusted writer' : '✍️ Writer')))),
-    h('div', { class: 'me-stats' }, stat('fav', favN, '♥ Favourites'), stat('pins', pinN, '📍 My pins')));
+    h('button', { class: 'me-level', type: 'button', onclick: () => open('badges') },
+      h('span', { class: 'me-level-top' }, h('b', null, `${lv.icon} ${lv.name}`), h('small', null, `${lv.points} points`)),
+      h('span', { class: 'meter', role: 'img', 'aria-label': lv.next ? `${lv.toNext} points to ${lv.next.name}` : 'Top level' }, h('i', { style: { width: `${lv.pct}%` } })),
+      h('small', { class: 'me-level-next' }, lv.next ? `${lv.toNext} to ${lv.next.icon} ${lv.next.name}` : 'You reached the top level. Thank you!')),
+    h('p', { class: 'me-since' }, [since && `Member since ${since}`, st.helped ? `You helped ${st.helped} ${st.helped === 1 ? 'person' : 'people'}` : 'Pin or confirm places to help others'].filter(Boolean).join(' · ')),
+    h('div', { class: 'me-stats three' }, stat('fav', favN, '♥ Favourites'), stat('pins', pinN, '📍 My pins'),
+      stat('moments', h('b', null, String(st.moments ?? (pr.posts || []).filter((x) => x.kind === 'moment').length)), '🍽️ Moments')));
 
   const tabs = h('div', { class: 'seg me-tabs', role: 'tablist', 'aria-label': 'Me' },
-    tabBtn('fav', '♥ Favourites'), tabBtn('pins', '📍 My pins'), tabBtn('moments', '🍽️ Moments'), tabBtn('account', '⚙️ Account'));
+    tabBtn('fav', '♥ Saved'), tabBtn('pins', '📍 Pins'), tabBtn('moments', '🍽️ Moments'), tabBtn('badges', '🏅 Badges'), tabBtn('account', '⚙️ Settings'));
 
-  const body = h('div', { class: 'me-body', role: 'tabpanel' }, tab === 'account' ? accountTab(pr, line) : loading());
+  const body = h('div', { class: 'me-body', role: 'tabpanel' }, tab === 'account' ? accountTab(pr, line) : tab === 'badges' ? badgesTab(pr) : loading());
   show(head('Me', null, { action: !wide() && close() }), h('div', { class: 'scroll' }, card, tabs, body));
   snap('full');
 
@@ -2045,8 +2070,149 @@ async function meView() {
 }
 
 /** The Account tab: roles, how it works, privacy, log out, and deleting the account. */
-function accountTab(pr, line) {
+/** The Badges tab: the level ladder and every badge, earned in colour and locked in grey. */
+function badgesTab(pr) {
+  const st = pr.stats || {};
+  const lv = levelOf(st.points || 0);
+  const ladder = [[0, '🌱', 'Newcomer'], [20, '🧭', 'Explorer'], [60, '🏅', 'Halal Hunter'], [150, '🌟', 'Food Guide'], [400, '👑', 'Local Legend']];
   return [
+    h('section', { class: 'me-section' }, h('h2', null, 'Your level'),
+      h('ol', { class: 'ladder' }, ladder.map(([at, icon, name]) => h('li', { class: (st.points || 0) >= at ? (name === lv.name ? 'now' : 'done') : '' },
+        h('span', { 'aria-hidden': 'true' }, icon), h('b', null, name), h('small', null, at ? `${at} points` : 'Start')))),
+      h('p', { class: 'muted small' }, 'Points: pin a place 5 · Food Moment 5 · photo 3 · confirm a halal badge 2 · "worth it" vote or "what kind of place" answer 1.')),
+    h('section', { class: 'me-section' }, h('h2', null, 'Badges'),
+      h('div', { class: 'badge-grid' }, badgesOf(st).map(([icon, name, how, got]) => h('div', { class: `badge-tile${got ? ' got' : ''}` },
+        h('span', { class: 'badge-ico', 'aria-hidden': 'true' }, icon), h('b', null, name), h('small', null, got ? 'Earned ✓' : how)))))
+  ];
+}
+
+/** Saves part of the profile, keeping the rest as it is. */
+async function saveProfile(patch) {
+  const pr = account.profile;
+  const fresh = await rpc('save_profile', { name: pr.name, avatar: pr.avatar || '', colour: pr.colour || '', home: pr.home || null,
+    foods: pr.foods || [], strict: pr.strict || 'either', ...patch });
+  account.profile = fresh;
+  showAccount();
+  return fresh;
+}
+
+/** "Edit profile": name, emoji avatar and colour, with a live preview. */
+function editProfile() {
+  const dlg = $('profile');
+  const pr = account.profile;
+  if (!dlg || !pr) return;
+  let avatar = pr.avatar || '';
+  let colour = pr.colour || 'leaf';
+  const name = h('input', { id: 'profile-name', type: 'text', maxlength: 30, value: pr.name, autocomplete: 'nickname' });
+  const preview = h('div', { class: 'profile-preview' });
+  const paint = () => {
+    preview.replaceChildren(avatarEl({ avatar, colour, name: name.value || pr.name }, 'me-avatar big'));
+    for (const b of dlg.querySelectorAll('.av-pick')) b.setAttribute('aria-pressed', String(b.dataset.v === avatar));
+    for (const b of dlg.querySelectorAll('.col-pick')) b.setAttribute('aria-pressed', String(b.dataset.v === colour));
+  };
+  name.oninput = paint;
+  const err = h('p', { class: 'err', hidden: true });
+  dlg.replaceChildren(
+    h('button', { class: 'icon-btn x', type: 'button', 'aria-label': 'Close', icon: I.x, onclick: () => dlg.close() }),
+    h('h2', { id: 'profile-title' }, 'Edit profile'),
+    preview,
+    h('label', { class: 'field' }, h('span', null, 'Display name'), name, h('small', { class: 'muted' }, 'Shown on places you pin and your Food Moments.')),
+    h('p', { class: 'pick-label' }, 'Avatar'),
+    h('div', { class: 'av-grid' },
+      h('button', { class: 'av-pick letter', type: 'button', 'data-v': '', 'aria-label': 'First letter of my name', onclick: () => { avatar = ''; paint(); } }, (name.value || pr.name || '?').trim().charAt(0).toUpperCase()),
+      AVATARS.map((a) => h('button', { class: 'av-pick', type: 'button', 'data-v': a, 'aria-label': a, onclick: () => { avatar = a; paint(); } }, a))),
+    h('p', { class: 'pick-label' }, 'Colour'),
+    h('div', { class: 'col-grid' }, Object.entries(COLOURS).map(([k, c]) => h('button', { class: 'col-pick', type: 'button', 'data-v': k, 'aria-label': k, style: { background: c }, onclick: () => { colour = k; paint(); } }))),
+    err,
+    h('button', { class: 'btn primary wide', type: 'button', onclick: async (e) => {
+      e.target.disabled = true;
+      try {
+        await saveProfile({ name: name.value, avatar, colour });
+        dlg.close();
+        toast('Profile saved.');
+        if (state.view === 'me') meView();
+      } catch (x) { err.textContent = x.message; err.hidden = false; }
+      e.target.disabled = false;
+    } }, 'Save'));
+  paint();
+  dlg.showModal();
+}
+
+/** Pick a home area: type an area, MRT or postcode and choose one result. */
+function homePicker() {
+  const dlg = $('profile');
+  const q = h('input', { type: 'search', placeholder: 'e.g. Tampines, Bugis MRT, 769098', enterkeyhint: 'search', 'aria-label': 'Home area' });
+  const list = h('div', { class: 'apps home-results' });
+  const lookup = debounce(async () => {
+    const t = q.value.trim();
+    if (t.length < 3) { list.replaceChildren(); return; }
+    list.replaceChildren(h('p', { class: 'muted' }, 'Searching…'));
+    let found = [];
+    try { found = await findAddresses(t, map.getCenter()); } catch (e) { list.replaceChildren(h('p', { class: 'muted' }, e.message)); return; }
+    list.replaceChildren(...(found.length ? found.slice(0, 5).map((a) => {
+      const label = a.name || a.street || t;
+      return h('button', { class: 'app', type: 'button', onclick: async () => {
+        try { await saveProfile({ home: { label, lat: a.lat, lng: a.lng } }); dlg.close(); toast(`Home area set: ${label}`); meView(); } catch (e) { toast(e.message); }
+      } }, h('span', { 'aria-hidden': 'true' }, '🏠'), h('b', null, label), h('small', null, [a.street, a.town, a.postcode].filter(Boolean).join(', ')));
+    }) : [h('p', { class: 'muted' }, 'Nothing found. Try another spelling or a postcode.')]));
+  }, 500);
+  q.oninput = lookup;
+  dlg.replaceChildren(
+    h('button', { class: 'icon-btn x', type: 'button', 'aria-label': 'Close', icon: I.x, onclick: () => dlg.close() }),
+    h('h2', { id: 'profile-title' }, 'Your home area'),
+    h('p', { class: 'muted' }, 'Used when your location is off: we can show halal food near home in one tap.'),
+    q, list);
+  dlg.showModal();
+  q.focus();
+}
+
+const SETTING_KEYS = { mood: 'moodOff', prayer: 'prayerOff', how: 'howOff' };
+/** One on/off row. Stored on this device; "off" keys are saved as true. */
+function settingRow(icon, label, sub, key, after) {
+  const box = h('input', { type: 'checkbox', role: 'switch', ...(store.get(key) ? {} : { checked: true }),
+    onchange: (e) => { store.set(key, !e.target.checked); after?.(); toast(e.target.checked ? 'Turned on.' : 'Turned off.'); } });
+  return h('label', { class: 'set-row' }, h('span', { class: 'set-ico', 'aria-hidden': 'true' }, icon),
+    h('span', { class: 'set-text' }, h('b', null, label), sub && h('small', null, sub)), box, h('span', { class: 'switch', 'aria-hidden': 'true' }));
+}
+
+function accountTab(pr, line) {
+  const foods = new Set(pr.foods || []);
+  const mapApp = store.get('navApp') || '';
+  const appBtn = (id, label) => h('button', { type: 'button', 'aria-pressed': String(mapApp === id), onclick: () => { store.set('navApp', id || null); meView(); } }, label);
+  return [
+    h('section', { class: 'me-section' }, h('h2', null, '🍽️ My food profile'),
+      h('p', { class: 'muted small' }, 'Saved to your account, so it follows you to every phone and computer.'),
+      h('button', { class: 'set-row', type: 'button', onclick: homePicker },
+        h('span', { class: 'set-ico', 'aria-hidden': 'true' }, '🏠'),
+        h('span', { class: 'set-text' }, h('b', null, 'Home area'), h('small', null, pr.home ? pr.home.label : 'Not set: tap to choose')),
+        h('span', { class: 'set-go', 'aria-hidden': 'true' }, '›')),
+      pr.home && h('button', { class: 'link small', type: 'button', onclick: async () => { try { await saveProfile({ home: null }); meView(); } catch (e) { toast(e.message); } } }, 'Remove home area'),
+      h('p', { class: 'pick-label' }, `Favourite foods (${foods.size} of 5)`),
+      h('div', { class: 'food-chips' }, FOODS.map(([k, label]) => h('button', { class: 'chip', type: 'button', 'aria-pressed': String(foods.has(k)), onclick: async () => {
+        const next = new Set(foods);
+        if (next.has(k)) next.delete(k);
+        else if (next.size >= 5) { toast('Pick up to 5. Tap one to remove it first.'); return; }
+        else next.add(k);
+        try { await saveProfile({ foods: [...next] }); meView(); } catch (e) { toast(e.message); }
+      } }, label))),
+      h('p', { class: 'muted small' }, 'Top picks lean towards these and say "You like…".'),
+      h('p', { class: 'pick-label' }, 'How strict are you?'),
+      h('div', { class: 'seg strict-seg' },
+        [['either', '✅ Certified or Muslim-owned'], ['certified', '🏅 Certified only']].map(([k, label]) => h('button', { type: 'button', 'aria-pressed': String((pr.strict || 'either') === k), onclick: async () => {
+          try {
+            await saveProfile({ strict: k });
+            applyStrict(true);
+            toast(k === 'certified' ? 'The map now starts with halal-certified places only.' : 'The map shows certified and Muslim-owned places.');
+            meView();
+          } catch (e) { toast(e.message); }
+        } }, label)))),
+    h('section', { class: 'me-section' }, h('h2', null, '📱 App settings'),
+      h('p', { class: 'muted small' }, 'Saved on this device.'),
+      h('p', { class: 'pick-label' }, 'Go there opens'),
+      h('div', { class: 'seg map-seg' }, appBtn('', 'Ask me'), appBtn('google', 'Google'), appBtn('waze', 'Waze'), appBtn('apple', 'Apple')),
+      settingRow('🍽️', 'Ask "What do you feel like?"', 'After Near me or a search', SETTING_KEYS.mood),
+      settingRow('🕌', 'Show prayer times', 'The next prayer at the top of the map', SETTING_KEYS.prayer, applyPrayerSetting),
+      settingRow('💬', 'Ask me how a place was', 'After you tap Go there', SETTING_KEYS.how)),
     h('section', { class: 'me-section' }, h('h2', null, 'Your roles'),
       pr.role === 'admin' && h('a', { class: 'btn soft wide', href: '/admin' }, 'Admin: claims, writers, Food Moments'),
       momentButton()),
@@ -2059,7 +2225,7 @@ function accountTab(pr, line) {
         line('👍', 'Tap 👍 or 👍👍 to tell others it is worth the trip.'),
         line('♥', 'Tap ♡ on a place to keep it in your favourites (up to 5).'))),
     h('section', { class: 'me-section' }, h('h2', null, 'Your account'),
-      h('button', { class: 'btn soft wide', type: 'button', onclick: () => askTester({ change: true }) }, '📱 Android app tester: tap to change'),
+      h('button', { class: 'btn soft wide', type: 'button', onclick: () => askTester({ change: true }) }, '🤖 Android app tester: tap to change'),
       h('a', { class: 'btn soft wide', href: '/privacy' }, 'Privacy'),
       h('button', { class: 'btn soft wide', type: 'button', onclick: async () => { await logout(); closeSheet(); load(); toast('Logged out.'); } }, 'Log out')),
     h('section', { class: 'me-section danger-zone' }, h('h2', null, 'Delete account'),
@@ -2384,7 +2550,30 @@ function showAccount() {
   const me = $('me');
   me.querySelector('small').textContent = account.user ? 'Me' : 'Log in';
   me.classList.toggle('in', !!account.user);
+  // Their avatar on the Me button, once they chose one.
+  const ico = me.querySelector('span');
+  const pr = account.user && account.profile;
+  if (!ico.dataset.svg) ico.dataset.svg = ico.innerHTML;
+  if (pr?.avatar) { ico.className = 'dock-av'; ico.style.background = COLOURS[pr.colour] || COLOURS.leaf; ico.textContent = pr.avatar; }
+  else if (ico.className === 'dock-av') { ico.className = ''; ico.style.background = ''; ico.innerHTML = ico.dataset.svg; }
+  applyStrict();
 }
+/** A round avatar: their emoji on their colour, or the first letter of their name. who: { avatar, colour, name }. */
+function avatarEl(who, cls = 'mini-av') {
+  return h('span', { class: cls, 'aria-hidden': 'true', style: { background: COLOURS[who?.colour] || COLOURS.leaf } },
+    who?.avatar || (who?.name || '?').trim().charAt(0).toUpperCase());
+}
+/** "Certified only" people start with Muslim-owned-only places hidden. Once per sign-in, or right away when changed. */
+let strictDone = null;
+function applyStrict(now = false) {
+  const pr = account.user && account.profile;
+  const key = pr ? `${account.user.id}:${pr.strict}` : null;
+  if (!pr || (!now && strictDone === key)) return;
+  strictDone = key;
+  FILTER_DEFAULT.muslim = pr.strict !== 'certified';
+  if (state.filter.muslim !== FILTER_DEFAULT.muslim) { state.filter.muslim = FILTER_DEFAULT.muslim; paintFilters(); load(); }
+}
+function applyPrayerSetting() { document.body.classList.toggle('no-prayer', !!store.get('prayerOff')); }
 
 function dragSheet() {
   const sheet = $('sheet');
@@ -2440,6 +2629,7 @@ async function boot() {
   buildDock();
   startMap();
   startPrayerTimes();
+  applyPrayerSetting();
   dragSheet();
   snap('closed');
   onAccount(() => {

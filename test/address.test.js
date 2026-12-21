@@ -1,7 +1,7 @@
 // Tidying long pasted addresses so the address search can find them (public/shared.js).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { addressTries, postcodeIn, knownKinds, kindShown, kindsShown, kindText, foodTerms, deviceKind, LOC_HELP, pickScore, walkText, agoText, trustLine, dishText } from '../public/shared.js';
+import { addressTries, postcodeIn, knownKinds, kindShown, kindsShown, kindText, foodTerms, deviceKind, LOC_HELP, pickScore, walkText, agoText, trustLine, dishText, levelOf, badgesOf, foodMatch, FOODS, AVATARS } from '../public/shared.js';
 
 test('a long Malaysian company address loses the company, unit, level and repeats', () => {
   const q = 'Al\u00ADMaidah Global SDN. BHD UNIT C\u00AD12\u00AD4, LEVEL 12, BLOCK C, MEGAN AVENUE II, NO. 12, JALAN YAP KWAN SENG, 50450 KUALA LUMPUR W.P. KUALA LUMPUR MALAYSIA, 50450, KUALA LUMPUR, Wilayah Persekutuan';
@@ -108,4 +108,20 @@ test('picks: ranking, walking time, trust line and dish line', () => {
   assert.equal(dishText({ topDish: { name: 'Nasi lemak', n: 4 } }), 'People order: Nasi lemak (4)');
   assert.equal(dishText({ topDish: { name: 'Nasi lemak', n: 1 } }), 'Tried here: Nasi lemak');
   assert.equal(dishText({}), '');
+});
+
+test('Me page: levels, badges and favourite food matches', () => {
+  assert.deepEqual([levelOf(0).name, levelOf(0).toNext, levelOf(0).next.name], ['Newcomer', 20, 'Explorer']);
+  assert.deepEqual([levelOf(84).name, levelOf(84).toNext, levelOf(84).next.name], ['Halal Hunter', 66, 'Food Guide']);
+  assert.equal(levelOf(70).pct, 11);
+  assert.deepEqual([levelOf(999).name, levelOf(999).next, levelOf(999).pct], ['Local Legend', null, 100]);
+  const b = badgesOf({ pins: 1, confirms: 12 });
+  assert.equal(b.length, 8);
+  assert.deepEqual(b.filter((x) => x[3]).map((x) => x[1]), ['First pin', 'Checker']);
+  assert.equal(FOODS.length, 20);
+  assert.equal(AVATARS.length, 24);
+  assert.deepEqual(foodMatch({ name: 'Ramen Kaisen' }, {}, ['ramen']), ['ramen', '🍜 Ramen']);
+  assert.deepEqual(foodMatch({ name: 'Kopi Corner' }, { topDish: { name: 'Mee Goreng' } }, ['mee']), ['mee', '🍝 Mee and noodles']);
+  assert.equal(foodMatch({ name: 'Scampi House' }, {}, ['satay']), null);
+  assert.equal(foodMatch({ name: 'Ramen Kaisen' }, {}, []), null);
 });

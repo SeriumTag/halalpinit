@@ -515,3 +515,67 @@ export function dishText(info = {}) {
   if (!d?.name) return '';
   return d.n > 1 ? `People order: ${d.name} (${d.n})` : `Tried here: ${d.name}`;
 }
+
+// ---------- the Me page: avatar, food profile, levels ----------
+/** Emoji avatars and colours to choose from (the server allows only these). */
+export const AVATARS = ['🍜', '🍛', '🍔', '🍕', '🌮', '🥙', '🍣', '🍱', '🥟', '🍤', '🍗', '🥘', '🍰', '🍩', '🍦', '☕', '🥤', '🍉', '🐱', '🐼', '🦊', '🌙', '⭐', '🌴'];
+export const COLOURS = { leaf: '#0a7a4f', mango: '#e09200', melon: '#e0384f', sky: '#2b7de0', grape: '#7b4bd6', rose: '#d6528f', sand: '#b08a5a', ink: '#24342d' };
+/** Favourite foods: [key, label, words that match a place's name, kind or dish]. */
+export const FOODS = [
+  ['nasi_lemak', '🥥 Nasi lemak', ['nasi lemak']],
+  ['nasi_padang', '🍲 Nasi padang', ['padang', 'nasi padang']],
+  ['biryani', '🍚 Biryani', ['biryani', 'briyani', 'nasi briyani']],
+  ['satay', '🍢 Satay', ['satay', 'sate']],
+  ['mee', '🍝 Mee and noodles', ['mee', 'noodle', 'noodles', 'laksa', 'mee goreng', 'mee rebus', 'mee soto']],
+  ['ramen', '🍜 Ramen', ['ramen', 'udon', 'soba']],
+  ['korean', '🥢 Korean', ['korean', 'kimchi', 'bibimbap', 'tteokbokki', 'bbq']],
+  ['japanese', '🍣 Japanese', ['japanese', 'sushi', 'bento', 'katsu', 'donburi']],
+  ['chinese', '🥟 Chinese', ['chinese', 'dim sum', 'dumpling', 'xiao long bao', 'wonton']],
+  ['western', '🥩 Western', ['western', 'steak', 'grill', 'chops']],
+  ['burgers', '🍔 Burgers', ['burger', 'burgers']],
+  ['pizza', '🍕 Pizza', ['pizza', 'pasta', 'italian']],
+  ['seafood', '🦐 Seafood', ['seafood', 'fish', 'prawn', 'crab', 'sotong']],
+  ['middle_eastern', '🥙 Middle Eastern', ['kebab', 'shawarma', 'arab', 'turkish', 'lebanese', 'mandi', 'middle eastern']],
+  ['indian', '🍛 Indian', ['indian', 'prata', 'roti', 'thosai', 'curry', 'murtabak']],
+  ['thai', '🌶️ Thai', ['thai', 'tom yum', 'tomyam']],
+  ['dessert', '🍰 Desserts', ['dessert', 'cake', 'ice cream', 'waffle', 'chendol', 'bingsu']],
+  ['coffee', '☕ Coffee', ['coffee', 'kopi', 'cafe', 'latte']],
+  ['bubble_tea', '🥤 Bubble tea', ['bubble tea', 'boba', 'milk tea', 'teh']],
+  ['bakery', '🥐 Bakery', ['bakery', 'bread', 'bun', 'croissant', 'pastry']]
+];
+/** Levels by points: [points needed, icon, name]. */
+export const LEVELS = [[0, '🌱', 'Newcomer'], [20, '🧭', 'Explorer'], [60, '🏅', 'Halal Hunter'], [150, '🌟', 'Food Guide'], [400, '👑', 'Local Legend']];
+
+/** { icon, name, points, next: { icon, name, at } | null, toNext, pct } for a points total. */
+export function levelOf(points = 0) {
+  let i = 0;
+  while (i + 1 < LEVELS.length && points >= LEVELS[i + 1][0]) i++;
+  const [at, icon, name] = LEVELS[i];
+  const nx = LEVELS[i + 1];
+  return { icon, name, points, next: nx ? { at: nx[0], icon: nx[1], name: nx[2] } : null,
+    toNext: nx ? nx[0] - points : 0, pct: nx ? Math.round(((points - at) / (nx[0] - at)) * 100) : 100 };
+}
+
+/** Badges from the counts the server gives: [icon, name, how to get it, earned]. */
+export function badgesOf(s = {}) {
+  return [
+    ['📍', 'First pin', 'Pin a halal place', (s.pins || 0) >= 1],
+    ['🗺️', 'Map maker', 'Pin 10 places', (s.pins || 0) >= 10],
+    ['🍽️', 'First Food Moment', 'Share a dish you ate', (s.moments || 0) >= 1],
+    ['📸', 'First photo', 'Add a photo of a place', (s.photos || 0) >= 1],
+    ['✅', 'Checker', 'Confirm 10 halal badges', (s.confirms || 0) >= 10],
+    ['💬', 'Describer', 'Say what kind of place 10 spots are', (s.kinds || 0) >= 10],
+    ['🤝', 'Helper', 'Get 25 people to vote for your pins or photos', (s.helped || 0) >= 25],
+    ['🕌', 'Mosque guide', 'Add a photo of a mosque or musollah', (s.mosquePhotos || 0) >= 1]
+  ];
+}
+
+/** The first favourite food a place matches (by its name, kinds or what people order), as [key, label], or null. */
+export function foodMatch(p, info = {}, foods = []) {
+  if (!foods?.length) return null;
+  const text = ` ${[p.name, p.note, info.topDish?.name, ...(p.kindTop || [])].filter(Boolean).join(' ').toLowerCase().replace(/[^a-z0-9]+/g, ' ')} `;
+  for (const f of FOODS) {
+    if (foods.includes(f[0]) && f[2].some((w) => text.includes(` ${w} `))) return [f[0], f[1]];
+  }
+  return null;
+}
