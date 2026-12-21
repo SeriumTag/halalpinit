@@ -638,3 +638,11 @@ p.trust, p.dish { margin: 0; font-size: 14.5px; }
 .howwas-btns { display: flex; flex-wrap: wrap; gap: 6px; }
 .howwas .worth { flex: 1 1 auto; justify-content: center; }
 .howwas .link { justify-self: center; margin: 0; }
+.by .owner-btn { margin-right: -10px; color: var(--leaf); }
+#tester .loc-big { font-size: 40px; line-height: 1; margin-bottom: 8px; }
+#tester h2 { margin-bottom: 4px; }
+.tester-check { display: flex; gap: 12px; align-items: flex-start; margin: 16px 0 4px; font-weight: 700; line-height: 1.4; cursor: pointer; overflow-wrap: anywhere; }
+.tester-check input { width: 22px; height: 22px; flex: none; margin-top: 1px; }
+.tester-check small { display: block; font-weight: 600; margin-top: 2px; }
+#tester .btn.wide { margin-top: 12px; }
+.tester-later { display: block; margin: 10px auto 0; }

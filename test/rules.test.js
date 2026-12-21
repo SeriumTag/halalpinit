@@ -959,3 +959,18 @@ test('picks: pick_info gives the photo, the dish people order, last check, confi
   assert.match((await bad('pick_info', { ids: Array.from({ length: 31 }, (_, i) => i + 1) })).message, /at most 30/);
   assert.deepEqual(await ok('pick_info', { ids: { not: 'a list' } }), {});
 });
+
+test('Android testers: people say yes or no for their own sign-in email; only admins see the list', async () => {
+  const t = await sb.createUser('android-fan@example.test', 'test-password', 'Android Fan');
+  assert.equal((await bad('set_tester', { wants: true })).code, '42501');
+  assert.deepEqual(await ok('my_tester', {}, t), { answered: false, wants: false, email: 'android-fan@example.test' });
+  assert.equal((await ok('set_tester', { wants: true }, t)).wants, true);
+  assert.equal((await ok('set_tester', { wants: false }, t)).answered, true);
+  assert.ok(!(await ok('admin_testers', {}, admin)).some((x) => x.email === 'android-fan@example.test'), 'a no is not listed');
+  await ok('set_tester', { wants: true }, t);
+  assert.match((await bad('admin_testers', {}, t)).message, /Admins only/);
+  const list = await ok('admin_testers', {}, admin);
+  assert.deepEqual(list.filter((x) => x.email === 'android-fan@example.test').map((x) => x.name), ['Android Fan']);
+  await ok('delete_my_account', {}, t);
+  assert.equal((await sb.db.query('select count(*)::int as n from play_testers where user_id = $1', [t])).rows[0].n, 0);
+});

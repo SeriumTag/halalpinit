@@ -592,6 +592,47 @@ function askHowItWas() {
   document.body.append(card);
 }
 
+// ---------- Android testers for Google Play ----------
+/**
+ * Asks a signed-in person once whether their sign-in email may be added as a Google Play tester.
+ * change: opened from the account page (always shows). Otherwise it waits for other pop-ups to close,
+ * and "Not now" lets it ask again on a later visit, up to 3 times.
+ */
+async function askTester({ change = false } = {}) {
+  const dlg = $('tester');
+  if (!dlg || typeof dlg.showModal !== 'function' || !(account.user && account.profile)) return;
+  if (!change) {
+    if (state.testerAsked || (store.get('testerLater') || 0) >= 3) return;
+    state.testerAsked = true;
+  }
+  let me;
+  try { me = await rpc('my_tester'); } catch { return; }
+  if (!change && me.answered) return;
+  const busy = () => dlg.open || document.querySelector('dialog[open], .howwas') || state.aiming;
+  for (let i = 0; !change && busy() && i < 20; i++) await new Promise((r) => setTimeout(r, 3000));
+  if (busy()) return;
+  const tick = h('input', { type: 'checkbox', ...(me.wants ? { checked: true } : {}) });
+  const later = () => { if (!change) store.set('testerLater', (store.get('testerLater') || 0) + 1); dlg.close(); };
+  dlg.replaceChildren(
+    h('button', { class: 'icon-btn x', type: 'button', 'aria-label': 'Close', icon: I.x, onclick: later }),
+    h('div', { class: 'loc-big', 'aria-hidden': 'true' }, '📱'),
+    h('h2', { id: 'tester-title' }, 'Help HalalPinIt launch on Google Play'),
+    h('p', { class: 'muted' }, "We're looking for people with an Android phone to try the app before it goes public. It's free, and you can stop any time."),
+    h('label', { class: 'check tester-check' }, tick,
+      h('span', null, 'Yes, add ', h('b', null, me.email || 'my sign-in email'), ' as a tester. ',
+        h('small', { class: 'muted' }, 'This must be the Google account on your Android phone.'))),
+    h('button', { class: 'btn primary wide', type: 'button', onclick: async () => {
+      try {
+        const r = await rpc('set_tester', { wants: tick.checked });
+        dlg.close();
+        toast(r.wants ? 'Thank you! We will email you an invite to test the Android app.' : 'Saved. You are not on the tester list.', 6000);
+        if (change) showAccount();
+      } catch (e) { toast(e.message); }
+    } }, 'Save'),
+    !change && h('button', { class: 'link tester-later', type: 'button', onclick: later }, 'Not now'));
+  dlg.showModal();
+}
+
 // ---------- location card ----------
 /** What the browser says about location for this site: 'granted', 'prompt', 'denied', or 'unknown' when it cannot tell. */
 async function locState() {
@@ -905,7 +946,7 @@ function renderPlace(p, posts, flags = [], info = {}) {
     ? h('button', { class: 'btn soft wide', type: 'button', icon: I.shop, onclick: () => ownerForm(p) }, 'Update as the owner')
     : !p.hasOwner && (claim?.status === 'pending'
       ? h('p', { class: 'muted' }, 'Your owner claim is being checked.')
-      : h('button', { class: 'link', type: 'button', onclick: () => needLogin(() => claimForm(p)) }, 'I own this place'));
+      : h('button', { class: 'icon-btn owner-btn', type: 'button', icon: I.shop, 'aria-label': 'I own this place', title: 'I own this place', onclick: () => needLogin(() => claimForm(p)) }));
 
   // The unit only when the address does not already say it.
   const squash = (t) => String(t || '').toLowerCase().replace(/[\s#]/g, '');
@@ -2018,6 +2059,7 @@ function accountTab(pr, line) {
         line('👍', 'Tap 👍 or 👍👍 to tell others it is worth the trip.'),
         line('♥', 'Tap ♡ on a place to keep it in your favourites (up to 5).'))),
     h('section', { class: 'me-section' }, h('h2', null, 'Your account'),
+      h('button', { class: 'btn soft wide', type: 'button', onclick: () => askTester({ change: true }) }, '📱 Android app tester: tap to change'),
       h('a', { class: 'btn soft wide', href: '/privacy' }, 'Privacy'),
       h('button', { class: 'btn soft wide', type: 'button', onclick: async () => { await logout(); closeSheet(); load(); toast('Logged out.'); } }, 'Log out')),
     h('section', { class: 'me-section danger-zone' }, h('h2', null, 'Delete account'),
@@ -2402,6 +2444,7 @@ async function boot() {
   snap('closed');
   onAccount(() => {
     showAccount();
+    if (account.user && account.profile) askTester();
     // Signed out while showing favourites: there are none to show, so go back to everything.
     if (!account.user && state.filter.fav) { state.filter.fav = false; paintFilters(); load(); }
     if (state.view === 'place' && state.current) openPlace(state.current.id, { quiet: true }); });

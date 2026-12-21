@@ -17,8 +17,8 @@ async function render() {
     root.replaceChildren(h('div', { class: 'box' }, h('h3', null, 'Admins only'), h('p', null, 'This account is not an admin.'), h('a', { href: '/' }, 'Back to the map')));
     return;
   }
-  let q, fl, out, ph;
-  try { [q, fl, out, ph] = await Promise.all([rpc('admin_queue'), rpc('admin_flags'), rpc('admin_flagged_out'), rpc('admin_photos')]); } catch (e) { root.replaceChildren(h('p', null, e.message)); return; }
+  let q, fl, out, ph, testers;
+  try { [q, fl, out, ph, testers] = await Promise.all([rpc('admin_queue'), rpc('admin_flags'), rpc('admin_flagged_out'), rpc('admin_photos'), rpc('admin_testers').catch(() => [])]); } catch (e) { root.replaceChildren(h('p', null, e.message)); return; }
   const toCheck = q.review.length;
   const tabBtn = (id, label) => h('button', { class: 'chip', type: 'button', 'aria-pressed': String(tab === id), onclick: () => { tab = id; render(); } }, label);
   const decide = (fn, args, msg) => async () => {
@@ -66,6 +66,8 @@ async function render() {
     list = flagsList(fl, out, decide);
   } else if (tab === 'photos') {
     list = photosList(ph, decide);
+  } else if (tab === 'testers') {
+    list = testersList(testers);
   } else {
     const review = (p, approve) => async () => {
       try {
@@ -108,7 +110,7 @@ async function render() {
     h('div', { class: 'top' }, h('img', { src: '/icon.svg', width: 36, height: 36, alt: '' }), h('h1', null, 'Admin'),
       h('a', { class: 'mini', href: '/', style: { 'text-decoration': 'none', display: 'inline-grid', 'place-items': 'center' } }, 'Map'),
       h('button', { class: 'mini', type: 'button', onclick: logout }, 'Log out')),
-    h('div', { class: 'tabs' }, tabBtn('claims', `Owner claims (${q.claims.length})`), tabBtn('bloggers', `Writers (${q.bloggers.length})`), tabBtn('flags', `Flags (${fl.waiting.length} new)`), tabBtn('posts', toCheck ? `Food Moments (${toCheck} to check)` : 'Food Moments'), tabBtn('photos', `Photos (${ph.photos.length + ph.postImages.length} to check)`), tabBtn('dups', 'Duplicates'), tabBtn('muis', 'MUIS list')),
+    h('div', { class: 'tabs' }, tabBtn('claims', `Owner claims (${q.claims.length})`), tabBtn('bloggers', `Writers (${q.bloggers.length})`), tabBtn('flags', `Flags (${fl.waiting.length} new)`), tabBtn('posts', toCheck ? `Food Moments (${toCheck} to check)` : 'Food Moments'), tabBtn('photos', `Photos (${ph.photos.length + ph.postImages.length} to check)`), tabBtn('testers', `Android testers (${testers.length})`), tabBtn('dups', 'Duplicates'), tabBtn('muis', 'MUIS list')),
     ...list);
 }
 
@@ -314,4 +316,20 @@ function openProof(dataUrl) {
   const bytes = Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0));
   const blob = new Blob([bytes], { type: head.slice(5, head.indexOf(';')) });
   window.open(URL.createObjectURL(blob), '_blank', 'noopener');
+}
+
+/** People who said yes to testing the Android app, with one button to copy every email for Play Console. */
+function testersList(testers) {
+  const emails = testers.map((t) => t.email).join(', ');
+  return [
+    h('div', { class: 'box' },
+      h('b', null, `${testers.length} ${testers.length === 1 ? 'tester' : 'testers'} said yes`),
+      h('p', { class: 'muted' }, 'Copy the emails, then in Play Console open Test and release → Closed testing → Testers, and paste them into the email list. Google needs at least 12; one list holds up to 2,000.'),
+      testers.length > 0 && h('button', { class: 'btn primary', type: 'button', onclick: async () => {
+        try { await navigator.clipboard.writeText(emails); toast(`Copied ${testers.length} emails.`); } catch { prompt('Copy these emails:', emails); }
+      } }, 'Copy all emails')),
+    ...(testers.length
+      ? testers.map((t) => h('div', { class: 'box' }, h('b', null, t.email), h('p', { class: 'muted' }, `${t.name || 'No name'} · said yes ${new Date(t.at).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}`)))
+      : [h('p', { class: 'muted' }, 'Nobody yet. Signed-in people are asked once.')])
+  ];
 }
