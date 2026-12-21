@@ -645,7 +645,7 @@ p.trust, p.dish { margin: 0; font-size: 14.5px; }
 .tester-check input { width: 22px; height: 22px; flex: none; margin-top: 1px; }
 .tester-check small { display: block; font-weight: 600; margin-top: 2px; }
 #tester .btn.wide { margin-top: 12px; }
-.tester-later { display: block; margin: 10px auto 0; }
+.tester-later { display: flex; justify-content: center; align-items: center; gap: 10px; margin-top: 10px; color: var(--muted); }
 
 /* The Me page: avatar, level, badges, settings. */
 .me-av-btn { padding: 0; border-radius: 50%; }

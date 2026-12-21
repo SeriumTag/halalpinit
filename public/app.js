@@ -635,7 +635,15 @@ async function askTester({ change = false } = {}) {
         if (change) showAccount();
       } catch (e) { toast(e.message); }
     } }, 'Save'),
-    !change && h('button', { class: 'link tester-later', type: 'button', onclick: later }, 'Not now'));
+    !change && h('div', { class: 'tester-later' },
+      h('button', { class: 'link', type: 'button', onclick: later }, 'Not now'),
+      h('span', { 'aria-hidden': 'true' }, '·'),
+      h('button', { class: 'link', type: 'button', onclick: async () => {
+        store.set('testerLater', 3);
+        dlg.close();
+        try { await rpc('set_tester', { wants: false }); } catch { /* still stops asking on this device */ }
+        toast("Okay, we won't ask again. You can still join under Me → Settings.", 6000);
+      } }, "Don't remind me")));
   dlg.showModal();
 }
 
