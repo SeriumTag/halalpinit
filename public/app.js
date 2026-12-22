@@ -26,6 +26,27 @@ const look = (p) => (p.certified && p.muslimOwned ? 'both' : p.certified ? 'cert
 // Colour by status: purple while something is flagged, green once confirmed, grey while new.
 const shade = (p) => (p.flagged ? 'flagged' : p.status === 'confirmed' ? 'ok' : 'new');
 const iconOf = (p) => TYPES[p.type]?.icon || '🍽️';
+/** Unit numbers like #01-01 stay on one line: the hyphen does not break. */
+const noBreak = (s) => String(s ?? '').replace(/(#[\w]+)-([\w]+)/g, '$1\u2011$2');
+// The sign's letters: sized from the real width of each word, so a word never breaks across lines.
+const SIGN_FONT = "900 100px ui-rounded, 'Arial Rounded MT Bold', system-ui, sans-serif";
+let signCtx;
+const signSizes = new Map();
+/** Letter size in % of the sign's width: the longest word fits one line, and the name fits about 4 lines. */
+function signSize(text) {
+  if (signSizes.has(text)) return signSizes.get(text);
+  signCtx ||= document.createElement('canvas').getContext('2d');
+  signCtx.font = SIGN_FONT;
+  // Width at 100px, plus the .03em letter spacing on each letter.
+  const width = (w) => signCtx.measureText(w).width + 3 * [...w].length;
+  const words = text.split(/\s+/).filter(Boolean);
+  const longest = Math.max(...words.map(width), 1);
+  const all = width(text);
+  // The board's text area is about 74% of the sign's width (margins, frame and padding take the rest).
+  const size = Math.max(3, Math.min(13, 7000 / longest, (7000 * 4) / (all * 1.15)));
+  signSizes.set(text, size);
+  return size;
+}
 /**
  * The shop's sign, like a little shop front: a striped awning in the shop's colour over a signboard with its food
  * icon and name. A small sign (place card, owner form) shows the initials. An owner's own logo fills the board.
@@ -34,9 +55,7 @@ function logoEl(p, cls = '', { small = false } = {}) {
   const own = coverThumb(p.logo, 200);
   const sign = logoOf(p.name);
   const main = nameParts(p.name).main.toUpperCase();
-  // Size the letters so the longest word fits one line and the whole name fits 3 lines: never cut off.
-  const longest = Math.max(...main.split(/\s+/).map((w) => [...w].length), 1);
-  const size = Math.max(5.5, Math.min(13, 78 / (longest * 0.68), (78 * 3) / ([...main].length * 0.7)));
+  const size = signSize(main);
   const board = h('span', { class: 'sf-board' },
     small ? h('b', { class: 'sf-initials' }, sign.text)
       : [h('span', { class: 'sf-icon', 'aria-hidden': 'true' }, iconOf(p)), h('b', { class: 'sf-name', style: { '--fs': size.toFixed(2) } }, main)]);
@@ -856,7 +875,7 @@ function item(p, opts) {
     h('span', { class: `plate ${shade(p)}`, 'aria-hidden': 'true' }, coverThumb(p.cover, 128) && h('img', { src: coverThumb(p.cover, 128), alt: '', loading: 'lazy', onerror: (e) => e.target.remove() }), iconOf(p)),
     h('span', { class: 'mid' },
       h('b', null, p.name, p.myFavourite && h('span', { class: 'fav-mark', 'aria-label': 'Favourite' }, ' ♥')),
-      h('span', { class: 'sub' }, bits),
+      h('span', { class: 'sub' }, noBreak(bits)),
       h('span', { class: 'sub' }, gone ? (p.removedReason === 'closed' ? 'Shop closed' : p.removedReason === 'lapsed' ? 'No halal badge left' : p.removedReason === 'duplicate' ? 'Listed twice' : 'Removed')
         : `${[p.certified && 'Halal certified', p.muslimOwned && 'Muslim-owned'].filter(Boolean).join(', ')}${p.flagged ? ' · flag being checked' : p.status === 'confirmed' ? '' : ' · unconfirmed'}`)),
     !gone && loved(p) > 0 && h('span', { class: 'love', 'aria-label': `${p.worth.one} would come back, ${p.worth.two} say must try` },
@@ -1124,7 +1143,7 @@ function renderPlace(p, posts, flags = [], info = {}) {
         spotOf(p)
           ? h('button', { class: 'mall tap', type: 'button', title: 'What kind of place is this?', onclick: () => openKind(p) }, `${spotOf(p).icon} ${spotOf(p).name}`)
           : h('span', { class: 'lvl-word' }, p.level === 0 ? 'Ground floor' : levelName(p.level))),
-      h('p', { class: 'addr' }, p.address, unit, away)),
+      h('p', { class: 'addr' }, noBreak(p.address), noBreak(unit), away)),
     p.note && h('p', { class: 'note' }, p.note),
     h('button', { class: 'btn primary wide go', type: 'button', icon: I.go, onclick: () => goThere(p) }, 'Go there'),
     h('div', { class: 'acts' },
@@ -1996,7 +2015,7 @@ async function placerSearch(pickFirst) {
   if (pickFirst) return placerPick(list[0]);
   $('placer-matches').replaceChildren(...list.map((a) =>
     h('button', { class: 'result', type: 'button', onclick: () => placerPick(a) }, h('span', { icon: I.pin }),
-      h('span', null, h('b', null, a.name), h('small', null, `${a.address} · ${far(L.latLng(a.lat, a.lng).distanceTo(here))} away`)))));
+      h('span', null, h('b', null, a.name), h('small', null, `${noBreak(a.address)} · ${far(L.latLng(a.lat, a.lng).distanceTo(here))} away`)))));
   $('placer-matches').hidden = false;
 }
 const placerType = debounce(() => placerSearch(false), 400);
@@ -2052,11 +2071,20 @@ function renderForm() {
 
   // Where the pin is, and the Address box. Typing an address only changes the text, so "Find on map"
   // and the check on Pin it make sure the pin and the address agree.
+  // When the address was found (postal code, address search or the map), it is done: one row with ✓.
+  // The text box only opens if they tap "Edit address", or when nothing was found.
   const pinText = h('b');
-  const showPin = () => { pinText.textContent = d.pinAddress || `${d.lat.toFixed(5)}, ${d.lng.toFixed(5)}`; };
+  const pinLabel = h('small');
+  const showPin = () => {
+    const found = !!d.pinAddress;
+    pinLabel.textContent = found ? 'Address found ✓' : 'Pin is at';
+    pinText.textContent = noBreak(d.pinAddress || `${d.lat.toFixed(5)}, ${d.lng.toFixed(5)}`);
+    if (typeof setTyping === 'function') setTyping(!found || editing);
+  };
+  let editing = false;
   const pinRow = h('div', { class: 'pinrow' },
     h('span', { class: 'pinicon', icon: I.pin }),
-    h('span', { class: 'mid' }, h('small', null, 'Pin is at'), pinText),
+    h('span', { class: 'mid' }, pinLabel, pinText),
     h('button', { class: 'mini', type: 'button', onclick: aim }, 'Move pin'));
   const matches = h('div', { class: 'matches', 'aria-live': 'polite' });
   const choice = h('div');
@@ -2082,11 +2110,13 @@ function renderForm() {
           h('span', null, h('b', null, a.name), h('small', null, `${a.address} · ${far(L.latLng(a.lat, a.lng).distanceTo([d.lat, d.lng]))} from the pin`))))]
       : [h('p', { class: 'muted small' }, 'No match found. Try a street name or postal code, or use Move pin.')]));
   };
-  const addressField = h('div', null,
-    pinRow,
+  const typing = h('div', { class: 'addr-typing' },
     h('div', { class: 'addr' }, addrInput, h('button', { class: 'mini', type: 'button', onclick: findTyped }, 'Find on map')),
-    h('p', { class: 'muted small hint' }, 'Typing here only changes the text. Use Find on map to move the pin.'),
+    h('p', { class: 'muted small hint' }, 'Type the address, or a postal code, and tap Find on map to move the pin there.'),
     matches);
+  const editBtn = h('button', { class: 'link small edit-addr', type: 'button', onclick: () => { editing = true; setTyping(true); addrInput.focus(); } }, 'Edit address');
+  function setTyping(open) { typing.hidden = !open; editBtn.hidden = open; }
+  const addressField = h('div', null, pinRow, editBtn, typing);
   showPin();
 
   const form = h('form', { class: 'form', novalidate: true },
@@ -2618,7 +2648,7 @@ const search = debounce(async () => {
   if (mine !== searchSeq) return;
   const places = spots.value || [];
   const found = addr.value || [];
-  const result = (icon, title, sub, fn) => h('button', { class: 'result', type: 'button', onclick: fn }, icon, h('span', null, h('b', null, title), h('small', null, sub)));
+  const result = (icon, title, sub, fn) => h('button', { class: 'result', type: 'button', onclick: fn }, icon, h('span', null, h('b', null, title), h('small', null, typeof sub === 'string' ? noBreak(sub) : sub)));
   const kids = [];
   if (ft.cat && !state.aiming) kids.push(h('h3', null, 'Food'), result(h('span', { 'aria-hidden': 'true' }, ft.cat.icon), `${ft.cat.label}: every spot within 2 km`,
     centre() ? `Around ${state.spot ? state.spot.label : 'you'}, on the map` : 'Around the middle of the map', () => showMatch(ft)));
