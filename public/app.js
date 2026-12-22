@@ -48,7 +48,7 @@ function signSize(text) {
   return size;
 }
 /**
- * The shop's sign, like a little shop front: a striped awning in the shop's colour over a signboard with its food
+ * The shop's sign, a signboard in the shop's colour with its food
  * icon and name. A small sign (place card, owner form) shows the initials. An owner's own logo fills the board.
  */
 const signName = (p) => nameParts(p.name).main.replace(/\s+(management\s+)?(pte\.?\s*ltd\.?|sdn\.?\s*bhd\.?)$/i, '').toUpperCase();
@@ -61,13 +61,13 @@ function logoEl(p, cls = '', { small = false } = {}) {
   const board = h('span', { class: 'sf-board' },
     small ? h('b', { class: 'sf-initials' }, sign.text)
       : [h('span', { class: 'sf-icon', 'aria-hidden': 'true' }, iconOf(p)), h('b', { class: 'sf-name', style: { '--fs': size.toFixed(2) } }, main.replace(/-/g, '\u2011'))]);
-  if (own) board.append(h('img', { src: own, alt: '', loading: 'lazy', onerror: (e) => e.target.remove() }));
-  return h('span', { class: `shopfront${small ? ' small' : ''} ${cls}`, style: { '--logo': sign.colour }, 'aria-hidden': 'true' },
-    h('span', { class: 'sf-awning' }), board);
+  // The name stays until the logo is here, so a slow connection never shows an empty board.
+  if (own) board.append(h('img', { alt: '', loading: 'lazy', onload: () => board.classList.add('has-logo'), onerror: (e) => { board.classList.remove('has-logo'); e.target.remove(); }, src: own }));
+  return h('span', { class: `shopfront${small ? ' small' : ''} ${cls}`, style: { '--logo': sign.colour }, 'aria-hidden': 'true' }, board);
 }
-/** A community photo, small: Netlify resizes it on the live site; the local preview uses it as it is. */
+/** A community photo or a logo, small: Netlify resizes it on the live site; the local preview uses it as it is. A logo is never cropped. */
 const coverThumb = (src, size = 96) => (!src || !/^\/img\/(photo|post|logo)\/\d+\.(jpg|png|webp)(\?v=\d+)?$/.test(src) ? null
-  : /^(localhost|127\.)/.test(location.hostname) ? src : `/.netlify/images?url=${encodeURIComponent(src)}&w=${size}&h=${size}&fit=cover`);
+  : /^(localhost|127\.)/.test(location.hostname) ? src : `/.netlify/images?url=${encodeURIComponent(src)}&w=${size}&h=${size}&fit=${src.startsWith('/img/logo/') ? 'contain' : 'cover'}`);
 /** The emoji, with the photo over it when there is one (a photo that fails to load leaves the emoji). */
 const coverHtml = (src, icon, size) => { const t = coverThumb(src, size); return `${t ? `<img src="${t}" alt="" loading="lazy" onerror="this.remove()">` : ''}${icon}`; };
 const HEART = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>';
@@ -300,6 +300,8 @@ async function myPrayerSpots(q, near) {
 function openPrayer(x, back = null) {
   resetSearch();
   map.closePopup();
+  closePrayerCard();
+  if (!back && state.view !== 'none') closeSheet(); // from search: an open card would cover the mosque
   if (!state.filter[x.kind]) { state.filter[x.kind] = true; paintFilters(); showPrayer(); }
   pendingPrayer = prayKey(x);
   prayBack = back && { ...back, key: pendingPrayer };
@@ -1429,25 +1431,20 @@ async function eatingPicture(p, own = null) {
   g.fillText(site, x + (icon ? 92 : 0), 1729);
   return new Promise((done, no) => c.toBlob((bl) => (bl ? done(bl) : no(new Error('no picture'))), 'image/jpeg', 0.9));
 }
-/** The same little shop front as in the lists (awning and board), or the shop's own logo on the board. */
+/** The same signboard as in the lists, or the shop's own logo on it. */
 async function drawSign(g, p, W, H) {
   const colour = logoOf(p.chainKey || brandKey(p.name) || p.name).colour;
   g.fillStyle = '#e4f1ea';
   g.fillRect(0, 0, W, H);
-  const x = 170, w = W - 340, y = 260, aw = 130, bh = 500;
+  const x = 170, w = W - 340, y = 290, bh = 570;
   g.fillStyle = '#fff';
-  g.fillRect(x + 30, y + 60, w - 60, aw + bh - 60);
   g.strokeStyle = colour;
   g.lineWidth = 12;
-  g.strokeRect(x + 30, y + 60, w - 60, aw + bh - 60);
-  const n = 8, sw = w / n;
-  for (let i = 0; i < n; i++) {
-    g.fillStyle = i % 2 ? '#fff' : colour;
-    g.beginPath();
-    g.roundRect(x + i * sw, y, sw, aw + sw / 2, [i ? 0 : 30, i < n - 1 ? 0 : 30, sw / 2, sw / 2]);
-    g.fill();
-  }
-  const top = y + aw + sw / 2 + 20, bottom = y + aw + bh - 24;
+  g.beginPath();
+  g.roundRect(x, y, w, bh, 40);
+  g.fill();
+  g.stroke();
+  const top = y + 50, bottom = y + bh - 50;
   const logo = p.logo ? await loadImg(p.logo).catch(() => null) : null;
   if (logo) {
     const k = Math.min((w - 130) / logo.naturalWidth, (bottom - top) / logo.naturalHeight);
