@@ -55,6 +55,8 @@ export default async (req) => {
     if (kind === 'blog' && data.post?.kind === 'moment' && data.place) {
       return new Response(null, { status: 301, headers: { Location: `/food/${encodeURIComponent(data.place.slug)}`, 'Cache-Control': 'public, max-age=300' } });
     }
+    // A place page also shows its rating, top dish and how fresh the halal check is (a failure only leaves them out).
+    if (kind === 'food' && data.place) data.info = (await rpc('pick_info', { ids: [data.place.id] }).catch(() => ({})))?.[String(data.place.id)] || {};
     // Browsers re-check after a minute; Netlify's CDN keeps a copy for five.
     return html(render(data, origin), 200, 'public, max-age=60, s-maxage=300');
   } catch (e) { return failed(e); }

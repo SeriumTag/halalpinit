@@ -26,6 +26,11 @@ const look = (p) => (p.certified && p.muslimOwned ? 'both' : p.certified ? 'cert
 // Colour by status: purple while something is flagged, green once confirmed, grey while new.
 const shade = (p) => (p.flagged ? 'flagged' : p.status === 'confirmed' ? 'ok' : 'new');
 const iconOf = (p) => TYPES[p.type]?.icon || '🍽️';
+/** A community photo, small: Netlify resizes it on the live site; the local preview uses it as it is. */
+const coverThumb = (src, size = 96) => (!src || !/^\/img\/photo\/\d+\.(jpg|png|webp)$/.test(src) ? null
+  : /^(localhost|127\.)/.test(location.hostname) ? src : `/.netlify/images?url=${encodeURIComponent(src)}&w=${size}&h=${size}&fit=cover`);
+/** The emoji, with the photo over it when there is one (a photo that fails to load leaves the emoji). */
+const coverHtml = (src, icon, size) => { const t = coverThumb(src, size); return `${t ? `<img src="${t}" alt="" loading="lazy" onerror="this.remove()">` : ''}${icon}`; };
 const HEART = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>';
 const levelShort = (n) => (n < 0 ? `B${-n}` : n === 0 ? 'G' : String(n));
 // The middle of the 2 km circle: a searched postcode (state.spot) or else the person's own location.
@@ -154,11 +159,26 @@ function prayerCard(x) {
     photoStrip({ pray_key: prayKey(x) }, x.kind === 'mosque' ? 'Add photo of entrance' : 'Add photo of the way in'),
     h('div', { class: 'pray-go' }, h('a', { href: to.google, target: '_blank', rel: 'noopener' }, 'Google Maps'), h('a', { href: to.waze, target: '_blank', rel: 'noopener' }, 'Waze')));
 }
+let prayCovers = {}; // prayKey → the community's photo
+const prayDivIcon = (x) => {
+  const src = prayCovers[prayKey(x)];
+  return src
+    ? L.divIcon({ className: '', iconSize: [40, 40], iconAnchor: [20, 20], html: `<div class="pray ${x.kind} has-photo" aria-hidden="true">${coverHtml(src, '', 96)}<i>${prayIcon(x)}</i></div>` })
+    : L.divIcon({ className: '', iconSize: [34, 34], iconAnchor: [17, 17], html: `<div class="pray ${x.kind}" aria-hidden="true">${prayIcon(x)}</div>` });
+};
+/** Loads which mosques and musollahs have a photo, then puts it on their icons. */
+async function loadPrayCovers() {
+  try { prayCovers = (await rpc('pray_covers')) || {}; } catch { return; }
+  for (const x of PRAYER) if (prayCovers[prayKey(x)]) prayerMarkers.get(prayKey(x))?.setIcon(prayDivIcon(x));
+  for (const m of myShown.values()) if (m.pray && prayCovers[prayKey(m.pray)]) m.setIcon(prayDivIcon(m.pray));
+}
 function prayerMarker(x) {
-  return L.marker([x.lat, x.lng], {
+  const m = L.marker([x.lat, x.lng], {
     title: x.name, alt: x.name, zIndexOffset: -1000, keyboard: true,
-    icon: L.divIcon({ className: '', iconSize: [34, 34], iconAnchor: [17, 17], html: `<div class="pray ${x.kind}" aria-hidden="true">${prayIcon(x)}</div>` })
+    icon: prayDivIcon(x)
   }).bindPopup(() => prayerCard(x), { maxWidth: 280, minWidth: 240, autoPanPaddingTopLeft: [12, 140], autoPanPaddingBottomRight: [12, 90] });
+  m.pray = x;
+  return m;
 }
 /** 🕌 icons for mosques and musollahs, shown only when zoomed in so the city view stays clean. */
 function startPrayer() {
@@ -173,6 +193,7 @@ function startPrayer() {
   map.on('moveend', () => showMalaysia().catch(() => {}));
   showPrayer();
   showMalaysia().catch(() => {});
+  loadPrayCovers();
 }
 /** Each kind shows when it is ticked in Filter and the map is zoomed in. */
 function showPrayer() {
@@ -187,8 +208,7 @@ const MY_CELL = 0.5;
 let myCells = null; // Set of squares that have a file
 const myLoaded = new Map(); // square → rows (or a promise while loading)
 const myShown = new Map(); // prayKey → marker
-// The Singapore box takes in Johor Bahru too, so the north of it also loads the Malaysian squares.
-const inMalaysiaBox = (lat, lng) => lat > 0.8 && lat < 7.5 && lng > 99.5 && lng < 119.5 && (lat > 1.4 || !inSingapore({ lat, lng }));
+const inMalaysiaBox = (lat, lng) => lat > 0.8 && lat < 7.5 && lng > 99.5 && lng < 119.5 && !inSingapore({ lat, lng });
 async function showMalaysia() {
   const b = map.getBounds().pad(0.3);
   const c = map.getCenter();
@@ -346,9 +366,8 @@ async function prayerList(kind = '') {
     list,
     h('p', { class: 'pt-note pray-foot' }, 'Walking times are estimates (about 5 km/h in a straight line); the real route may be longer.')));
   snap('full');
-  let all = PRAYER;
-  // The Singapore box takes in Johor Bahru too, so near the north the Malaysian list is added.
-  if (!inSingapore(from) || from.lat > 1.4) all = [...all, ...(await myAll().catch(() => []))];
+  // Only the country you are in: crossing the border to pray is not worth it.
+  const all = inSingapore(from) ? PRAYER : await myAll().catch(() => []);
   if (state.view !== 'pray' || state.prayKind !== kind) return;
   const here = L.latLng(from.lat, from.lng);
   const rows = all.filter((x) => !kind || x.kind === kind).map((x) => ({ x, m: here.distanceTo([x.lat, x.lng]) })).sort((a, b) => a.m - b.m);
@@ -460,7 +479,7 @@ function drawMarkers() {
   for (const p of state.places) {
     seen.add(p.id);
     const fav = !!p.myFavourite;
-    const sig = [shade(p), p.lat, p.lng, p.type, fav].join();
+    const sig = [shade(p), p.lat, p.lng, p.type, fav, p.cover].join();
     const old = state.markers.get(p.id);
     if (old?.sig === sig) continue;
     if (old) cluster.removeLayer(old);
@@ -468,8 +487,8 @@ function drawMarkers() {
       title: fav ? `${p.name}, favourite` : p.name, alt: p.name,
       // A favourite is a red heart, its tip on the spot; every other place is the usual teardrop pin.
       icon: fav
-        ? L.divIcon({ className: '', iconSize: [44, 44], iconAnchor: [22, 40], html: `<div class="pin fav">${HEART}<span>${iconOf(p)}</span></div>` })
-        : L.divIcon({ className: '', iconSize: [40, 48], iconAnchor: [20, 48], html: `<div class="pin ${shade(p)}"><span>${iconOf(p)}</span></div>` })
+        ? L.divIcon({ className: '', iconSize: [44, 44], iconAnchor: [22, 40], html: `<div class="pin fav">${HEART}<span>${coverHtml(p.cover, iconOf(p), 64)}</span></div>` })
+        : L.divIcon({ className: '', iconSize: [40, 48], iconAnchor: [20, 48], html: `<div class="pin ${shade(p)}${p.cover ? ' has-photo' : ''}"><span>${coverHtml(p.cover, iconOf(p), 96)}</span></div>` })
     });
     m.placeId = p.id;
     m.sig = sig;
@@ -814,7 +833,7 @@ function item(p, opts) {
   const gone = p.status === 'removed';
   const bits = [far(metres(p)), spotOf(p)?.name, kindsShown(p).map(kindLabel).join(', '), levelName(p.level), p.unit].filter(Boolean).join(' · ');
   return h('button', { class: 'item', type: 'button', disabled: gone, onclick: () => (pick ? pick(p) : go(p.id)) },
-    h('span', { class: `plate ${shade(p)}`, 'aria-hidden': 'true' }, iconOf(p)),
+    h('span', { class: `plate ${shade(p)}`, 'aria-hidden': 'true' }, coverThumb(p.cover, 128) && h('img', { src: coverThumb(p.cover, 128), alt: '', loading: 'lazy', onerror: (e) => e.target.remove() }), iconOf(p)),
     h('span', { class: 'mid' },
       h('b', null, p.name, p.myFavourite && h('span', { class: 'fav-mark', 'aria-label': 'Favourite' }, ' ♥')),
       h('span', { class: 'sub' }, bits),
@@ -1241,6 +1260,10 @@ function photoStrip(where, addText = 'Add a photo of the outside') {
   rpc('photos_for', where).then(draw).catch(() => box.remove());
   return box;
 }
+/** After a photo is added or voted on, the pin may show another photo. */
+function coverChanged(where) { if (where.pray_key) loadPrayCovers(); else load(); }
+/** The one the pin shows: the most 👍 minus 👎; on a tie a confirmed one, then the oldest (as the database picks it). */
+const coverOf = (photos) => [...photos].sort((a, b) => (b.ups - b.downs) - (a.ups - a.downs) || (b.status === 'confirmed') - (a.status === 'confirmed') || a.id - b.id)[0];
 /** The dashed "📷" tile: sign in first, then the camera (or a photo from the phone). */
 function photoAddTile(where, draw, text) {
   const id = `photo-in-${Math.random().toString(36).slice(2)}`;
@@ -1258,6 +1281,7 @@ function photoAddTile(where, draw, text) {
     } catch { return toast('That file is not a photo we can use. Try another one.'); }
     try {
       draw(await rpc('add_photo', { ...where, image }));
+      coverChanged(where);
       toast('Thanks! Others will check your photo.');
     } catch (err) { toast(err.message); }
   } });
@@ -1276,6 +1300,7 @@ function photoViewer(r, i, where, draw) {
       try {
         const fresh = await rpc('vote_photo', { photo_id: ph.id, up, reason });
         draw(fresh);
+        coverChanged(where);
         const j = fresh.photos.findIndex((x) => x.id === ph.id);
         if (j < 0) { dlg.close(); toast('Thanks. That photo has been taken down.'); }
         else { toast(fresh.photos[j].status === 'confirmed' && ph.status !== 'confirmed' ? 'Thanks! The photo is now confirmed.' : 'Thanks for checking!'); show(fresh, j); }
@@ -1296,6 +1321,8 @@ function photoViewer(r, i, where, draw) {
         h('span', null, `${at + 1} of ${n}`),
         h('button', { class: 'icon-btn flip', type: 'button', 'aria-label': 'Next photo', icon: I.back, onclick: () => step(1) })),
       h('p', { class: 'muted small' }, status),
+      coverOf(list.photos)?.id === ph.id ? h('p', { class: 'cover-note' }, '📌 On the map pin') : null,
+      h('p', { class: 'muted small' }, 'The photo with the most 👍 shows on the map pin.'),
       ph.mine
         ? h('p', { class: 'muted' }, 'Your photo. Others check it with 👍 and 👎.')
         : h('div', { class: 'row photo-vote' },

@@ -1,7 +1,7 @@
 // The search-engine pages: right content, meta tags, structured data, and user text always escaped.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { placeHtml, postHtml, bloggerHtml, sitemapXml } from '../netlify/lib/render.mjs';
+import { placeHtml, postHtml, bloggerHtml, sitemapXml, ratingOf } from '../netlify/lib/render.mjs';
 import { navLinks } from '../public/shared.js';
 
 const origin = 'https://halal.example';
@@ -25,7 +25,7 @@ const jsonLd = (html) => JSON.parse(html.match(/<script type="application\/ld\+j
 test('place page: title, badges, level, worth, nav links, structured data', () => {
   const html = placeHtml({ place, posts: [post] }, origin);
   noRawUserHtml(html);
-  assert.match(html, /<title>Nasi Corner &lt;\/script&gt;.*Halal certified by MUIS, Muslim-owned \| HalalPinIt<\/title>/);
+  assert.match(html, /<title>Nasi Corner &lt;\/script&gt;.*Halal certified by MUIS, Muslim-owned · ★4\.7 \| HalalPinIt<\/title>/);
   assert.match(html, /<link rel="canonical" href="https:\/\/halal.example\/food\/nasi-corner-7">/);
   assert.match(html, /Halal certified by MUIS <small>Confirmed<\/small>/);
   assert.match(html, /Muslim-owned <small>Not confirmed yet<\/small>/);
@@ -34,7 +34,7 @@ test('place page: title, badges, level, worth, nav links, structured data', () =
   assert.match(html, /href="\/blog\/great-soup-3"/);
   assert.match(html, /waze\.com\/ul\?ll=1\.3,103\.85&amp;navigate=yes/);
   const data = jsonLd(html);
-  assert.deepEqual([data['@type'], data.name, data.servesCuisine, data.geo.latitude], ['Restaurant', place.name, 'Halal', 1.3]);
+  assert.deepEqual([data['@type'], data.name, data.servesCuisine, data.geo.latitude], ['Restaurant', place.name, ['Halal', 'Restaurant'], 1.3]);
 });
 
 test('post page: paragraphs, author, link to the blogger site, structured data', () => {
@@ -212,7 +212,7 @@ test('place page: Food Moments shown whole and escaped, older blog posts below a
     createdAt: '2026-12-18T10:00:00Z', image: { src: '/img/post/9.jpg', w: 800, h: 600 } };
   const html = placeHtml({ place, posts: [moment, post] }, origin);
   noRawUserHtml(html);
-  assert.match(html, /<h2>Food Moments<\/h2>\n<div class="moment"><img src="\/img\/post\/9\.jpg"/);
+  assert.match(html, /<h2>Food Moments<\/h2>\n<div class="moment" id="moment-9"><img src="\/img\/post\/9\.jpg"/);
   assert.match(html, /Crispy and tender &lt;\/script&gt;/);
   assert.match(html, /by Aisyah &lt;b&gt;/);
   assert.match(html, /<h2>Older blog posts<\/h2>\n<a class="card" href="\/blog\/great-soup-3"/);
@@ -227,4 +227,40 @@ test('place page says what kind of place it is: the community first, else what t
   assert.match(placeHtml({ place: { ...place, kinds: { cafe: 2, mall: 3, hotel: 1, mrt: 1 } }, posts: [] }, origin), /Kind of place: 🛍️ Shopping Mall · ☕ Cafe · 🚇 MRT Station</);
   assert.match(placeHtml({ place: { ...place, kindTop: 'castle' }, posts: [] }, origin), /Kind of place: 🍽️ Restaurant/);
   assert.doesNotMatch(placeHtml({ place: { ...place, type: 'seafood' }, posts: [] }, origin), /Kind of place:/);
+});
+
+const allLd = (html) => [...html.matchAll(/<script type="application\/ld\+json">(.*?)<\/script>/gs)].map((m) => JSON.parse(m[1]));
+
+test('place page for Google: honest rating, Food Moments as reviews, halal facts, quick answers, geo', () => {
+  // The rating counts 👎 too, and needs 3 answers.
+  assert.equal(ratingOf({ worth: { one: 1, two: 1 } }, { nope: 0 }), null);
+  assert.deepEqual(ratingOf({ worth: { one: 1, two: 2 } }, { nope: 1 }), { value: 4, n: 4 });
+  const moment = { id: 11, kind: 'moment', title: `Nasi lemak ${evil}`, body: `Sambal was great ${evil}`, penName: 'Pen <One>', createdAt: '2026-12-01T10:00:00Z', image: { src: '/img/post/11.jpg', w: 800, h: 600 } };
+  const info = { nope: 1, confirmers: 6, checkedAt: new Date().toISOString(), topDish: { name: 'Nasi lemak', n: 3 } };
+  const html = placeHtml({ place: { ...place, address: '1 Road "A" Singapore 123456', worth: { one: 1, two: 2 } }, posts: [moment], info }, origin);
+  noRawUserHtml(html);
+  const [r, faq] = allLd(html);
+  assert.deepEqual(r.aggregateRating, { '@type': 'AggregateRating', ratingValue: 4, ratingCount: 4, bestRating: 5, worstRating: 1 });
+  assert.match(html, /★ 4 out of 5 · from 4 diners/);
+  assert.equal(r.review.length, 1);
+  assert.deepEqual([r.review[0]['@type'], r.review[0].author.name, r.review[0].datePublished, r.review[0].image], ['Review', 'Pen <One>', '2026-12-01', 'https://halal.example/img/post/11.jpg']);
+  assert.match(html, /id="moment-11"/);
+  assert.ok(r.amenityFeature.some((x) => x.name === 'Halal certified by MUIS'));
+  assert.ok(r.amenityFeature.some((x) => x.name === 'Halal status confirmed by 6 diners'));
+  assert.deepEqual([r.address.postalCode, r.address.addressCountry], ['123456', 'SG']);
+  assert.equal(r.image, 'https://halal.example/img/post/11.jpg');
+  assert.equal(faq['@type'], 'FAQPage');
+  const q = faq.mainEntity.find((x) => x.name.startsWith('Is Nasi Corner') && x.name.endsWith('halal?'));
+  assert.match(q.acceptedAnswer.text, /^Yes: MUIS certified, Muslim-owned · confirmed by 6 · last checked today\.$/);
+  assert.ok(faq.mainEntity.some((x) => /order at/.test(x.name) && x.acceptedAnswer.text === 'Nasi lemak (3).'));
+  assert.match(html, /<h2>Quick answers<\/h2>/);
+  assert.match(html, /<meta name="geo.position" content="1.3;103.85">/);
+  assert.match(html, /<meta name="geo.region" content="SG">/);
+
+  // Johor Bahru is Malaysia; with under 3 answers there is no rating at all.
+  const jb = placeHtml({ place: { ...place, lat: 1.462, lng: 103.764, address: 'Jalan Wong Ah Fook, 80000 Johor Bahru', worth: { one: 1, two: 0 } }, posts: [] }, origin);
+  const jr = allLd(jb)[0];
+  assert.deepEqual([jr.address.addressCountry, jr.address.postalCode, jr.aggregateRating, jr.review], ['MY', '80000', undefined, undefined]);
+  assert.doesNotMatch(jb, /out of 5/);
+  assert.match(jb, /<meta name="geo.region" content="MY">/);
 });

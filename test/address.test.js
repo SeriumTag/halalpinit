@@ -135,3 +135,15 @@ test('walking time to a place to pray', () => {
   assert.match(walkingLink({ lat: 1.3, lng: 103.8, name: 'Masjid Sultan' }), /destination=1\.3,103\.8&travelmode=walking$/);
   assert.match(walkingLink({ lat: 1.3, lng: 103.8, name: 'Masjid Sultan' }, true), /dirflg=w&q=Masjid%20Sultan$/);
 });
+
+test('Singapore stops at the Johor Strait', async () => {
+  const { inSingapore, PRAYER } = await import('../public/shared.js');
+  const fs = await import('node:fs');
+  assert.equal(inSingapore({ lat: 1.436, lng: 103.786 }), true); // Woodlands
+  assert.equal(inSingapore({ lat: 1.3, lng: 103.64 }), true); // Tuas
+  assert.equal(inSingapore({ lat: 1.462, lng: 103.764 }), false); // Johor Bahru City Square
+  assert.equal(inSingapore({ lat: 1.47, lng: 103.9 }), false); // Pasir Gudang
+  assert.deepEqual(PRAYER.filter((x) => !inSingapore({ lat: x.lat, lng: x.lng })).map((x) => x.name), []);
+  const my = JSON.parse(fs.readFileSync(new URL('../public/prayer-my/index.json', import.meta.url)));
+  assert.deepEqual(my.filter(([, , lat, lng]) => inSingapore({ lat, lng })).map((r) => r[1]), []);
+});

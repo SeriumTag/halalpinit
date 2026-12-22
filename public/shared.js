@@ -330,9 +330,19 @@ export function inArea(p, a) {
 export const MUIS_URL = 'https://halal.muis.gov.sg/halal/establishments';
 
 /** A Singapore place: a 6-digit postal code at the end of the address, or a spot inside Singapore. */
+// The middle of the Johor Strait, west to east ([lng, lat]): Singapore is south of it, Johor north.
+const STRAIT = [[103.55, 1.25], [103.6, 1.32], [103.635, 1.355], [103.66, 1.385], [103.68, 1.42], [103.7, 1.44], [103.72, 1.45], [103.75, 1.455], [103.77, 1.456],
+  [103.8, 1.465], [103.82, 1.47], [103.85, 1.455], [103.88, 1.425], [103.92, 1.425], [103.96, 1.42], [104, 1.415], [104.05, 1.39], [104.1, 1.37]];
+function straitLat(lng) {
+  for (let i = 1; i < STRAIT.length; i++) {
+    const [[x0, y0], [x1, y1]] = [STRAIT[i - 1], STRAIT[i]];
+    if (lng <= x1) return y0 + ((y1 - y0) * (lng - x0)) / (x1 - x0);
+  }
+  return STRAIT.at(-1)[1];
+}
 export function inSingapore(p) {
   if (/\b\d{6}\s*$/.test(String(p?.address || '').trim())) return true;
-  return p?.lat >= 1.15 && p?.lat <= 1.48 && p?.lng >= 103.59 && p?.lng <= 104.1;
+  return p?.lat >= 1.15 && p?.lat <= 1.48 && p?.lng >= 103.59 && p?.lng <= 104.1 && p.lat < straitLat(p.lng);
 }
 
 /**

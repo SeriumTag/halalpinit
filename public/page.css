@@ -52,3 +52,7 @@ footer { max-width: 720px; margin: 0 auto; padding: 20px 16px 40px; border-top: 
 .moment b { font-size: 19px; font-weight: 800; }
 .moment p { margin: 0; font-size: 17px; line-height: 1.5; }
 .moment small { color: var(--muted); font-size: 14px; }
+.rating { margin: 6px 0 0; font-weight: 800; font-size: 17px; color: #8a5a00; }
+.qa { margin-top: 8px; }
+.qa h3 { margin: 14px 0 2px; font-size: 16px; }
+.qa p { margin: 0; line-height: 1.5; }

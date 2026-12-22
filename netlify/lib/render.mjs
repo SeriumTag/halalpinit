@@ -1,5 +1,5 @@
 // Turns place, post and blogger data into plain HTML pages that search engines can read.
-import { kindText, TYPES, levelName, navLinks, badgeText, spotOf, MUIS_URL, inSingapore, AREAS, townOf, spotAreaOf, formatPost, plainPost } from '../../public/shared.js';
+import { kindText, TYPES, levelName, navLinks, badgeText, spotOf, MUIS_URL, inSingapore, AREAS, townOf, spotAreaOf, formatPost, plainPost, trustLine, dishText, postcodeIn } from '../../public/shared.js';
 
 const CONFIRM_AT = 5;
 
@@ -11,7 +11,7 @@ const ld = (o) => JSON.stringify(o).replace(/</g, LT).replace(SEPS, '');
 const date = (d) => new Date(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
 const clip = (s, n) => { const t = String(s).replace(/\s+/g, ' ').trim(); return t.length > n ? `${t.slice(0, n - 1).trimEnd()}…` : t; };
 
-function page({ origin, path, title, description, type = 'website', jsonLd, body, noindex = false, image = null }) {
+function page({ origin, path, title, description, type = 'website', jsonLd, body, noindex = false, image = null, geo = null }) {
   const url = origin + path;
   const blocks = [jsonLd].flat().filter(Boolean);
   return `<!doctype html>
@@ -31,7 +31,11 @@ function page({ origin, path, title, description, type = 'website', jsonLd, body
 <meta property="og:image:width" content="${image.w}">
 <meta property="og:image:height" content="${image.h}">` : ''}
 <meta name="twitter:card" content="${image ? 'summary_large_image' : 'summary'}">${noindex ? '\n<meta name="robots" content="noindex">' : ''}
-<meta name="theme-color" content="#0b7f52">
+<meta name="theme-color" content="#0b7f52">${geo ? `
+<meta name="geo.region" content="${esc(geo.region)}">
+<meta name="geo.placename" content="${esc(geo.placename)}">
+<meta name="geo.position" content="${geo.lat};${geo.lng}">
+<meta name="ICBM" content="${geo.lat}, ${geo.lng}">` : ''}
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/page.css">
 ${blocks.map((o) => `<script type="application/ld+json">${ld(o)}</script>`).join('\n')}
@@ -61,14 +65,66 @@ const postCard = (x, withPlace = true) => `<a class="card${x.image ? ' has-img' 
 <small>by ${esc(x.penName)}${withPlace ? ` · ${esc(x.placeName)}` : ''} · ${date(x.createdAt)}</small><span>${esc(clip(x.excerpt, 160))}</span></a>`;
 
 /** A Food Moment, shown whole: one dish, a few words, an optional photo. */
-const momentCard = (x) => `<div class="moment">${x.image ? `<img src="${esc(x.image.src)}" alt="${esc(x.title)}" width="${x.image.w}" height="${x.image.h}" loading="lazy">` : ''}<b>${esc(x.title)}</b>
+const momentCard = (x) => `<div class="moment" id="moment-${Number(x.id) || 0}">${x.image ? `<img src="${esc(x.image.src)}" alt="${esc(x.title)}" width="${x.image.w}" height="${x.image.h}" loading="lazy">` : ''}<b>${esc(x.title)}</b>
 <p>${esc(x.body || x.excerpt)}</p><small>by ${esc(x.penName)} · ${date(x.createdAt)} · <a href="/#/report/${x.id}" rel="nofollow">Report</a></small></div>`;
 
-const restaurantLd = (p, origin) => ({
-  '@context': 'https://schema.org', '@type': 'Restaurant', name: p.name, url: `${origin}/food/${p.slug}`,
-  servesCuisine: 'Halal', address: { '@type': 'PostalAddress', streetAddress: p.address },
-  geo: { '@type': 'GeoCoordinates', latitude: p.lat, longitude: p.lng }
-});
+/**
+ * The community's rating out of 5, from every "How was it?" answer: 👎 2, 👍 4, 👍👍 5.
+ * Shown (on the page and to search engines) once at least 3 people answered; one 👎 on its own is never shown.
+ */
+export function ratingOf(p, info = {}) {
+  const one = p.worth?.one || 0, two = p.worth?.two || 0, nope = info.nope || 0;
+  const n = one + two + nope;
+  if (n < 3) return null;
+  return { value: Math.round(((2 * nope + 4 * one + 5 * two) / n) * 10) / 10, n };
+}
+const countryOf = (p) => (inSingapore(p) ? 'SG' : 'MY');
+/** Plain-words halal status, without emoji: for search engines and AI answers. */
+const halalWords = (p, info) => trustLine(p, info).replace(/^[✅⚠️\uFE0F\s]+/u, '');
+
+function restaurantLd(p, origin, { info = {}, moments = [], rating = null, image = null } = {}) {
+  const type = TYPES[p.type] || { label: 'Restaurant' };
+  const area = spotOf(p)?.name || townOf(p)?.name;
+  const pc = postcodeIn(p.address);
+  const facts = [
+    p.certified && { name: `Halal certified${p.certBody && p.certBody !== 'Other' ? ` by ${p.certBody}` : ''}`, value: true },
+    p.muslimOwned && { name: 'Muslim-owned', value: true },
+    info.confirmers && { name: `Halal status confirmed by ${info.confirmers} diners`, value: true }
+  ].filter(Boolean).map((x) => ({ '@type': 'LocationFeatureSpecification', ...x }));
+  return {
+    '@context': 'https://schema.org', '@type': 'Restaurant', name: p.name, url: `${origin}/food/${p.slug}`,
+    description: `${p.name} is a halal ${type.label.toLowerCase()}${area ? ` at ${area}` : ''}. ${halalWords(p, info)}.`,
+    servesCuisine: ['Halal', type.label],
+    keywords: ['halal', p.certified && `${p.certBody && p.certBody !== 'Other' ? `${p.certBody} ` : ''}certified`, p.muslimOwned && 'Muslim-owned', info.topDish?.name, area].filter(Boolean).join(', '),
+    address: { '@type': 'PostalAddress', streetAddress: p.address, ...(area ? { addressLocality: area } : {}), ...(pc ? { postalCode: pc.code } : {}), addressCountry: countryOf(p) },
+    geo: { '@type': 'GeoCoordinates', latitude: p.lat, longitude: p.lng },
+    hasMap: navLinks(p).google,
+    ...(image ? { image: origin + image } : {}),
+    ...(facts.length ? { amenityFeature: facts } : {}),
+    ...(rating ? { aggregateRating: { '@type': 'AggregateRating', ratingValue: rating.value, ratingCount: rating.n, bestRating: 5, worstRating: 1 } } : {}),
+    ...(moments.length ? { review: moments.map((x) => ({
+      '@type': 'Review', name: x.title, reviewBody: x.body || x.excerpt, datePublished: String(x.createdAt).slice(0, 10),
+      author: { '@type': 'Person', name: x.penName }, url: `${origin}/food/${p.slug}#moment-${Number(x.id) || 0}`,
+      ...(x.image ? { image: origin + x.image.src } : {}) })) } : {})
+  };
+}
+
+/** Short questions and answers, on the page and as FAQPage data: what people (and AI assistants) ask about a place. */
+function quickAnswers(p, info, rating) {
+  const where = [spotOf(p)?.name, levelName(p.level) + (p.unit ? `, unit ${p.unit}` : ''), p.address].filter(Boolean).join(', ');
+  const dish = dishText(info);
+  const qa = [
+    [`Is ${p.name} halal?`, p.flagged ? 'Someone has flagged it and it is being checked. Check again before you go.'
+      : (p.certified && p.certifiedConfirmed) || (p.muslimOwned && p.muslimConfirmed) ? `Yes: ${halalWords(p, info)}.` : `${halalWords(p, info)}.`],
+    [`Where is ${p.name}?`, `${where}.`],
+    dish && [`What do people order at ${p.name}?`, `${dish.replace(/^People order: /, '').replace(/^Tried here: /, 'Someone tried: ')}.`],
+    rating && [`Is ${p.name} worth going to?`, `Diners rate it ${rating.value} out of 5 (from ${rating.n}). ${p.worth.two} say it is a must try.`]
+  ].filter(Boolean);
+  return {
+    html: `<section class="qa"><h2>Quick answers</h2>${qa.map(([q, a]) => `<h3>${esc(q)}</h3><p>${esc(a)}</p>`).join('')}</section>`,
+    ld: { '@context': 'https://schema.org', '@type': 'FAQPage', mainEntity: qa.map(([q, a]) => ({ '@type': 'Question', name: q, acceptedAnswer: { '@type': 'Answer', text: a } })) }
+  };
+}
 
 /** "HalalPinIt › Ang Mo Kio › AMK Hub › Here": links back up to the area pages, as HTML and as structured data. */
 function crumbs(trail, origin) {
@@ -83,17 +139,21 @@ function crumbs(trail, origin) {
 const areaLink = (a) => a && [a.name, `/halal/${a.slug}`];
 const placeTrail = (p) => [areaLink(townOf(p)), areaLink(spotAreaOf(p))].filter(Boolean);
 
-export function placeHtml({ place: p, posts }, origin) {
+export function placeHtml({ place: p, posts, info = {} }, origin) {
   const moments = posts.filter((x) => x.kind === 'moment');
   const blogs = posts.filter((x) => x.kind !== 'moment');
   const type = TYPES[p.type] || { label: 'Restaurant', icon: '🍽️' };
   const halal = badgeText(p, CONFIRM_AT).map((b) => b.text).join(', ');
   const trail = crumbs([...placeTrail(p), [p.name, `/food/${p.slug}`]], origin);
+  const rating = ratingOf(p, info);
+  const cover = p.cover || info.photo || moments.find((x) => x.image)?.image.src || null;
+  const qa = quickAnswers(p, info, rating);
   return page({
     origin, path: `/food/${p.slug}`,
-    title: `${p.name}: ${halal} | HalalPinIt`,
+    title: `${p.name}: ${halal}${rating ? ` · ★${rating.value}` : ''} | HalalPinIt`,
+    geo: { region: countryOf(p) === 'SG' ? 'SG' : 'MY', placename: [spotOf(p)?.name || townOf(p)?.name, countryOf(p) === 'SG' ? 'Singapore' : 'Malaysia'].filter(Boolean).join(', '), lat: p.lat, lng: p.lng },
     description: clip(`${p.name} is a ${type.label.toLowerCase()} at ${spotOf(p) ? `${spotOf(p).name}, ` : ''}${p.address} (${levelName(p.level)}). ${halal}. ${moments.length ? `${moments.length} Food Moment${moments.length > 1 ? 's' : ''}.` : ''}`, 160),
-    jsonLd: [restaurantLd(p, origin), trail.ld],
+    jsonLd: [restaurantLd(p, origin, { info, moments, rating, image: cover }), qa.ld, trail.ld],
     body: `${trail.html}
 <article>
 <p class="kicker">${type.icon} ${esc(type.label)}</p>
@@ -101,10 +161,12 @@ export function placeHtml({ place: p, posts }, origin) {
 ${badges(p)}
 <p class="where">${spotOf(p) ? `<b>${spotOf(p).icon} ${esc(spotOf(p).name)}</b><br>` : ''}${kindText(p) ? `<span class="kind">Kind of place: ${esc(kindText(p))}</span><br>` : ''}<b>${esc(levelName(p.level))}${p.unit ? `, unit ${esc(p.unit)}` : ''}</b><br>${esc(p.address)}</p>
 ${inSingapore(p) ? `<p class="muis">Double-check it yourself on the <a href="${MUIS_URL}" rel="noopener">MUIS site</a>: search for this place on MUIS's own list of halal-certified places.</p>
+` : ''}${rating ? `<p class="rating">★ ${rating.value} out of 5 · from ${rating.n} diners</p>
 ` : ''}<p class="worth">👍 ${p.worth.one} would come back · 👍👍 ${p.worth.two} say must try</p>
 ${p.note ? `<p class="note">${esc(p.note)}</p>` : ''}
 ${goThere(p)}
 </article>
+${qa.html}
 <section><h2>Food Moments</h2>
 ${moments.length ? moments.map(momentCard).join('\n') : '<p class="muted">No Food Moments yet. Ate here? <a href="/#/p/' + p.id + '">Share one dish in a few words</a>.</p>'}
 </section>${blogs.length ? `

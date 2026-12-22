@@ -1019,3 +1019,29 @@ test('profile: name, avatar, food profile; points, badges and "helped" come from
   // Clearing the home area works.
   assert.equal((await ok('save_profile', { ...base, home: null }, me)).home, null);
 });
+
+test('the pin photo: the outside photo with the most 👍 minus 👎, never a held one', async () => {
+  const W = [];
+  for (let i = 0; i < 4; i++) W.push(await sb.createUser(`cover${i}@example.test`, 'test-password', `Cover ${i}`));
+  const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(300, 7)]);
+  const image = { data: `data:image/jpeg;base64,${jpeg.toString('base64')}`, width: 640, height: 480 };
+  const p = await pin({ name: 'Cover Test Kitchen' });
+  const cover = async () => (await ok('place_detail', { place_id: p.id })).place?.cover ?? (await ok('place_detail', { place_id: p.id })).cover;
+  assert.equal(await cover(), null, 'no photo, no cover');
+  const first = (await ok('add_photo', { place_id: p.id, image }, W[0])).photos[0];
+  assert.equal(await cover(), first.src, 'the first photo shows at once');
+  const second = (await ok('add_photo', { place_id: p.id, image }, W[1])).photos.find((x) => x.id !== first.id);
+  assert.equal(await cover(), first.src, 'a tie keeps the older one');
+  await ok('vote_photo', { photo_id: second.id, up: true }, W[2]);
+  assert.equal(await cover(), second.src, 'more 👍 wins');
+  const box = await ok('places_in_box', { s: p.lat - 0.01, w: p.lng - 0.01, n: p.lat + 0.01, e: p.lng + 0.01 });
+  assert.equal(box.find((x) => x.id === p.id).cover, second.src, 'the map gets it too');
+  await ok('vote_photo', { photo_id: second.id, up: false, reason: 'inappropriate' }, W[2]);
+  await ok('vote_photo', { photo_id: second.id, up: false, reason: 'inappropriate' }, W[3]);
+  assert.equal(await cover(), first.src, 'a held photo is never the cover');
+
+  const key = 'Cover Test Mosque|1.3|103.8';
+  assert.equal((await ok('pray_covers', {}))[key], undefined);
+  const m = (await ok('add_photo', { pray_key: key, image }, W[0])).photos[0];
+  assert.equal((await ok('pray_covers', {}))[key], m.src);
+});

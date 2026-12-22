@@ -734,3 +734,12 @@ p.trust, p.dish { margin: 0; font-size: 14.5px; }
 .pray-list .btn { margin-top: 12px; }
 .pray-foot { margin-top: 12px; }
 .f-praylist { margin-top: 6px; }
+/* The community's photo on a pin, a list row and a mosque or musollah icon. */
+.pin span, .plate { position: relative; overflow: hidden; }
+.pin span img, .plate img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border-radius: 50%; }
+.pin.has-photo span { width: 32px; height: 32px; }
+.pray.has-photo { position: relative; width: 40px; height: 40px; overflow: visible; border-width: 3px; }
+.pray.has-photo > img { width: 100%; height: 100%; object-fit: cover; border-radius: 50%; }
+.pray.has-photo > i { position: absolute; right: -6px; bottom: -6px; width: 20px; height: 20px; border-radius: 50%; background: #fff; display: grid; place-items: center; font-size: 12px; font-style: normal; box-shadow: 0 1px 3px rgb(20 50 38 / .35); }
+.pray.has-photo > i svg { width: 16px; height: 16px; }
+.cover-note { margin: 4px 0; font-weight: 700; color: #1f5f49; }

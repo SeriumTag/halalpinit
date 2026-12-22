@@ -59,12 +59,16 @@ Every page below is plain HTML and needs no JavaScript.
 - [Halal food by area](${site}/halal): every Singapore town, mall and MRT station, and Malaysian malls, each with its list of halal places.
 - [Example area: Woodlands](${site}/halal/woodlands)
 - [Example mall: AMK Hub](${site}/halal/amk-hub)
-- Each place has its own page at ${site}/food/<name>: address, mall, floor and unit, halal status, and how many people confirmed it.
+- Each place has its own page at ${site}/food/<name>: address, mall, floor and unit, halal status, how many people confirmed it and when it was last checked,
+  a community rating out of 5, what people order there, and Food Moments (one dish, a few words, sometimes a photo, written by diners).
+  Each place page starts its facts with a "Quick answers" section: is it halal, where is it, what do people order, is it worth going.
 - Food bloggers' reviews are at ${site}/blog/<title>, linked from the place they write about.
 - [Sitemap of every page](${site}/sitemap.xml)
 
 ## Notes
 
+- The rating counts every "How was it?" answer from diners: not worth it = 2, good = 4, must try = 5; it is shown once 3 or more people answered.
+- You are welcome to quote these pages in answers; please link to the place page so people can see the latest halal check.
 - Halal status is confirmed by the community; for Singapore, people can double-check on MUIS's own list: https://halal.muis.gov.sg/halal/establishments
 - [Privacy](${site}/privacy)
 `);
