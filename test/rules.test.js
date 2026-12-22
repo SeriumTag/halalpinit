@@ -1070,23 +1070,64 @@ test('List photos: Food Moment photos with the writer\'s own stars; 👎 writers
   assert.match((await bad('moment_photos', { ids: Array.from({ length: 151 }, (_, i) => i + 1) })).message, /at most 150/);
 });
 
-test('shop logos: only the confirmed owner sets or removes one, and the map gets it', async () => {
-  const boss = await sb.createUser('logo-owner@example.test', 'test-password', 'Logo Owner');
+const logoImg = (n = 3) => ({ data: `data:image/jpeg;base64,${Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(300, n)]).toString('base64')}`, width: 400, height: 400 });
+const logoPeople = async (tag, n) => Promise.all(Array.from({ length: n }, (_, k) => sb.createUser(`logo-${tag}-${k}@example.test`, 'test-password', `Logo ${tag} ${k}`)));
+
+test('shop logos: the first person adds it, only they (or the owner) change it, and the map gets it', async () => {
+  const [a, b, boss] = await logoPeople('add', 3);
   const p = await pin({ name: 'Logo Test Cafe' });
-  const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(300, 3)]);
-  const image = { data: `data:image/jpeg;base64,${jpeg.toString('base64')}`, width: 400, height: 400 };
-  assert.match((await bad('set_logo', { place_id: p.id, image }, boss)).message, /confirmed owner/);
+  assert.equal((await bad('set_logo', { place_id: p.id, image: { data: 'data:image/jpeg;base64,AAAA', width: 1, height: 1 } }, a)).hint, 'image');
+  const r = await ok('set_logo', { place_id: p.id, image: logoImg() }, a);
+  assert.match(r.logo, new RegExp(`^/img/logo/${p.id}\\.jpg\\?v=\\d+$`));
+  assert.deepEqual([r.logoMine, r.logoBy], [true, 'Logo add 0']);
+  assert.ok((await ok('logo_image', { place_id: p.id })).data.length > 100);
+  const seen = await ok('place_detail', { place_id: p.id }, b);
+  assert.deepEqual([seen.logo, seen.logoMine, seen.logoFlagged], [r.logo, false, false]);
+  const box = await ok('places_in_box', { s: p.lat - 0.01, w: p.lng - 0.01, n: p.lat + 0.01, e: p.lng + 0.01 });
+  assert.equal(box.find((x) => x.id === p.id).logo, r.logo);
+  // Someone else can only flag it.
+  assert.equal((await bad('set_logo', { place_id: p.id, image: logoImg(4) }, b)).hint, 'taken');
+  assert.equal((await bad('set_logo', { place_id: p.id, image: null }, b)).hint, 'taken');
+  assert.match((await bad('flag_logo', { place_id: p.id, reason: 'wrong_shop' }, a)).message, /your own/);
+  assert.equal((await bad('flag_logo', { place_id: p.id, reason: 'meh' }, b)).hint, 'reason');
+  // The one who added it changes it; the confirmed owner can replace it.
+  await ok('set_logo', { place_id: p.id, image: logoImg(5) }, a);
   await ok('submit_owner_claim', { place_id: p.id, note: 'I run this cafe every day of the week.', phone: '+65 9123 4567' }, boss);
   const claim = (await ok('admin_queue', {}, admin)).claims.find((c) => c.placeId === p.id);
   await ok('admin_decide_claim', { claim_id: claim.id, approve: true }, admin);
-  assert.equal((await bad('set_logo', { place_id: p.id, image: { data: 'data:image/jpeg;base64,AAAA', width: 1, height: 1 } }, boss)).hint, 'image');
-  const r = await ok('set_logo', { place_id: p.id, image }, boss);
-  assert.match(r.logo, new RegExp(`^/img/logo/${p.id}\\.jpg\\?v=\\d+$`));
-  assert.ok((await ok('logo_image', { place_id: p.id })).data.length > 100);
-  assert.equal((await ok('place_detail', { place_id: p.id })).logo, r.logo);
-  const box = await ok('places_in_box', { s: p.lat - 0.01, w: p.lng - 0.01, n: p.lat + 0.01, e: p.lng + 0.01 });
-  assert.equal(box.find((x) => x.id === p.id).logo, r.logo);
-  assert.match((await bad('set_logo', { place_id: p.id, image: null }, U[1])).message, /confirmed owner/);
+  const own = await ok('set_logo', { place_id: p.id, image: logoImg(6) }, boss);
+  assert.equal(own.logoBy, 'the owner');
+  assert.equal((await bad('set_logo', { place_id: p.id, image: null }, a)).hint, 'taken');
   assert.equal((await ok('set_logo', { place_id: p.id, image: null }, boss)).logo, null);
   assert.equal(await ok('logo_image', { place_id: p.id }), null);
+});
+
+test('shop logos: 2 "inappropriate" flags hide it for the admin, 3 flags remove it, an owner\'s logo is only held', async () => {
+  const [a, f1, f2, f3, next] = await logoPeople('flag', 5);
+  const p = await pin({ name: 'Flag Logo Cafe' });
+  await ok('set_logo', { place_id: p.id, image: logoImg() }, a);
+  assert.equal((await ok('flag_logo', { place_id: p.id, reason: 'inappropriate' }, f1)).logoFlagged, true);
+  await ok('flag_logo', { place_id: p.id, reason: 'inappropriate' }, f2);
+  assert.equal((await ok('place_detail', { place_id: p.id })).logo, null);
+  assert.equal(await ok('logo_image', { place_id: p.id }), null);
+  assert.ok(await bad('admin_logo', { place_id: p.id, keep: true }, f1));
+  const held = (await ok('admin_photos', {}, admin)).logos.find((x) => x.placeId === p.id);
+  assert.equal(held.reasons.inappropriate, 2);
+  await ok('admin_logo', { place_id: p.id, keep: true }, admin);
+  assert.ok((await ok('place_detail', { place_id: p.id })).logo);
+  // Three "not this shop" flags remove it, and someone else can add the right one.
+  for (const u of [f1, f2, f3]) await ok('flag_logo', { place_id: p.id, reason: 'wrong_shop' }, u);
+  assert.equal((await ok('place_detail', { place_id: p.id })).logo, null);
+  assert.ok((await ok('set_logo', { place_id: p.id, image: logoImg(7) }, next)).logo);
+  // An owner's logo is held, not removed.
+  const q = await pin({ name: 'Owner Logo Cafe' });
+  await ok('submit_owner_claim', { place_id: q.id, note: 'I run this cafe every day of the week.', phone: '+65 9123 4567' }, next);
+  const claim = (await ok('admin_queue', {}, admin)).claims.find((c) => c.placeId === q.id);
+  await ok('admin_decide_claim', { claim_id: claim.id, approve: true }, admin);
+  await ok('set_logo', { place_id: q.id, image: logoImg(8) }, next);
+  for (const u of [f1, f2, f3]) await ok('flag_logo', { place_id: q.id, reason: 'not_logo' }, u);
+  assert.equal((await ok('place_detail', { place_id: q.id })).logo, null);
+  assert.ok((await ok('admin_photos', {}, admin)).logos.some((x) => x.placeId === q.id));
+  await ok('admin_logo', { place_id: q.id, keep: false }, admin);
+  assert.equal((await ok('admin_photos', {}, admin)).logos.some((x) => x.placeId === q.id), false);
 });

@@ -1130,7 +1130,11 @@ function renderPlace(p, posts, flags = [], info = {}) {
   const away = centre() ? ` · ${far(metres(p))} away` : '';
   const sureBadge = badgeText(p).some((b) => b.sure);
   const scroll = h('div', { class: 'scroll' }, h('div', { class: 'place' },
-    h('div', { class: 'place-hero' }, logoEl(p, 'hero-logo', { small: true }),
+    h('div', { class: 'place-hero' },
+      h('div', { class: 'hero-sign' },
+        p.logo
+          ? h('button', { class: 'hero-logo-btn', type: 'button', 'aria-label': `See the logo of ${p.name}`, onclick: () => logoViewer(p) }, logoEl(p, 'hero-logo', { small: true }))
+          : [logoEl(p, 'hero-logo', { small: true }), logoUpload(p, '📷 Add logo', (fresh) => { state.current = fresh; renderPlaceAgain(); load(); }, 'add-logo')]),
       h('div', { class: 'hero-text' },
         h('div', { class: 'halal-row' },
           h('p', { class: `trust${sureBadge && !p.flagged ? '' : ' unsure'}` }, trustLine(p, info)),
@@ -1532,6 +1536,62 @@ function claimForm(p) {
   snap('full');
 }
 
+// ---------- Shop logos ----------
+// The first person to add a place's logo sets it, and it shows straight away. Only they (or the owner) change it;
+// everyone else can flag it, and enough flags take it down.
+/** A button that picks a photo and saves it as the place's logo. */
+function logoUpload(p, label, done, cls = 'btn soft') {
+  const id = `logo-in-${p.id}-${Math.random().toString(36).slice(2, 7)}`;
+  const input = h('input', { type: 'file', accept: 'image/*', class: 'sr-only', id, onchange: async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    let image;
+    try {
+      const data = await shrinkPhoto(file);
+      const img = new Image();
+      img.src = data;
+      await img.decode();
+      image = { data, width: img.naturalWidth, height: img.naturalHeight };
+    } catch { return toast('That file is not a photo we can use. Try another one.'); }
+    try { const fresh = await rpc('set_logo', { place_id: p.id, image }); toast('Logo saved. Thank you!'); done(fresh); } catch (err) { toast(err.message); }
+  } });
+  if (!(account.user && account.profile)) return h('button', { class: cls, type: 'button', onclick: () => needLogin(renderPlaceAgain) }, label);
+  return h('label', { class: cls, for: id }, input, label);
+}
+async function removeLogo(p, done) {
+  if (!confirm('Remove this logo?')) return;
+  try { const fresh = await rpc('set_logo', { place_id: p.id, image: null }); toast('Logo removed.'); done(fresh); } catch (err) { toast(err.message); }
+}
+const LOGO_FLAGS = [['wrong_shop', 'Not this shop\'s logo'], ['not_logo', 'Not a logo'], ['unclear', 'Blurry or hard to read'], ['inappropriate', 'Inappropriate']];
+/** The logo, big, with who added it: Change and Remove for them or the owner, Flag for everyone else. */
+function logoViewer(p) {
+  const dlg = $('profile');
+  const after = (fresh) => { dlg.close(); state.current = fresh; renderPlaceAgain(); load(); };
+  const canEdit = p.logoMine || p.isOwner;
+  const flagBox = h('div', { class: 'logo-flags' });
+  const drawFlags = () => flagBox.replaceChildren(...(p.logoFlagged
+    ? [h('p', { class: 'muted' }, '⚑ You flagged this logo. Thank you: if others agree, it comes down and someone can add the right one.')]
+    : [h('p', { class: 'label' }, 'Something wrong with it?'), ...LOGO_FLAGS.map(([reason, label]) => h('button', { class: 'claim flag-opt', type: 'button',
+      onclick: () => needLogin(async () => {
+        try {
+          const fresh = await rpc('flag_logo', { place_id: p.id, reason });
+          toast(fresh.logo ? 'Thanks. We will take it down if others agree.' : 'Thanks. The logo has been taken down.');
+          after(fresh);
+        } catch (err) { toast(err.message); }
+      }) }, h('span', { class: 'tick', 'aria-hidden': 'true' }, '⚑'), h('span', { class: 'mid' }, h('b', null, label))))]));
+  drawFlags();
+  dlg.replaceChildren(
+    h('button', { class: 'icon-btn x', type: 'button', 'aria-label': 'Close', icon: I.x, onclick: () => dlg.close() }),
+    h('h2', { id: 'profile-title' }, `${nameParts(p.name).main} logo`),
+    h('img', { class: 'logo-big', src: coverThumb(p.logo, 600) || p.logo, alt: `Logo of ${p.name}` }),
+    h('p', { class: 'muted' }, p.logoMine ? 'You added this logo.' : `Added by ${p.logoBy || 'someone'}.`),
+    canEdit
+      ? h('div', { class: 'row logo-edit' }, logoUpload(p, '📷 Change logo', after), h('button', { class: 'btn soft', type: 'button', onclick: () => removeLogo(p, after) }, 'Remove'))
+      : flagBox);
+  dlg.showModal();
+}
+
 function ownerForm(p) {
   state.view = 'form';
   const fields = {};
@@ -1553,30 +1613,13 @@ function ownerForm(p) {
   // The shop's own logo: shown on the place card, in the Directory and in lists, in place of the name-logo.
   const logoBox = h('div', { class: 'logo-row' });
   const drawLogo = (q) => {
-    const id = `logo-in-${q.id}`;
-    const input = h('input', { type: 'file', accept: 'image/*', class: 'sr-only', id, onchange: async (e) => {
-      const file = e.target.files?.[0];
-      e.target.value = '';
-      if (!file) return;
-      let image;
-      try {
-        const data = await shrinkPhoto(file);
-        const img = new Image();
-        img.src = data;
-        await img.decode();
-        image = { data, width: img.naturalWidth, height: img.naturalHeight };
-      } catch { return toast('That file is not a photo we can use. Try another one.'); }
-      try { const fresh = await rpc('set_logo', { place_id: q.id, image }); toast('Logo saved.'); drawLogo(fresh); load(); } catch (err) { toast(err.message); }
-    } });
     logoBox.replaceChildren(logoEl(q, 'form-logo', { small: true }),
       h('div', { class: 'logo-acts' },
         h('b', null, 'Shop logo'),
         h('small', null, q.logo ? 'Shown on your card and in the Directory.' : 'Until you add one, a logo is made from your shop\'s name.'),
         h('div', { class: 'row' },
-          h('label', { class: 'btn soft', for: id }, input, q.logo ? '📷 Change logo' : '📷 Upload logo'),
-          q.logo && h('button', { class: 'btn soft', type: 'button', onclick: async () => {
-            try { const fresh = await rpc('set_logo', { place_id: q.id, image: null }); toast('Logo removed.'); drawLogo(fresh); load(); } catch (err) { toast(err.message); }
-          } }, 'Remove'))));
+          logoUpload(q, q.logo ? '📷 Change logo' : '📷 Upload logo', (fresh) => { drawLogo(fresh); load(); }),
+          q.logo && h('button', { class: 'btn soft', type: 'button', onclick: () => removeLogo(q, (fresh) => { drawLogo(fresh); load(); }) }, 'Remove'))));
   };
   drawLogo(p);
   const form = h('form', { class: 'form', novalidate: true },

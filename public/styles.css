@@ -805,3 +805,9 @@ p.trust, p.dish { margin: 0; font-size: 14.5px; }
 .dir-card.has-photo .dir-where { color: rgb(255 255 255 / .85); }
 .dir-badge { position: absolute; top: 6px; left: 6px; width: 40px; z-index: 1; }
 .edit-addr { display: block; margin: -4px 0 4px auto; font-size: 14px; }
+.hero-sign { flex: none; display: grid; justify-items: center; gap: 6px; }
+.hero-logo-btn { padding: 0; border-radius: 10px; }
+.add-logo { display: inline-block; padding: 3px 8px; border-radius: 12px; background: var(--mist); color: var(--leaf); font-size: 12px; font-weight: 800; white-space: nowrap; cursor: pointer; }
+.logo-big { display: block; width: min(240px, 70%); aspect-ratio: 1; object-fit: contain; margin: 12px auto; border-radius: 18px; background: #fff; box-shadow: 0 2px 10px rgb(20 50 38 / .15); }
+.logo-edit { display: flex; gap: 8px; justify-content: center; margin-top: 8px; }
+.logo-flags { display: grid; gap: 8px; margin-top: 8px; }

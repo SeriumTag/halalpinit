@@ -110,7 +110,7 @@ async function render() {
     h('div', { class: 'top' }, h('img', { src: '/icon.svg', width: 36, height: 36, alt: '' }), h('h1', null, 'Admin'),
       h('a', { class: 'mini', href: '/', style: { 'text-decoration': 'none', display: 'inline-grid', 'place-items': 'center' } }, 'Map'),
       h('button', { class: 'mini', type: 'button', onclick: logout }, 'Log out')),
-    h('div', { class: 'tabs' }, tabBtn('claims', `Owner claims (${q.claims.length})`), tabBtn('bloggers', `Writers (${q.bloggers.length})`), tabBtn('flags', `Flags (${fl.waiting.length} new)`), tabBtn('posts', toCheck ? `Food Moments (${toCheck} to check)` : 'Food Moments'), tabBtn('photos', `Photos (${ph.photos.length + ph.postImages.length} to check)`), tabBtn('testers', `Android testers (${testers.length})`), tabBtn('dups', 'Duplicates'), tabBtn('muis', 'MUIS list')),
+    h('div', { class: 'tabs' }, tabBtn('claims', `Owner claims (${q.claims.length})`), tabBtn('bloggers', `Writers (${q.bloggers.length})`), tabBtn('flags', `Flags (${fl.waiting.length} new)`), tabBtn('posts', toCheck ? `Food Moments (${toCheck} to check)` : 'Food Moments'), tabBtn('photos', `Photos (${ph.photos.length + ph.postImages.length + (ph.logos || []).length} to check)`), tabBtn('testers', `Android testers (${testers.length})`), tabBtn('dups', 'Duplicates'), tabBtn('muis', 'MUIS list')),
     ...list);
 }
 
@@ -293,7 +293,7 @@ onAccount(render);
 startAccount();
 
 /** Photos hidden after 2 "inappropriate" flags: outside photos and Food Moment photos. Keep puts one back; Delete removes it for good. */
-const REASON = { up: '👍', wrong_place: 'wrong place', not_outside: 'not the outside', unclear: 'blurry or dark', inappropriate: 'inappropriate', other: 'other' };
+const REASON = { up: '👍', wrong_place: 'wrong place', not_outside: 'not the outside', unclear: 'blurry or dark', inappropriate: 'inappropriate', other: 'other', wrong_shop: 'not this shop', not_logo: 'not a logo' };
 const reasonText = (r) => Object.entries(r || {}).map(([k, n]) => `${REASON[k] || k} ${n}`).join(' · ');
 function photosList(ph, decide) {
   const card = (src, title, sub, reasons, keep, drop) => h('div', { class: 'box' },
@@ -305,8 +305,10 @@ function photosList(ph, decide) {
     ...ph.photos.map((x) => card(x.src, `📷 ${x.placeName || (x.prayKey || '').split('|')[0]}`, `Outside photo by ${x.by || 'someone'} · ${when(x.createdAt)}`, x.reasons,
       decide('admin_photo', { photo_id: x.id, keep: true }, 'Photo kept.'), decide('admin_photo', { photo_id: x.id, keep: false }, 'Photo deleted.'))),
     ...ph.postImages.map((x) => card(x.src, `🍽️ ${x.title}`, `Food Moment photo at ${x.placeName} · by ${x.by}`, x.reasons,
-      decide('admin_keep_post_image', { post_id: x.postId, keep: true }, 'Photo kept.'), decide('admin_keep_post_image', { post_id: x.postId, keep: false }, 'Photo deleted.')))];
-  return [h('p', { class: 'muted' }, 'Photos hidden because 2 people said they are inappropriate. Other bad photos go by votes: 5 👎 remove a new photo, 15 a confirmed one.'),
+      decide('admin_keep_post_image', { post_id: x.postId, keep: true }, 'Photo kept.'), decide('admin_keep_post_image', { post_id: x.postId, keep: false }, 'Photo deleted.'))),
+    ...(ph.logos || []).map((x) => card(x.src, `🏷️ Logo for ${x.placeName}`, `Added by ${x.by || 'someone'} · ${when(x.createdAt)}`, x.reasons,
+      decide('admin_logo', { place_id: x.placeId, keep: true }, 'Logo kept.'), decide('admin_logo', { place_id: x.placeId, keep: false }, 'Logo deleted.')))];
+  return [h('p', { class: 'muted' }, 'Photos and logos hidden because 2 people said they are inappropriate (or an owner\'s logo got 3 flags). Other bad photos go by votes: 5 👎 remove a new photo, 15 a confirmed one; 3 flags remove a community logo.'),
     ...(items.length ? items : [h('p', { class: 'muted' }, 'Nothing to check.')])];
 }
 
