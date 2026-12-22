@@ -623,3 +623,20 @@ export function pickPhotos(rows, placesById, { max = 30, perPlace = 2, random = 
   const per = new Map();
   return good.filter((x) => { const n = per.get(x.placeId) || 0; if (n >= perPlace) return false; per.set(x.placeId, n + 1); return true; }).slice(0, max);
 }
+
+// Words that say what kind of place it is, not which one: left out of a name-logo ("Old Chang Kee" → OCK).
+const LOGO_SKIP = new Set(['the', 'and', 'of', 'at', 'by', 'a', 'an', 'restaurant', 'restoran', 'cafe', 'café', 'kopitiam', 'stall', 'kitchen',
+  'house', 'food', 'foods', 'eatery', 'shop', 'corner', 'sdn', 'bhd', 'pte', 'ltd', 'enterprise', 'enterprises', 'trading', 'demo']);
+const LOGO_COLOURS = ['#0b7f52', '#c2410c', '#1d4ed8', '#7c3aed', '#be123c', '#0f766e', '#a16207', '#4338ca', '#15803d', '#9d174d'];
+/** A shop-sign logo from a name: up to 3 letters, and a colour that is always the same for the same name. */
+export function logoOf(name) {
+  const main = String(name || '').split(/\s+@\s+|\s+\(|\s+-\s+|\s+\|\s+/)[0];
+  const words = main.replace(/[^\p{L}\p{N}\s']/gu, ' ').split(/\s+/).filter(Boolean);
+  const keep = words.filter((w) => !LOGO_SKIP.has(w.toLowerCase()));
+  const use = keep.length ? keep : words;
+  let text = use.length === 1 ? use[0].slice(0, 2) : use.slice(0, 3).map((w) => [...w][0]).join('');
+  text = text.toUpperCase() || '?';
+  let hash = 0;
+  for (const ch of String(name || '').toLowerCase()) hash = (hash * 31 + ch.codePointAt(0)) >>> 0;
+  return { text, colour: LOGO_COLOURS[hash % LOGO_COLOURS.length] };
+}

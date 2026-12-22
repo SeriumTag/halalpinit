@@ -125,7 +125,7 @@ svg { display: block; }
 #sheet.opening { transition: transform .28s cubic-bezier(.2, .8, .2, 1), clip-path .28s cubic-bezier(.2, .8, .2, 1), visibility 0s; }
 #panel.swap { animation: swap .16s ease-out; }
 @keyframes swap { from { opacity: 0; } }
-#sheet[data-snap=half] { height: 52dvh; }
+#sheet[data-snap=half] { height: 80dvh; }
 #sheet[data-snap=full] { height: calc(100dvh - var(--dock) - var(--safe-b) - 72px - env(safe-area-inset-top, 0px)); }
 #sheet.drag { transition: none; }
 #grip { flex: none; height: 26px; width: 100%; display: grid; place-items: center; touch-action: none; border-radius: 26px 26px 0 0; }
@@ -769,3 +769,33 @@ p.trust, p.dish { margin: 0; font-size: 14.5px; }
 .dir-card.has-photo .dir-name { position: relative; width: 100%; padding: 22px 8px 8px; color: #fff; background: linear-gradient(transparent, rgb(0 0 0 / .72)); -webkit-line-clamp: 2; }
 .dir-tag { position: absolute; top: 6px; right: 6px; padding: 1px 7px; border-radius: 9px; background: rgb(255 255 255 / .92); color: var(--ink); font-size: 12px; font-weight: 800; box-shadow: 0 1px 3px rgb(0 0 0 / .15); }
 .dir-fav { color: var(--melon); font-style: normal; margin-right: 3px; }
+/* Logos: the owner's own, else a shop sign made from the name */
+.logo-sign { position: relative; flex: none; display: grid; place-items: center; width: 56px; height: 56px; border-radius: 14px; background: var(--logo, var(--leaf)); color: #fff; overflow: hidden; box-shadow: inset 0 0 0 2px rgb(255 255 255 / .25), 0 2px 6px rgb(20 50 38 / .18); }
+.logo-sign b { font-weight: 900; font-size: 20px; letter-spacing: .5px; line-height: 1; font-family: ui-rounded, system-ui, sans-serif; }
+.logo-sign img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #fff; }
+.dir-logo { width: 62%; height: auto; aspect-ratio: 1; border-radius: 20%; }
+.dir-logo b { font-size: clamp(18px, 7vw, 30px); }
+.dir-logo.small { position: absolute; top: 6px; left: 6px; width: 38px; height: 38px; border-radius: 10px; z-index: 1; }
+.dir-logo.small b { font-size: 14px; }
+.dir-card.has-photo .dir-logo:not(.small) { display: none; }
+.dir-type { position: absolute; bottom: 6px; left: 8px; font-size: 15px; }
+.dir-card.has-photo .dir-type { display: none; }
+.dir-card:not(.has-photo) .dir-name { margin-bottom: 4px; }
+.dir-card .dir-photo { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.place-hero { display: flex; gap: 14px; align-items: flex-start; margin-bottom: 10px; }
+.hero-logo { width: 72px; height: 72px; border-radius: 18px; }
+.hero-logo b { font-size: 24px; }
+.hero-text { flex: 1; min-width: 0; }
+.hero-text .halal-row { margin-top: 0; }
+.place-grid { margin: 4px 0 14px; }
+.place-grid .ig-grid { margin: 0; }
+.place-grid .photo-tile.add { width: auto; height: auto; aspect-ratio: 1; border-radius: 4px; margin: 0; }
+.ig-tile.skel { background: var(--mist); }
+.ig-badge { position: absolute; left: 4px; bottom: 4px; padding: 1px 6px; border-radius: 8px; background: rgb(255 255 255 / .9); font-size: 11px; font-weight: 800; }
+.ig-badge.confirmed { color: var(--leaf); }
+.grid-note { margin: 6px 0 0; }
+.logo-row { display: flex; gap: 14px; align-items: center; padding: 12px; border-radius: 14px; background: var(--mist); margin-bottom: 14px; }
+.form-logo { width: 72px; height: 72px; border-radius: 18px; }
+.logo-acts { display: grid; gap: 4px; }
+.logo-acts small { color: var(--muted); }
+.logo-acts .row { display: flex; gap: 8px; margin-top: 4px; }

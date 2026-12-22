@@ -1069,3 +1069,24 @@ test('List photos: Food Moment photos with the writer\'s own stars; 👎 writers
   assert.ok(!(await ok('moment_photos', { ids: [p.id] })).some((x) => x.dish === 'Dish 0'), 'held photo left out');
   assert.match((await bad('moment_photos', { ids: Array.from({ length: 151 }, (_, i) => i + 1) })).message, /at most 150/);
 });
+
+test('shop logos: only the confirmed owner sets or removes one, and the map gets it', async () => {
+  const boss = await sb.createUser('logo-owner@example.test', 'test-password', 'Logo Owner');
+  const p = await pin({ name: 'Logo Test Cafe' });
+  const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(300, 3)]);
+  const image = { data: `data:image/jpeg;base64,${jpeg.toString('base64')}`, width: 400, height: 400 };
+  assert.match((await bad('set_logo', { place_id: p.id, image }, boss)).message, /confirmed owner/);
+  await ok('submit_owner_claim', { place_id: p.id, note: 'I run this cafe every day of the week.', phone: '+65 9123 4567' }, boss);
+  const claim = (await ok('admin_queue', {}, admin)).claims.find((c) => c.placeId === p.id);
+  await ok('admin_decide_claim', { claim_id: claim.id, approve: true }, admin);
+  assert.equal((await bad('set_logo', { place_id: p.id, image: { data: 'data:image/jpeg;base64,AAAA', width: 1, height: 1 } }, boss)).hint, 'image');
+  const r = await ok('set_logo', { place_id: p.id, image }, boss);
+  assert.match(r.logo, new RegExp(`^/img/logo/${p.id}\\.jpg\\?v=\\d+$`));
+  assert.ok((await ok('logo_image', { place_id: p.id })).data.length > 100);
+  assert.equal((await ok('place_detail', { place_id: p.id })).logo, r.logo);
+  const box = await ok('places_in_box', { s: p.lat - 0.01, w: p.lng - 0.01, n: p.lat + 0.01, e: p.lng + 0.01 });
+  assert.equal(box.find((x) => x.id === p.id).logo, r.logo);
+  assert.match((await bad('set_logo', { place_id: p.id, image: null }, U[1])).message, /confirmed owner/);
+  assert.equal((await ok('set_logo', { place_id: p.id, image: null }, boss)).logo, null);
+  assert.equal(await ok('logo_image', { place_id: p.id }), null);
+});

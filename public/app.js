@@ -1,6 +1,6 @@
 /* global L, maplibregl */
 import { cfg, $, I, h, toast, debounce, store, rpc, account, onAccount, startAccount, refreshAccount, logout, needLogin, openAuth } from './core.js';
-import { PLACE_KINDS, PLACE_KIND_MAX, kindOf, kindLabel, kindTotals, knownKinds, kindShown, kindsShown, kindText, TYPES, CERT_BODIES, levelName, navLinks, badgeText, spotOf, spotCodes, townsFor, MUIS_URL, inSingapore, addressTries, formatPost, PRAYER, prayerSpots, postcodeIn, foodTerms, deviceKind, LOC_HELP, pickScore, walkText, walkMins, walkingLink, pickPhotos, trustLine, dishText, AVATARS, COLOURS, FOODS, levelOf, badgesOf, foodMatch } from './shared.js';
+import { PLACE_KINDS, PLACE_KIND_MAX, kindOf, kindLabel, kindTotals, knownKinds, kindShown, kindsShown, kindText, TYPES, CERT_BODIES, levelName, navLinks, badgeText, spotOf, spotCodes, townsFor, MUIS_URL, inSingapore, addressTries, formatPost, PRAYER, prayerSpots, postcodeIn, foodTerms, deviceKind, LOC_HELP, pickScore, walkText, walkMins, walkingLink, pickPhotos, logoOf, trustLine, dishText, AVATARS, COLOURS, FOODS, levelOf, badgesOf, foodMatch } from './shared.js';
 
 const RADIUS = 2000;
 const state = {
@@ -26,8 +26,16 @@ const look = (p) => (p.certified && p.muslimOwned ? 'both' : p.certified ? 'cert
 // Colour by status: purple while something is flagged, green once confirmed, grey while new.
 const shade = (p) => (p.flagged ? 'flagged' : p.status === 'confirmed' ? 'ok' : 'new');
 const iconOf = (p) => TYPES[p.type]?.icon || '🍽️';
+/** The shop's logo: the owner's own, else a shop-sign made from the name ("OCK" for Old Chang Kee). */
+function logoEl(p, cls = '') {
+  const own = coverThumb(p.logo, 200);
+  const sign = logoOf(p.name);
+  const el = h('span', { class: `logo-sign ${cls}`, style: { '--logo': sign.colour }, 'aria-hidden': 'true' }, h('b', null, sign.text));
+  if (own) el.append(h('img', { src: own, alt: '', loading: 'lazy', onerror: (e) => e.target.remove() }));
+  return el;
+}
 /** A community photo, small: Netlify resizes it on the live site; the local preview uses it as it is. */
-const coverThumb = (src, size = 96) => (!src || !/^\/img\/(photo|post)\/\d+\.(jpg|png|webp)$/.test(src) ? null
+const coverThumb = (src, size = 96) => (!src || !/^\/img\/(photo|post|logo)\/\d+\.(jpg|png|webp)(\?v=\d+)?$/.test(src) ? null
   : /^(localhost|127\.)/.test(location.hostname) ? src : `/.netlify/images?url=${encodeURIComponent(src)}&w=${size}&h=${size}&fit=cover`);
 /** The emoji, with the photo over it when there is one (a photo that fails to load leaves the emoji). */
 const coverHtml = (src, icon, size) => { const t = coverThumb(src, size); return `${t ? `<img src="${t}" alt="" loading="lazy" onerror="this.remove()">` : ''}${icon}`; };
@@ -74,15 +82,17 @@ function show(...els) {
     panel.classList.add('swap');
   }
 }
+// Every card has ✕ to close it, next to Back or another button.
 const head = (title, sub, { back, action } = {}) => h('div', { class: 'head' },
   back && h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Back', icon: I.back, style: { 'margin-left': '-10px' }, onclick: back }),
-  h('h1', null, title, sub && h('small', null, sub)), action);
+  h('h1', null, title, sub && h('small', null, sub)), action,
+  !(action && action.getAttribute?.('aria-label') === 'Close') && close());
 const close = () => h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Close', icon: I.x, onclick: closeSheet });
-function closeSheet() { clearFlagSpot(); leaveHash(); state.view = 'none'; state.current = null; state.openPanels = new Set(); mark(); if (wide()) renderList(); else snap('closed'); }
+function closeSheet() { if (state.aiming) stopAim(); clearFlagSpot(); leaveHash(); state.view = 'none'; state.current = null; state.openPanels = new Set(); mark(); if (wide()) renderList(); else snap('closed'); }
 
 /** Move the map so a spot sits in the part the sheet does not cover. */
 function focusOn(lat, lng, zoom = Math.max(map.getZoom(), 17)) {
-  const dy = wide() ? 0 : innerHeight * 0.22;
+  const dy = wide() ? 0 : innerHeight * 0.36; // the card covers 80%: the spot sits in the strip of map above it
   map.setView(map.unproject(map.project([lat, lng], zoom).add([0, dy]), zoom), zoom);
 }
 
@@ -874,8 +884,9 @@ function dirCard(p) {
   const d = centre() ? far(metres(p)) : '';
   const photo = coverThumb(p.cover, 320);
   return h('button', { class: `dir-card ${shade(p)}${photo ? ' has-photo' : ''}`, type: 'button', disabled: p.status === 'removed', onclick: () => go(p.id) },
-    photo ? h('img', { src: photo, alt: '', loading: 'lazy', onerror: (e) => { e.target.closest('.dir-card').classList.remove('has-photo'); e.target.remove(); } }) : null,
-    h('span', { class: 'dir-icon', 'aria-hidden': 'true' }, iconOf(p)),
+    photo ? h('img', { class: 'dir-photo', src: photo, alt: '', loading: 'lazy', onerror: (e) => { e.target.closest('.dir-card').classList.remove('has-photo'); e.target.remove(); } }) : null,
+    logoEl(p, photo ? 'dir-logo small' : 'dir-logo'),
+    h('span', { class: 'dir-type', 'aria-hidden': 'true', title: TYPES[p.type]?.label }, iconOf(p)),
     h('b', { class: 'dir-name' }, p.name),
     (d || p.myFavourite) && h('small', { class: 'dir-tag' }, p.myFavourite && h('i', { class: 'dir-fav', 'aria-label': 'Favourite' }, '♥'), d));
 }
@@ -897,10 +908,10 @@ function renderList() {
   // Same as the ♥ Favourites chip on the map: on shows only your favourites, off goes back to everything.
   const favBtn = h('button', { class: 'fav-seg', type: 'button', 'aria-pressed': String(favs), onclick: () => showFavourites(!favs) },
     h('span', { 'aria-hidden': 'true' }, '♥'), ' Favourites');
-  const tab = store.get('listTab') === 'dir' ? 'dir' : 'photos';
+  const tab = store.get('listTab') === 'photos' ? 'photos' : 'dir';
   const tabBtn = (id, label) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(tab === id), onclick: () => { store.set('listTab', id); renderList(); } }, label);
   const scroll = h('div', { class: 'scroll' },
-    h('div', { class: 'list-tabs', role: 'tablist', 'aria-label': 'Show as' }, tabBtn('photos', '📸 Photos'), tabBtn('dir', '🏬 Directory')),
+    h('div', { class: 'list-tabs', role: 'tablist', 'aria-label': 'Show as' }, tabBtn('dir', '🏬 Directory'), tabBtn('photos', '📸 Photos')),
     tab === 'dir' && h('div', { class: 'seg', role: 'group', 'aria-label': 'Sort and show' },
       list.length > 1 && [centre() && sortBtn('near', 'Nearest'), sortBtn('loved', 'Most loved'), sortBtn('new', 'Newest')], favBtn),
     list.length
@@ -1087,10 +1098,13 @@ function renderPlace(p, posts, flags = [], info = {}) {
   const away = centre() ? ` · ${far(metres(p))} away` : '';
   const sureBadge = badgeText(p).some((b) => b.sure);
   const scroll = h('div', { class: 'scroll' }, h('div', { class: 'place' },
-    h('div', { class: 'halal-row' },
-      h('p', { class: `trust${sureBadge && !p.flagged ? '' : ' unsure'}` }, trustLine(p, info)),
-      muisCheck(p)),
-    dishText(info) && h('p', { class: 'dish' }, '🍽️ ', dishText(info)),
+    h('div', { class: 'place-hero' }, logoEl(p, 'hero-logo'),
+      h('div', { class: 'hero-text' },
+        h('div', { class: 'halal-row' },
+          h('p', { class: `trust${sureBadge && !p.flagged ? '' : ' unsure'}` }, trustLine(p, info)),
+          muisCheck(p)),
+        dishText(info) && h('p', { class: 'dish' }, '🍽️ ', dishText(info)))),
+    placeGrid(p, () => { if (!state.openPanels.has('blog')) blogBtnEl.click(); else $('blog-box')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }),
     h('div', { class: 'where' },
       h('p', { class: 'where-top' },
         h('span', { class: 'lvl', title: levelName(p.level) }, p.level > 0 ? `L${p.level}` : levelShort(p.level)),
@@ -1112,7 +1126,6 @@ function renderPlace(p, posts, flags = [], info = {}) {
         h('span', { class: 'ico', icon: I.share, 'aria-hidden': 'true' }), h('span', { class: 'w', 'aria-hidden': 'true' }, 'Share')),
       blogBtnEl,
       flagBtnEl),
-    h('div', { class: 'photo-row' }, h('span', { class: 'label' }, 'Photos'), photoStrip({ place_id: p.id }, 'Add')),
     h('div', { class: 'worth-row' }, h('span', { class: 'label' }, 'Worth it?'),
       h('div', { class: 'worths' }, worthBtn(1, "I'd come back", p.worth.one), worthBtn(2, 'Must try', p.worth.two))),
     kindSection(p),
@@ -1305,6 +1318,36 @@ function photoStrip(where, addText = 'Add a photo of the outside') {
 function coverChanged(where) { if (where.pray_key) loadPrayCovers(); else load(); }
 /** The one the pin shows: the most 👍 minus 👎; on a tie a confirmed one, then the oldest (as the database picks it). */
 const coverOf = (photos) => [...photos].sort((a, b) => (b.ups - b.downs) - (a.ups - a.downs) || (b.status === 'confirmed') - (a.status === 'confirmed') || a.id - b.id)[0];
+/**
+ * The place's photos, Instagram-like: outside photos (tap to check them with 👍 / 👎), then 4 and 5 star
+ * Food Moment photos (tap to read the moment), and a tile to add one. 9 at first, "See all photos" for the rest.
+ */
+function placeGrid(p, openMoments) {
+  const where = { place_id: p.id };
+  const box = h('div', { class: 'place-grid' }, h('div', { class: 'ig-grid' }, ...Array.from({ length: 3 }, () => h('span', { class: 'ig-tile skel', 'aria-hidden': 'true' }))));
+  let all = false;
+  let moments = [];
+  const draw = (r) => {
+    const outside = r.photos.map((ph, i) => h('button', { class: 'ig-tile', type: 'button', 'aria-label': ph.status === 'confirmed' ? 'Outside photo, confirmed' : 'Outside photo, not confirmed yet', onclick: () => photoViewer(r, i, where, draw) },
+      h('img', { src: coverThumb(ph.src, 320) || ph.src, alt: '', loading: 'lazy', onerror: (e) => e.target.closest('.ig-tile').remove() }),
+      h('small', { class: `ig-badge ${ph.status}` }, ph.status === 'confirmed' ? '✓' : `👍 ${ph.ups}/10`)));
+    const food = moments.map((x) => h('button', { class: 'ig-tile', type: 'button', 'aria-label': `Food Moment: ${x.dish}`, onclick: openMoments },
+      h('img', { src: coverThumb(x.src, 320) || x.src, alt: '', loading: 'lazy', onerror: (e) => e.target.closest('.ig-tile').remove() }),
+      h('small', { class: 'ig-dist' }, x.dish)));
+    const tiles = [...outside, ...food];
+    const add = r.canAdd && photoAddTile(where, (fresh) => { draw(fresh); }, 'Add a photo');
+    const many = tiles.length > 9 && !all;
+    box.replaceChildren(...[
+      h('div', { class: 'ig-grid' }, ...(many ? tiles.slice(0, 8) : tiles), add || null),
+      !tiles.length && h('p', { class: 'muted small grid-note' }, 'Be the first to add a photo of the outside.'),
+      many && h('button', { class: 'btn soft wide', type: 'button', onclick: () => { all = true; draw(r); } }, `See all photos (${tiles.length})`)].filter(Boolean));
+  };
+  Promise.all([rpc('photos_for', where), rpc('moment_photos', { ids: [p.id] }).catch(() => [])]).then(([r, ms]) => {
+    moments = ms.filter((x) => (x.stars ? x.stars >= 4 : true));
+    draw(r);
+  }).catch(() => box.remove());
+  return box;
+}
 /** The dashed "📷" tile: sign in first, then the camera (or a photo from the phone). */
 function photoAddTile(where, draw, text) {
   const id = `photo-in-${Math.random().toString(36).slice(2)}`;
@@ -1475,7 +1518,37 @@ function ownerForm(p) {
   })));
   syncers.push(() => { cert.hidden = !d.certified; });
   const submit = h('button', { class: 'btn primary wide', type: 'submit' }, 'Save');
+  // The shop's own logo: shown on the place card, in the Directory and in lists, in place of the name-logo.
+  const logoBox = h('div', { class: 'logo-row' });
+  const drawLogo = (q) => {
+    const id = `logo-in-${q.id}`;
+    const input = h('input', { type: 'file', accept: 'image/*', class: 'sr-only', id, onchange: async (e) => {
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (!file) return;
+      let image;
+      try {
+        const data = await shrinkPhoto(file);
+        const img = new Image();
+        img.src = data;
+        await img.decode();
+        image = { data, width: img.naturalWidth, height: img.naturalHeight };
+      } catch { return toast('That file is not a photo we can use. Try another one.'); }
+      try { const fresh = await rpc('set_logo', { place_id: q.id, image }); toast('Logo saved.'); drawLogo(fresh); load(); } catch (err) { toast(err.message); }
+    } });
+    logoBox.replaceChildren(logoEl(q, 'form-logo'),
+      h('div', { class: 'logo-acts' },
+        h('b', null, 'Shop logo'),
+        h('small', null, q.logo ? 'Shown on your card and in the Directory.' : 'Until you add one, a logo is made from your shop\'s name.'),
+        h('div', { class: 'row' },
+          h('label', { class: 'btn soft', for: id }, input, q.logo ? '📷 Change logo' : '📷 Upload logo'),
+          q.logo && h('button', { class: 'btn soft', type: 'button', onclick: async () => {
+            try { const fresh = await rpc('set_logo', { place_id: q.id, image: null }); toast('Logo removed.'); drawLogo(fresh); load(); } catch (err) { toast(err.message); }
+          } }, 'Remove'))));
+  };
+  drawLogo(p);
   const form = h('form', { class: 'form', novalidate: true },
+    logoBox,
     h('p', { class: 'muted' }, 'What you set here shows straight away as "owner confirmed". If you turn both off, the place leaves the map.'),
     h('div', { class: 'cards' }, toggle('certified', 'c', 'Halal certified', 'Has a valid certificate'), toggle('muslimOwned', 'm', 'Muslim-owned', 'Run by a Muslim')),
     cert, submit);

@@ -162,3 +162,17 @@ test('List photos: 4 or 5 stars only, at most 2 a place, up to 30, shuffled', as
   const many = Array.from({ length: 50 }, (_, i) => ({ postId: i, placeId: 100 + i, stars: 5 }));
   assert.equal(pickPhotos(many, new Map(many.map((x) => [x.placeId, { id: x.placeId }]))).length, 30);
 });
+
+test('name-logos: a few letters from the main words, the same colour every time', async () => {
+  const { logoOf } = await import('../public/shared.js');
+  assert.equal(logoOf('Old Chang Kee').text, 'OCK');
+  assert.equal(logoOf('Crave').text, 'CR');
+  assert.equal(logoOf('Shami Banana Leaf Delights (MR1) @ Kopitiam Northpoint').text, 'SBL');
+  assert.equal(logoOf('Telur Thai (S8) @ Kopitiam Northpoint').text, 'TT');
+  assert.equal(logoOf('The Coffee Bean & Tea Leaf').text, 'CBT');
+  assert.equal(logoOf('Restoran Al-Azhar').text, 'AA');
+  assert.equal(logoOf('Kopitiam').text, 'KO');
+  assert.equal(logoOf('').text, '?');
+  assert.equal(logoOf('Crave').colour, logoOf('Crave').colour);
+  assert.match(logoOf('Crave').colour, /^#[0-9a-f]{6}$/);
+});
