@@ -1,6 +1,6 @@
 /* global L, maplibregl */
 import { cfg, $, I, h, toast, debounce, store, rpc, account, onAccount, startAccount, refreshAccount, logout, needLogin, openAuth } from './core.js';
-import { PLACE_KINDS, PLACE_KIND_MAX, kindOf, kindLabel, kindTotals, knownKinds, kindShown, kindsShown, kindText, TYPES, CERT_BODIES, levelName, navLinks, badgeText, spotOf, spotCodes, townsFor, MUIS_URL, inSingapore, addressTries, formatPost, PRAYER, prayerSpots, postcodeIn, foodTerms, deviceKind, LOC_HELP, pickScore, walkText, walkMins, walkingLink, pickPhotos, logoOf, nameParts, trustLine, dishText, AVATARS, COLOURS, FOODS, levelOf, badgesOf, foodMatch } from './shared.js';
+import { PLACE_KINDS, PLACE_KIND_MAX, kindOf, kindLabel, kindTotals, knownKinds, kindShown, kindsShown, kindText, TYPES, CERT_BODIES, levelName, navLinks, badgeText, spotOf, spotCodes, townsFor, MUIS_URL, inSingapore, addressTries, formatPost, PRAYER, prayerSpots, postcodeIn, foodTerms, deviceKind, LOC_HELP, pickScore, walkText, walkMins, walkingLink, pickPhotos, logoOf, nameParts, brandKey, trustLine, dishText, AVATARS, COLOURS, FOODS, levelOf, badgesOf, foodMatch } from './shared.js';
 
 const RADIUS = 2000;
 const state = {
@@ -53,8 +53,9 @@ function signSize(text) {
  */
 function logoEl(p, cls = '', { small = false } = {}) {
   const own = coverThumb(p.logo, 200);
-  const sign = logoOf(p.name);
-  const main = nameParts(p.name).main.toUpperCase();
+  // Branches of one chain share a colour; company words (Management Pte Ltd) stay off the sign.
+  const sign = { text: logoOf(p.name).text, colour: logoOf(brandKey(p.name) || p.name).colour };
+  const main = nameParts(p.name).main.replace(/\s+(management\s+)?(pte\.?\s*ltd\.?|sdn\.?\s*bhd\.?)$/i, '').toUpperCase();
   const size = signSize(main);
   const board = h('span', { class: 'sf-board' },
     small ? h('b', { class: 'sf-initials' }, sign.text)
@@ -1569,6 +1570,7 @@ function logoViewer(p) {
   const dlg = $('profile');
   const after = (fresh) => { dlg.close(); state.current = fresh; renderPlaceAgain(); load(); };
   const canEdit = p.logoMine || p.isOwner;
+  const brand = !!p.logoBrand;
   const flagBox = h('div', { class: 'logo-flags' });
   const drawFlags = () => flagBox.replaceChildren(...(p.logoFlagged
     ? [h('p', { class: 'muted' }, '⚑ You flagged this logo. Thank you: if others agree, it comes down and someone can add the right one.')]
@@ -1585,10 +1587,14 @@ function logoViewer(p) {
     h('button', { class: 'icon-btn x', type: 'button', 'aria-label': 'Close', icon: I.x, onclick: () => dlg.close() }),
     h('h2', { id: 'profile-title' }, `${nameParts(p.name).main} logo`),
     h('img', { class: 'logo-big', src: coverThumb(p.logo, 600) || p.logo, alt: `Logo of ${p.name}` }),
-    h('p', { class: 'muted' }, p.logoMine ? 'You added this logo.' : `Added by ${p.logoBy || 'someone'}.`),
-    canEdit
-      ? h('div', { class: 'row logo-edit' }, logoUpload(p, '📷 Change logo', after), h('button', { class: 'btn soft', type: 'button', onclick: () => removeLogo(p, after) }, 'Remove'))
-      : flagBox);
+    h('p', { class: 'muted' }, brand ? 'Chain logo, added by HalalPinIt.' : p.logoMine ? 'You added this logo.' : `Added by ${p.logoBy || 'someone'}.`),
+    brand
+      ? (p.isOwner
+        ? h('div', { class: 'row logo-edit' }, logoUpload(p, '📷 Use my own logo', after))
+        : h('p', { class: 'muted small' }, 'Wrong for this branch? Close this, then tap More → "Something else" to tell us.'))
+      : canEdit
+        ? h('div', { class: 'row logo-edit' }, logoUpload(p, '📷 Change logo', after), h('button', { class: 'btn soft', type: 'button', onclick: () => removeLogo(p, after) }, 'Remove'))
+        : flagBox);
   dlg.showModal();
 }
 

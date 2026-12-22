@@ -1131,3 +1131,43 @@ test('shop logos: 2 "inappropriate" flags hide it for the admin, 3 flags remove 
   await ok('admin_logo', { place_id: q.id, keep: false }, admin);
   assert.equal((await ok('admin_photos', {}, admin)).logos.some((x) => x.placeId === q.id), false);
 });
+
+test('chain logos: one logo shows on every branch, a branch logo wins, only the owner covers it', async () => {
+  const { brandKey } = await import('../public/shared.js');
+  const names = ['Kentucky Fried Chicken Management Pte Ltd', 'Subway @ Northpoint City', "Domino's Pizza Singapore", 'Maki-San', 'Restoran Al-Azhar Sdn Bhd', 'Old Chang Kee (Yishun)', 'Pte Ltd'];
+  for (const n of names) {
+    const { rows } = await sb.db.query('select public._brand_key($1) as k', [n]);
+    assert.equal(rows[0].k, brandKey(n), n);
+  }
+  const [someone, boss] = await logoPeople('chain', 2);
+  const a = await pin({ name: 'Chainy Burgers @ Tampines' });
+  const b = await pin({ name: 'Chainy Burgers (Jurong)' });
+  const other = await pin({ name: 'Not Chainy Cafe' });
+  assert.ok(await bad('admin_brands', {}, someone));
+  assert.ok(await bad('admin_brand_logo', { brand_key: 'chainy burgers', image: logoImg() }, someone));
+  const list = await ok('admin_brands', {}, admin);
+  assert.equal(list.find((x) => x.key === 'chainy burgers').branches, 2);
+  assert.equal(await ok('admin_brand_logo', { brand_key: 'chainy burgers', image: logoImg(9) }, admin), 2);
+  for (const x of [a, b]) {
+    const d = await ok('place_detail', { place_id: x.id }, someone);
+    assert.match(d.logo, new RegExp(`^/img/logo/${x.id}\\.jpg\\?v=\\d+$`));
+    assert.deepEqual([d.logoBrand, d.logoBy, d.logoMine], [true, 'HalalPinIt', false]);
+    assert.ok((await ok('logo_image', { place_id: x.id })).data.length > 100);
+  }
+  assert.equal((await ok('place_detail', { place_id: other.id })).logo, null);
+  // A new branch gets it too.
+  const c = await pin({ name: 'Chainy Burgers - Bedok' });
+  assert.equal((await ok('place_detail', { place_id: c.id })).logoBrand, true);
+  // The community cannot cover or flag a chain logo; the owner can put their own on top.
+  assert.equal((await bad('set_logo', { place_id: a.id, image: logoImg(2) }, someone)).hint, 'brand');
+  assert.equal((await bad('flag_logo', { place_id: a.id, reason: 'wrong_shop' }, someone)).hint, 'brand');
+  await ok('submit_owner_claim', { place_id: a.id, note: 'I run this burger branch every day.', phone: '+65 9123 4567' }, boss);
+  const claim = (await ok('admin_queue', {}, admin)).claims.find((x) => x.placeId === a.id);
+  await ok('admin_decide_claim', { claim_id: claim.id, approve: true }, admin);
+  const own = await ok('set_logo', { place_id: a.id, image: logoImg(11) }, boss);
+  assert.deepEqual([own.logoBrand, own.logoBy], [undefined, 'the owner']);
+  // Removing the chain logo brings back the name sign on the others.
+  assert.equal(await ok('admin_brand_logo', { brand_key: 'chainy burgers', image: null }, admin), 0);
+  assert.equal((await ok('place_detail', { place_id: b.id })).logo, null);
+  assert.ok((await ok('place_detail', { place_id: a.id })).logo);
+});

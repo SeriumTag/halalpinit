@@ -185,4 +185,19 @@ test('name parts: the shop name, its stall number and where it is', async () => 
   assert.deepEqual(nameParts('Old Chang Kee'), { main: 'Old Chang Kee', stall: '', where: '' });
   assert.deepEqual(nameParts('Padang Lezat Indonesian Nasi Padang'), { main: 'Padang Lezat Indonesian Nasi Padang', stall: '', where: '' });
   assert.equal(nameParts('Ya Kun - Northpoint').main, 'Ya Kun');
+  assert.deepEqual(nameParts('Subway (Bras Basah)'), { main: 'Subway', stall: '', where: 'Bras Basah' });
+  assert.equal(nameParts('Kopi Stall (#01-23)').stall, '#01-23');
+});
+
+test('chain names: branches of one chain share a name, different shops do not', async () => {
+  const { brandKey } = await import('../public/shared.js');
+  assert.equal(brandKey('Kentucky Fried Chicken Management Pte Ltd'), 'kentucky fried chicken');
+  assert.equal(brandKey('Subway @ Northpoint City'), 'subway');
+  assert.equal(brandKey('Subway'), 'subway');
+  assert.equal(brandKey("Domino's Pizza Singapore"), 'dominos pizza');
+  assert.equal(brandKey('Old Chang Kee (Yishun)'), 'old chang kee');
+  assert.equal(brandKey('Maki-San'), 'maki san');
+  assert.equal(brandKey('Restoran Al-Azhar Sdn Bhd'), 'al azhar');
+  assert.notEqual(brandKey('Super Sushi'), brandKey('Sushi Express'));
+  assert.equal(brandKey('Pte Ltd'), null);
 });

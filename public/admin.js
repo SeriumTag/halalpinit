@@ -66,6 +66,8 @@ async function render() {
     list = flagsList(fl, out, decide);
   } else if (tab === 'photos') {
     list = photosList(ph, decide);
+  } else if (tab === 'chains') {
+    list = await chainsList();
   } else if (tab === 'testers') {
     list = testersList(testers);
   } else {
@@ -110,7 +112,7 @@ async function render() {
     h('div', { class: 'top' }, h('img', { src: '/icon.svg', width: 36, height: 36, alt: '' }), h('h1', null, 'Admin'),
       h('a', { class: 'mini', href: '/', style: { 'text-decoration': 'none', display: 'inline-grid', 'place-items': 'center' } }, 'Map'),
       h('button', { class: 'mini', type: 'button', onclick: logout }, 'Log out')),
-    h('div', { class: 'tabs' }, tabBtn('claims', `Owner claims (${q.claims.length})`), tabBtn('bloggers', `Writers (${q.bloggers.length})`), tabBtn('flags', `Flags (${fl.waiting.length} new)`), tabBtn('posts', toCheck ? `Food Moments (${toCheck} to check)` : 'Food Moments'), tabBtn('photos', `Photos (${ph.photos.length + ph.postImages.length + (ph.logos || []).length} to check)`), tabBtn('testers', `Android testers (${testers.length})`), tabBtn('dups', 'Duplicates'), tabBtn('muis', 'MUIS list')),
+    h('div', { class: 'tabs' }, tabBtn('claims', `Owner claims (${q.claims.length})`), tabBtn('bloggers', `Writers (${q.bloggers.length})`), tabBtn('flags', `Flags (${fl.waiting.length} new)`), tabBtn('posts', toCheck ? `Food Moments (${toCheck} to check)` : 'Food Moments'), tabBtn('photos', `Photos (${ph.photos.length + ph.postImages.length + (ph.logos || []).length} to check)`), tabBtn('chains', 'Chain logos'), tabBtn('testers', `Android testers (${testers.length})`), tabBtn('dups', 'Duplicates'), tabBtn('muis', 'MUIS list')),
     ...list);
 }
 
@@ -310,6 +312,70 @@ function photosList(ph, decide) {
       decide('admin_logo', { place_id: x.placeId, keep: true }, 'Logo kept.'), decide('admin_logo', { place_id: x.placeId, keep: false }, 'Logo deleted.')))];
   return [h('p', { class: 'muted' }, 'Photos and logos hidden because 2 people said they are inappropriate (or an owner\'s logo got 3 flags). Other bad photos go by votes: 5 👎 remove a new photo, 15 a confirmed one; 3 flags remove a community logo.'),
     ...(items.length ? items : [h('p', { class: 'muted' }, 'Nothing to check.')])];
+}
+
+// ---------- chain logos ----------
+/** A logo file made small enough to save: at most 600 px, on white, as JPEG (or PNG when that is smaller). */
+async function logoData(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const w0 = img.naturalWidth || 600, h0 = img.naturalHeight || 600;
+    const k = Math.min(1, 600 / Math.max(w0, h0));
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(w0 * k));
+    c.height = Math.max(1, Math.round(h0 * k));
+    const g = c.getContext('2d');
+    g.fillStyle = '#fff';
+    g.fillRect(0, 0, c.width, c.height);
+    g.drawImage(img, 0, 0, c.width, c.height);
+    const png = c.toDataURL('image/png');
+    const jpg = c.toDataURL('image/jpeg', 0.9);
+    const data = png.length < jpg.length && png.length < 680000 ? png : jpg;
+    return { data, width: c.width, height: c.height };
+  } finally { URL.revokeObjectURL(url); }
+}
+let chainFilter = '';
+/** Chains with 2 or more branches: one logo each, shown on every branch that has no logo of its own. */
+async function chainsList() {
+  let rows;
+  try { rows = await rpc('admin_brands'); } catch (e) { return [h('p', null, e.message)]; }
+  const box = h('div');
+  const set = async (key, image) => {
+    try {
+      const n = await rpc('admin_brand_logo', { brand_key: key, image });
+      toast(image ? `Logo saved. It shows on ${n} branch${n === 1 ? '' : 'es'}.` : 'Chain logo removed.');
+      render();
+    } catch (e) { toast(e.message); }
+  };
+  const draw = () => {
+    const q = chainFilter.trim().toLowerCase();
+    box.replaceChildren(...rows.filter((r) => !q || r.key.includes(q) || r.name.toLowerCase().includes(q)).map((r) => {
+      const id = `chain-${r.key.replace(/\W+/g, '-')}`;
+      const input = h('input', { type: 'file', accept: 'image/*', id, style: { display: 'none' }, onchange: async (e) => {
+        const file = e.target.files?.[0];
+        e.target.value = '';
+        if (!file) return;
+        let image;
+        try { image = await logoData(file); } catch { return toast('That file is not a picture we can use.'); }
+        set(r.key, image);
+      } });
+      return h('div', { class: 'box chain-row', 'data-key': r.key },
+        r.logo ? h('img', { src: r.logo, alt: '', class: 'chain-logo' }) : h('span', { class: 'chain-logo none' }, '—'),
+        h('div', { class: 'chain-mid' }, h('b', null, r.name.replace(/(\s*@|\s+\(|\s+-\s+|\s+\|\s+)[\s\S]*$/, '')), h('small', { class: 'muted' }, `${r.branches} branches · ${r.country} · ${r.logo ? 'has a logo' : 'no logo yet'}`)),
+        h('div', { class: 'row' },
+          h('label', { class: 'btn soft', for: id }, input, r.logo ? 'Change' : '📷 Upload'),
+          r.logo && h('button', { class: 'btn soft', type: 'button', onclick: () => { if (confirm(`Remove the ${r.name} logo from all its branches?`)) set(r.key, null); } }, 'Remove')));
+    }));
+  };
+  draw();
+  const done = rows.filter((r) => r.logo);
+  return [
+    h('p', { class: 'muted' }, `One logo per chain shows on all its branches (unless a branch has its own). ${done.length} of ${rows.length} chains have one, covering ${done.reduce((s, r) => s + r.branches, 0)} branches.`),
+    h('input', { class: 'in', type: 'search', placeholder: 'Find a chain…', value: chainFilter, oninput: (e) => { chainFilter = e.target.value; draw(); } }),
+    box];
 }
 
 /** Opens a claim's photo full size in a new tab. */

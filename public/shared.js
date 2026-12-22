@@ -650,7 +650,22 @@ export function nameParts(name) {
   const at = full.search(/@/);
   const where = at >= 0 ? `@ ${full.slice(at + 1).trim()}`.replace(/^@ $/, '') : '';
   const before = (at >= 0 ? full.slice(0, at) : full).trim();
-  const stall = before.match(/\(([^)]{1,10})\)/)?.[1]?.trim() || '';
+  const inBrackets = before.match(/\(([^)]{1,40})\)/)?.[1]?.trim() || '';
+  // A stall number looks like S8, MR1, 01-23 or #B1-05; other words in brackets say where it is: "(Bras Basah)".
+  const isStall = /^#?[A-Z]{0,3}\d{1,4}[A-Z]?(-\d{1,4})?$/i.test(inBrackets);
+  const stall = isStall ? inBrackets : '';
   const main = before.split(/\s*\(|\s+-\s+|\s+\|\s+/)[0].trim() || before || full;
-  return { main, stall, where };
+  return { main, stall, where: where || (!isStall && inBrackets ? inBrackets : '') };
+}
+
+// Words that say what kind of company it is, not which chain: left out of the chain name.
+const BRAND_SKIP = /\b(pte|ltd|sdn|bhd|management|singapore|malaysia|restaurant|restoran|outlet)\b/g;
+/**
+ * The chain a place belongs to, from its name: "Kentucky Fried Chicken Management Pte Ltd" → "kentucky fried chicken",
+ * "Subway @ Northpoint" → "subway". The database has the same rule (_brand_key).
+ */
+export function brandKey(name) {
+  const main = String(name || '').replace(/(\s*@|\s+\(|\s+-\s+|\s+\|\s+)[\s\S]*$/, '');
+  const k = main.toLowerCase().replace(/['’]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').replace(BRAND_SKIP, ' ').replace(/\s+/g, ' ').trim();
+  return k || null;
 }

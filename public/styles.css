@@ -788,7 +788,7 @@ p.trust, p.dish { margin: 0; font-size: 14.5px; }
 .sf-icon { font-size: 17cqw; line-height: 1; }
 .sf-name { font-family: ui-rounded, 'Arial Rounded MT Bold', system-ui, sans-serif; font-weight: 900; font-size: calc(var(--fs, 10) * 1cqw); line-height: 1.18; letter-spacing: .03em; padding: .06em 0; overflow-wrap: break-word; text-shadow: 0 1px 0 rgb(0 0 0 / .25); }
 .sf-initials { font-family: ui-rounded, system-ui, sans-serif; font-weight: 900; font-size: 30cqw; line-height: 1; letter-spacing: .04em; }
-.sf-board img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #fff; }
+.sf-board img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; padding: 6%; box-sizing: border-box; background: #fff; }
 .shopfront.small .sf-board { min-height: 60cqw; padding: 4cqw; }
 .hero-logo { width: 76px; }
 .form-logo { width: 76px; }
