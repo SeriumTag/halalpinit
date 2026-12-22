@@ -640,3 +640,17 @@ export function logoOf(name) {
   for (const ch of String(name || '').toLowerCase()) hash = (hash * 31 + ch.codePointAt(0)) >>> 0;
   return { text, colour: LOGO_COLOURS[hash % LOGO_COLOURS.length] };
 }
+
+/**
+ * A place name in parts, for signs and cards: "Shami Banana Leaf Delights (MR1) @ Kopitiam Northpoint" →
+ * main "Shami Banana Leaf Delights", stall "MR1", where "@ Kopitiam Northpoint".
+ */
+export function nameParts(name) {
+  const full = String(name || '').trim();
+  const at = full.search(/@/);
+  const where = at >= 0 ? `@ ${full.slice(at + 1).trim()}`.replace(/^@ $/, '') : '';
+  const before = (at >= 0 ? full.slice(0, at) : full).trim();
+  const stall = before.match(/\(([^)]{1,10})\)/)?.[1]?.trim() || '';
+  const main = before.split(/\s*\(|\s+-\s+|\s+\|\s+/)[0].trim() || before || full;
+  return { main, stall, where };
+}

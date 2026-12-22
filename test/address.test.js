@@ -176,3 +176,13 @@ test('name-logos: a few letters from the main words, the same colour every time'
   assert.equal(logoOf('Crave').colour, logoOf('Crave').colour);
   assert.match(logoOf('Crave').colour, /^#[0-9a-f]{6}$/);
 });
+
+test('name parts: the shop name, its stall number and where it is', async () => {
+  const { nameParts } = await import('../public/shared.js');
+  assert.deepEqual(nameParts('Shami Banana Leaf Delights (MR1) @ Kopitiam Northpoint'), { main: 'Shami Banana Leaf Delights', stall: 'MR1', where: '@ Kopitiam Northpoint' });
+  assert.deepEqual(nameParts('A-Po Hokkien Mee (S6)@Kopitiam Northpoint City'), { main: 'A-Po Hokkien Mee', stall: 'S6', where: '@ Kopitiam Northpoint City' });
+  assert.deepEqual(nameParts('Telur Thai (S8) @ Kopitiam Northpoint'), { main: 'Telur Thai', stall: 'S8', where: '@ Kopitiam Northpoint' });
+  assert.deepEqual(nameParts('Old Chang Kee'), { main: 'Old Chang Kee', stall: '', where: '' });
+  assert.deepEqual(nameParts('Padang Lezat Indonesian Nasi Padang'), { main: 'Padang Lezat Indonesian Nasi Padang', stall: '', where: '' });
+  assert.equal(nameParts('Ya Kun - Northpoint').main, 'Ya Kun');
+});

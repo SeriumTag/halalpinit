@@ -1,6 +1,6 @@
 /* global L, maplibregl */
 import { cfg, $, I, h, toast, debounce, store, rpc, account, onAccount, startAccount, refreshAccount, logout, needLogin, openAuth } from './core.js';
-import { PLACE_KINDS, PLACE_KIND_MAX, kindOf, kindLabel, kindTotals, knownKinds, kindShown, kindsShown, kindText, TYPES, CERT_BODIES, levelName, navLinks, badgeText, spotOf, spotCodes, townsFor, MUIS_URL, inSingapore, addressTries, formatPost, PRAYER, prayerSpots, postcodeIn, foodTerms, deviceKind, LOC_HELP, pickScore, walkText, walkMins, walkingLink, pickPhotos, logoOf, trustLine, dishText, AVATARS, COLOURS, FOODS, levelOf, badgesOf, foodMatch } from './shared.js';
+import { PLACE_KINDS, PLACE_KIND_MAX, kindOf, kindLabel, kindTotals, knownKinds, kindShown, kindsShown, kindText, TYPES, CERT_BODIES, levelName, navLinks, badgeText, spotOf, spotCodes, townsFor, MUIS_URL, inSingapore, addressTries, formatPost, PRAYER, prayerSpots, postcodeIn, foodTerms, deviceKind, LOC_HELP, pickScore, walkText, walkMins, walkingLink, pickPhotos, logoOf, nameParts, trustLine, dishText, AVATARS, COLOURS, FOODS, levelOf, badgesOf, foodMatch } from './shared.js';
 
 const RADIUS = 2000;
 const state = {
@@ -26,13 +26,23 @@ const look = (p) => (p.certified && p.muslimOwned ? 'both' : p.certified ? 'cert
 // Colour by status: purple while something is flagged, green once confirmed, grey while new.
 const shade = (p) => (p.flagged ? 'flagged' : p.status === 'confirmed' ? 'ok' : 'new');
 const iconOf = (p) => TYPES[p.type]?.icon || '🍽️';
-/** The shop's logo: the owner's own, else a shop-sign made from the name ("OCK" for Old Chang Kee). */
-function logoEl(p, cls = '') {
+/**
+ * The shop's sign, like a little shop front: a striped awning in the shop's colour over a signboard with its food
+ * icon and name. A small sign (place card, owner form) shows the initials. An owner's own logo fills the board.
+ */
+function logoEl(p, cls = '', { small = false } = {}) {
   const own = coverThumb(p.logo, 200);
   const sign = logoOf(p.name);
-  const el = h('span', { class: `logo-sign ${cls}`, style: { '--logo': sign.colour }, 'aria-hidden': 'true' }, h('b', null, sign.text));
-  if (own) el.append(h('img', { src: own, alt: '', loading: 'lazy', onerror: (e) => e.target.remove() }));
-  return el;
+  const main = nameParts(p.name).main.toUpperCase();
+  // Size the letters so the longest word fits one line and the whole name fits 3 lines: never cut off.
+  const longest = Math.max(...main.split(/\s+/).map((w) => [...w].length), 1);
+  const size = Math.max(5.5, Math.min(13, 78 / (longest * 0.68), (78 * 3) / ([...main].length * 0.7)));
+  const board = h('span', { class: 'sf-board' },
+    small ? h('b', { class: 'sf-initials' }, sign.text)
+      : [h('span', { class: 'sf-icon', 'aria-hidden': 'true' }, iconOf(p)), h('b', { class: 'sf-name', style: { '--fs': size.toFixed(2) } }, main)]);
+  if (own) board.append(h('img', { src: own, alt: '', loading: 'lazy', onerror: (e) => e.target.remove() }));
+  return h('span', { class: `shopfront${small ? ' small' : ''} ${cls}`, style: { '--logo': sign.colour }, 'aria-hidden': 'true' },
+    h('span', { class: 'sf-awning' }), board);
 }
 /** A community photo, small: Netlify resizes it on the live site; the local preview uses it as it is. */
 const coverThumb = (src, size = 96) => (!src || !/^\/img\/(photo|post|logo)\/\d+\.(jpg|png|webp)(\?v=\d+)?$/.test(src) ? null
@@ -883,11 +893,14 @@ function photosTab(list, fresh) {
 function dirCard(p) {
   const d = centre() ? far(metres(p)) : '';
   const photo = coverThumb(p.cover, 320);
-  return h('button', { class: `dir-card ${shade(p)}${photo ? ' has-photo' : ''}`, type: 'button', disabled: p.status === 'removed', onclick: () => go(p.id) },
+  const parts = nameParts(p.name);
+  return h('button', { class: `dir-card ${shade(p)}${photo ? ' has-photo' : ''}`, type: 'button', 'aria-label': `${p.name}${d ? `, ${d} away` : ''}`, disabled: p.status === 'removed', onclick: () => go(p.id) },
     photo ? h('img', { class: 'dir-photo', src: photo, alt: '', loading: 'lazy', onerror: (e) => { e.target.closest('.dir-card').classList.remove('has-photo'); e.target.remove(); } }) : null,
-    logoEl(p, photo ? 'dir-logo small' : 'dir-logo'),
-    h('span', { class: 'dir-type', 'aria-hidden': 'true', title: TYPES[p.type]?.label }, iconOf(p)),
-    h('b', { class: 'dir-name' }, p.name),
+    logoEl(p, photo ? 'dir-logo dir-badge' : 'dir-logo', { small: !!photo }),
+    h('span', { class: 'dir-text' },
+      photo && h('b', { class: 'dir-name' }, parts.main),
+      (parts.where || parts.stall) && h('small', { class: 'dir-where' }, [parts.stall && `Stall ${parts.stall}`, parts.where].filter(Boolean).join(' ')),
+    ),
     (d || p.myFavourite) && h('small', { class: 'dir-tag' }, p.myFavourite && h('i', { class: 'dir-fav', 'aria-label': 'Favourite' }, '♥'), d));
 }
 
@@ -1098,7 +1111,7 @@ function renderPlace(p, posts, flags = [], info = {}) {
   const away = centre() ? ` · ${far(metres(p))} away` : '';
   const sureBadge = badgeText(p).some((b) => b.sure);
   const scroll = h('div', { class: 'scroll' }, h('div', { class: 'place' },
-    h('div', { class: 'place-hero' }, logoEl(p, 'hero-logo'),
+    h('div', { class: 'place-hero' }, logoEl(p, 'hero-logo', { small: true }),
       h('div', { class: 'hero-text' },
         h('div', { class: 'halal-row' },
           h('p', { class: `trust${sureBadge && !p.flagged ? '' : ' unsure'}` }, trustLine(p, info)),
@@ -1536,7 +1549,7 @@ function ownerForm(p) {
       } catch { return toast('That file is not a photo we can use. Try another one.'); }
       try { const fresh = await rpc('set_logo', { place_id: q.id, image }); toast('Logo saved.'); drawLogo(fresh); load(); } catch (err) { toast(err.message); }
     } });
-    logoBox.replaceChildren(logoEl(q, 'form-logo'),
+    logoBox.replaceChildren(logoEl(q, 'form-logo', { small: true }),
       h('div', { class: 'logo-acts' },
         h('b', null, 'Shop logo'),
         h('small', null, q.logo ? 'Shown on your card and in the Directory.' : 'Until you add one, a logo is made from your shop\'s name.'),
