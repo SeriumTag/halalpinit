@@ -743,3 +743,29 @@ p.trust, p.dish { margin: 0; font-size: 14.5px; }
 .pray.has-photo > i { position: absolute; right: -6px; bottom: -6px; width: 20px; height: 20px; border-radius: 50%; background: #fff; display: grid; place-items: center; font-size: 12px; font-style: normal; box-shadow: 0 1px 3px rgb(20 50 38 / .35); }
 .pray.has-photo > i svg { width: 16px; height: 16px; }
 .cover-note { margin: 4px 0; font-weight: 700; color: #1f5f49; }
+/* The List: 📸 Photos and 🏬 Directory */
+.list-tabs { display: flex; gap: 6px; margin: 0 0 10px; border-bottom: 1px solid var(--line); }
+.list-tabs button { flex: 1; padding: 10px 6px; font-size: 15.5px; font-weight: 800; color: var(--muted); border-bottom: 3px solid transparent; margin-bottom: -1px; }
+.list-tabs button[aria-selected=true] { color: var(--ink); border-bottom-color: var(--leaf); }
+.ig-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; margin: 0 -2px; }
+.ig-tile { position: relative; aspect-ratio: 1; overflow: hidden; background: var(--mist); border-radius: 4px; padding: 0; }
+.ig-tile img { width: 100%; height: 100%; object-fit: cover; display: block; transition: scale .2s; }
+.ig-tile:hover img, .ig-tile:focus-visible img { scale: 1.04; }
+.ig-dist { position: absolute; right: 4px; bottom: 4px; padding: 1px 6px; border-radius: 8px; background: rgb(0 0 0 / .55); color: #fff; font-size: 11.5px; font-weight: 700; line-height: 1.5; }
+.dir-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+@media (min-width: 700px) { .dir-grid { grid-template-columns: repeat(3, 1fr); } }
+.dir-card { position: relative; aspect-ratio: 1; overflow: hidden; border-radius: 16px; border: 3px solid var(--stone); background: #f4faf6; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 10px; text-align: center; }
+.dir-card.certified, .dir-card.ok { border-color: var(--leaf); }
+.dir-card.muslim { border-color: var(--mango); background: #fff8ec; }
+.dir-card.both { border-color: var(--leaf) var(--mango) var(--mango) var(--leaf); }
+.dir-card.new { border-color: var(--stone); }
+.dir-card.flagged { border-color: var(--grape); }
+.dir-card:disabled { opacity: .5; }
+.dir-icon { font-size: 40px; line-height: 1; }
+.dir-name { font-weight: 800; font-size: 15px; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.dir-card > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.dir-card.has-photo { justify-content: flex-end; padding: 0; }
+.dir-card.has-photo .dir-icon { display: none; }
+.dir-card.has-photo .dir-name { position: relative; width: 100%; padding: 22px 8px 8px; color: #fff; background: linear-gradient(transparent, rgb(0 0 0 / .72)); -webkit-line-clamp: 2; }
+.dir-tag { position: absolute; top: 6px; right: 6px; padding: 1px 7px; border-radius: 9px; background: rgb(255 255 255 / .92); color: var(--ink); font-size: 12px; font-weight: 800; box-shadow: 0 1px 3px rgb(0 0 0 / .15); }
+.dir-fav { color: var(--melon); font-style: normal; margin-right: 3px; }

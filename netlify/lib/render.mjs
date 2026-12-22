@@ -1,5 +1,6 @@
 // Turns place, post and blogger data into plain HTML pages that search engines can read.
-import { kindText, TYPES, levelName, navLinks, badgeText, spotOf, MUIS_URL, inSingapore, AREAS, townOf, spotAreaOf, formatPost, plainPost, trustLine, dishText, postcodeIn } from '../../public/shared.js';
+import { kindText, TYPES, levelName, navLinks, badgeText, spotOf, MUIS_URL, inSingapore, AREAS, townOf, spotAreaOf, formatPost, plainPost, trustLine, dishText, postcodeIn, ratingOf } from '../../public/shared.js';
+export { ratingOf };
 
 const CONFIRM_AT = 5;
 
@@ -68,16 +69,6 @@ const postCard = (x, withPlace = true) => `<a class="card${x.image ? ' has-img' 
 const momentCard = (x) => `<div class="moment" id="moment-${Number(x.id) || 0}">${x.image ? `<img src="${esc(x.image.src)}" alt="${esc(x.title)}" width="${x.image.w}" height="${x.image.h}" loading="lazy">` : ''}<b>${esc(x.title)}</b>
 <p>${esc(x.body || x.excerpt)}</p><small>by ${esc(x.penName)} · ${date(x.createdAt)} · <a href="/#/report/${x.id}" rel="nofollow">Report</a></small></div>`;
 
-/**
- * The community's rating out of 5, from every "How was it?" answer: 👎 2, 👍 4, 👍👍 5.
- * Shown (on the page and to search engines) once at least 3 people answered; one 👎 on its own is never shown.
- */
-export function ratingOf(p, info = {}) {
-  const one = p.worth?.one || 0, two = p.worth?.two || 0, nope = info.nope || 0;
-  const n = one + two + nope;
-  if (n < 3) return null;
-  return { value: Math.round(((2 * nope + 4 * one + 5 * two) / n) * 10) / 10, n };
-}
 const countryOf = (p) => (inSingapore(p) ? 'SG' : 'MY');
 /** Plain-words halal status, without emoji: for search engines and AI answers. */
 const halalWords = (p, info) => trustLine(p, info).replace(/^[✅⚠️\uFE0F\s]+/u, '');

@@ -1,6 +1,6 @@
 /* global L, maplibregl */
 import { cfg, $, I, h, toast, debounce, store, rpc, account, onAccount, startAccount, refreshAccount, logout, needLogin, openAuth } from './core.js';
-import { PLACE_KINDS, PLACE_KIND_MAX, kindOf, kindLabel, kindTotals, knownKinds, kindShown, kindsShown, kindText, TYPES, CERT_BODIES, levelName, navLinks, badgeText, spotOf, spotCodes, townsFor, MUIS_URL, inSingapore, addressTries, formatPost, PRAYER, prayerSpots, postcodeIn, foodTerms, deviceKind, LOC_HELP, pickScore, walkText, walkMins, walkingLink, trustLine, dishText, AVATARS, COLOURS, FOODS, levelOf, badgesOf, foodMatch } from './shared.js';
+import { PLACE_KINDS, PLACE_KIND_MAX, kindOf, kindLabel, kindTotals, knownKinds, kindShown, kindsShown, kindText, TYPES, CERT_BODIES, levelName, navLinks, badgeText, spotOf, spotCodes, townsFor, MUIS_URL, inSingapore, addressTries, formatPost, PRAYER, prayerSpots, postcodeIn, foodTerms, deviceKind, LOC_HELP, pickScore, walkText, walkMins, walkingLink, pickPhotos, trustLine, dishText, AVATARS, COLOURS, FOODS, levelOf, badgesOf, foodMatch } from './shared.js';
 
 const RADIUS = 2000;
 const state = {
@@ -27,7 +27,7 @@ const look = (p) => (p.certified && p.muslimOwned ? 'both' : p.certified ? 'cert
 const shade = (p) => (p.flagged ? 'flagged' : p.status === 'confirmed' ? 'ok' : 'new');
 const iconOf = (p) => TYPES[p.type]?.icon || '🍽️';
 /** A community photo, small: Netlify resizes it on the live site; the local preview uses it as it is. */
-const coverThumb = (src, size = 96) => (!src || !/^\/img\/photo\/\d+\.(jpg|png|webp)$/.test(src) ? null
+const coverThumb = (src, size = 96) => (!src || !/^\/img\/(photo|post)\/\d+\.(jpg|png|webp)$/.test(src) ? null
   : /^(localhost|127\.)/.test(location.hostname) ? src : `/.netlify/images?url=${encodeURIComponent(src)}&w=${size}&h=${size}&fit=cover`);
 /** The emoji, with the photo over it when there is one (a photo that fails to load leaves the emoji). */
 const coverHtml = (src, icon, size) => { const t = coverThumb(src, size); return `${t ? `<img src="${t}" alt="" loading="lazy" onerror="this.remove()">` : ''}${icon}`; };
@@ -843,9 +843,47 @@ function item(p, opts) {
       p.worth.two ? `👍👍 ${p.worth.two}` : `👍 ${p.worth.one}`));
 }
 
+/** 📸 Photos: an Instagram-like grid of 4 and 5 star Food Moment photos at the places in the list, nearest shown in small words. */
+function photosTab(list, fresh) {
+  const box = h('div', { class: 'ig-wrap' }, state.listPhotos?.tiles || h('p', { class: 'muted' }, 'Loading photos…'));
+  const ids = list.slice(0, 150).map((p) => p.id);
+  const key = ids.join();
+  const byId = new Map(list.map((p) => [p.id, p]));
+  const paint = (picked) => {
+    box.replaceChildren(picked.length
+      ? h('div', { class: 'ig-grid' }, picked.map((x) => {
+        const p = byId.get(x.placeId);
+        const d = centre() ? far(metres(p)) : '';
+        return h('button', { class: 'ig-tile', type: 'button', 'aria-label': `${x.dish} at ${p.name}${d ? `, ${d} away` : ''}`, onclick: () => go(p.id) },
+          h('img', { src: coverThumb(x.src, 320) || x.src, alt: '', loading: 'lazy', onerror: (e) => { e.target.closest('.ig-tile').remove(); } }),
+          d && h('small', { class: 'ig-dist' }, `📍 ${d}`));
+      }))
+      : h('div', { class: 'empty empty-card' }, h('div', { class: 'big', 'aria-hidden': 'true' }, '📸'),
+        h('b', null, 'No food photos here yet'), h('p', null, 'Ate somewhere good? Share a photo of one dish with a few words.'), momentButton()));
+    state.listPhotos = { key, tiles: box.firstChild };
+  };
+  // A new look each time the List opens; the same photos while it stays open (the map refreshing does not shuffle them).
+  if (!fresh && state.listPhotos?.key === key) return box;
+  if (!ids.length) { paint([]); return box; }
+  rpc('moment_photos', { ids }).then((rows) => { if (state.view === 'list') paint(pickPhotos(rows, byId)); })
+    .catch(() => box.replaceChildren(h('p', { class: 'muted' }, 'Photos could not load. Try again soon.')));
+  return box;
+}
+/** A shop card for the 🏬 Directory: the community's photo (or the food icon) with the name inside, and how far. */
+function dirCard(p) {
+  const d = centre() ? far(metres(p)) : '';
+  const photo = coverThumb(p.cover, 320);
+  return h('button', { class: `dir-card ${shade(p)}${photo ? ' has-photo' : ''}`, type: 'button', disabled: p.status === 'removed', onclick: () => go(p.id) },
+    photo ? h('img', { src: photo, alt: '', loading: 'lazy', onerror: (e) => { e.target.closest('.dir-card').classList.remove('has-photo'); e.target.remove(); } }) : null,
+    h('span', { class: 'dir-icon', 'aria-hidden': 'true' }, iconOf(p)),
+    h('b', { class: 'dir-name' }, p.name),
+    (d || p.myFavourite) && h('small', { class: 'dir-tag' }, p.myFavourite && h('i', { class: 'dir-fav', 'aria-label': 'Favourite' }, '♥'), d));
+}
+
 function renderList() {
   state.backTo = null;
-  const was = state.view === 'list' ? $('panel').querySelector('.scroll')?.scrollTop || 0 : 0;
+  const wasList = state.view === 'list';
+  const was = wasList ? $('panel').querySelector('.scroll')?.scrollTop || 0 : 0;
   state.view = 'list';
   state.current = null;
   mark();
@@ -859,11 +897,14 @@ function renderList() {
   // Same as the ♥ Favourites chip on the map: on shows only your favourites, off goes back to everything.
   const favBtn = h('button', { class: 'fav-seg', type: 'button', 'aria-pressed': String(favs), onclick: () => showFavourites(!favs) },
     h('span', { 'aria-hidden': 'true' }, '♥'), ' Favourites');
+  const tab = store.get('listTab') === 'dir' ? 'dir' : 'photos';
+  const tabBtn = (id, label) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(tab === id), onclick: () => { store.set('listTab', id); renderList(); } }, label);
   const scroll = h('div', { class: 'scroll' },
-    h('div', { class: 'seg', role: 'group', 'aria-label': 'Sort and show' },
+    h('div', { class: 'list-tabs', role: 'tablist', 'aria-label': 'Show as' }, tabBtn('photos', '📸 Photos'), tabBtn('dir', '🏬 Directory')),
+    tab === 'dir' && h('div', { class: 'seg', role: 'group', 'aria-label': 'Sort and show' },
       list.length > 1 && [centre() && sortBtn('near', 'Nearest'), sortBtn('loved', 'Most loved'), sortBtn('new', 'Newest')], favBtn),
     list.length
-      ? list.slice(0, 150).map(item)
+      ? tab === 'photos' ? photosTab([...list].sort((a, b) => (centre() ? metres(a) - metres(b) : 0)), !wasList) : h('div', { class: 'dir-grid' }, list.slice(0, 150).map(dirCard))
       : !foodKind()
         ? h('div', { class: 'empty' }, h('div', { class: 'big', 'aria-hidden': 'true' }, '🍽️'),
           h('b', null, 'Food spots are hidden'),

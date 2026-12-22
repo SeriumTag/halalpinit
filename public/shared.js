@@ -601,3 +601,25 @@ export function foodMatch(p, info = {}, foods = []) {
   }
   return null;
 }
+
+/**
+ * The community's rating out of 5, from every "How was it?" answer: 👎 2, 👍 4, 👍👍 5.
+ * Shown (on the page and to search engines) once at least 3 people answered; one 👎 on its own is never shown.
+ */
+export function ratingOf(p, info = {}) {
+  const one = p.worth?.one || 0, two = p.worth?.two || 0, nope = info.nope || 0;
+  const n = one + two + nope;
+  if (n < 3) return null;
+  return { value: Math.round(((2 * nope + 4 * one + 5 * two) / n) * 10) / 10, n };
+}
+
+/**
+ * The List's 📸 Photos: only 4 or 5 star photos (the writer's own 👍 / 👍👍, or, if the writer did not answer,
+ * a place rated 4 or more), shuffled, at most 2 from one place, up to 30.
+ */
+export function pickPhotos(rows, placesById, { max = 30, perPlace = 2, random = Math.random } = {}) {
+  const good = rows.filter((x) => placesById.has(x.placeId) && (x.stars ? x.stars >= 4 : Number(x.placeRating) >= 4));
+  for (let i = good.length - 1; i > 0; i--) { const j = Math.floor(random() * (i + 1)); [good[i], good[j]] = [good[j], good[i]]; }
+  const per = new Map();
+  return good.filter((x) => { const n = per.get(x.placeId) || 0; if (n >= perPlace) return false; per.set(x.placeId, n + 1); return true; }).slice(0, max);
+}

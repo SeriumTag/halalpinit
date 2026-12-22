@@ -147,3 +147,18 @@ test('Singapore stops at the Johor Strait', async () => {
   const my = JSON.parse(fs.readFileSync(new URL('../public/prayer-my/index.json', import.meta.url)));
   assert.deepEqual(my.filter(([, , lat, lng]) => inSingapore({ lat, lng })).map((r) => r[1]), []);
 });
+
+test('List photos: 4 or 5 stars only, at most 2 a place, up to 30, shuffled', async () => {
+  const { pickPhotos } = await import('../public/shared.js');
+  const places = new Map([[1, { id: 1 }], [2, { id: 2 }], [3, { id: 3 }]]);
+  const rows = [
+    { postId: 1, placeId: 1, stars: 5 }, { postId: 2, placeId: 1, stars: 4 }, { postId: 3, placeId: 1, stars: 5 },
+    { postId: 4, placeId: 2, stars: null, placeRating: 4.8 }, { postId: 5, placeId: 3, stars: null, placeRating: 2 }, { postId: 6, placeId: 9, stars: 5 }];
+  const got = pickPhotos(rows, places, { random: () => 0 });
+  assert.equal(got.filter((x) => x.placeId === 1).length, 2, 'at most 2 from one place');
+  assert.ok(got.some((x) => x.postId === 4), 'no answer, but the place is rated 4.8');
+  assert.ok(!got.some((x) => x.postId === 5), 'no answer and a place rated 2');
+  assert.ok(!got.some((x) => x.postId === 6), 'not a place in the list');
+  const many = Array.from({ length: 50 }, (_, i) => ({ postId: i, placeId: 100 + i, stars: 5 }));
+  assert.equal(pickPhotos(many, new Map(many.map((x) => [x.placeId, { id: x.placeId }]))).length, 30);
+});

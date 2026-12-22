@@ -1045,3 +1045,27 @@ test('the pin photo: the outside photo with the most 👍 minus 👎, never a he
   const m = (await ok('add_photo', { pray_key: key, image }, W[0])).photos[0];
   assert.equal((await ok('pray_covers', {}))[key], m.src);
 });
+
+test('List photos: Food Moment photos with the writer\'s own stars; 👎 writers, held and waiting photos left out', async () => {
+  const P = [];
+  for (let i = 0; i < 4; i++) P.push(await sb.createUser(`snap${i}@example.test`, 'test-password', `Snap ${i}`));
+  const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(400, 5)]);
+  const image = { data: `data:image/jpeg;base64,${jpeg.toString('base64')}`, width: 800, height: 800 };
+  const p = await pin({ name: 'Snap Test Diner' });
+  const say = (w) => Array.from({ length: 12 }, (_, i) => `${w}${i}`).join(' ');
+  const posts = [];
+  for (const [i, level] of [[0, 2], [1, 1], [2, -1], [3, null]]) {
+    if (level !== null) await ok('set_worth', { place_id: p.id, level }, P[i]);
+    posts.push(await ok('save_moment', { place_id: p.id, dish: `Dish ${i}`, body: say(`snap${i}w`), image }, P[i]));
+  }
+  assert.deepEqual(await ok('moment_photos', { ids: [p.id] }), [], 'waiting moments are not shown');
+  for (const x of posts) await ok('admin_review_post', { post_id: x.id, approve: true }, admin);
+  const got = await ok('moment_photos', { ids: [p.id] });
+  const stars = Object.fromEntries(got.map((x) => [x.dish, x.stars]));
+  assert.deepEqual(stars, { 'Dish 0': 5, 'Dish 1': 4, 'Dish 3': null }, '👎 writer left out');
+  assert.match(got[0].src, /^\/img\/post\/\d+\.jpg$/);
+  assert.equal(Number(got[0].placeRating), 3.7, 'place: 👍👍 5, 👍 4, 👎 2 → 3.7');
+  await sb.db.query('update post_images set held = true where post_id = $1', [posts[0].id]);
+  assert.ok(!(await ok('moment_photos', { ids: [p.id] })).some((x) => x.dish === 'Dish 0'), 'held photo left out');
+  assert.match((await bad('moment_photos', { ids: Array.from({ length: 151 }, (_, i) => i + 1) })).message, /at most 150/);
+});
