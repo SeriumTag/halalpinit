@@ -153,7 +153,7 @@ async function dupsList(decide) {
 
 // ---------- flags ----------
 const KIND = { location: 'Address or location', name: 'Name', other: 'Something else' };
-const where = (x) => [x.address, x.level < 0 ? `Basement ${-x.level}` : x.level === 0 ? 'Ground floor' : `Level ${x.level}`, x.unit && `Unit ${x.unit}`].filter(Boolean).join(' · ');
+const where = (x) => [x.address, x.level == null ? '' : x.level < 0 ? `Basement ${-x.level}` : x.level === 0 ? 'Ground floor' : `Level ${x.level}`, x.unit && `Unit ${x.unit}`].filter(Boolean).join(' · ');
 function flagBody(f) {
   if (f.kind === 'location') {
     const map = `https://www.openstreetmap.org/?mlat=${f.after.lat}&mlon=${f.after.lng}#map=19/${f.after.lat}/${f.after.lng}`;

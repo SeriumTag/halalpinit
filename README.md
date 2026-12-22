@@ -1,6 +1,6 @@
 # HalalPinIt
 
-A map of halal certified and Muslim-owned places to sit down and eat, confirmed by the people who eat there.
+A map of halal certified and Muslim-owned places to eat, confirmed by the people who eat there.
 Hosted on Netlify, with Supabase for the database and logins. To put it online, follow [DEPLOY.md](DEPLOY.md).
 
 ## Try it on your computer
@@ -18,7 +18,7 @@ Google sign-in only works on the live site, so the local preview adds a "Test si
 
 - **Opening the app** asks for the location and lists halal spots within 2 km, nearest first. Without location, it shows the map area instead.
 - **Guests** can look and search. Everything else needs signing in with Google, which has already confirmed the email.
-- **Pinning:** dine-in places only, Halal certified and/or Muslim-owned. A new pin is *unconfirmed* until 5 people (the pinner included) confirm a badge.
+- **Pinning:** places anyone can buy food from (eat there, take away or delivery; no catering or factories), Halal certified and/or Muslim-owned. A new pin is *unconfirmed* until 5 people (the pinner included) confirm a badge.
 - **No downvotes.** "Has something changed?" lets people confirm a new badge, or say it lost its certificate, is no longer Muslim-owned, or neither applies. 5 people saying the same thing updates the map; with no badge left, the place goes. 5 "It closed" reports (minus "Still open") remove it too.
 - **Unconfirmed pins** with no activity for 90 days are hidden.
 - **Owners** claim a place; you approve on `/admin` after checking. Their update shows as "Owner confirmed" until the community votes again.

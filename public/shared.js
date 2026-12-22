@@ -15,15 +15,34 @@ export const TYPES = {
 export const CERT_BODIES = ['MUIS', 'JAKIM', 'Other'];
 
 /** "What kind of place is this?": where a food place is, as the community answers it (up to 3 each, once).
- *  Same keys and order as _kind_list() in supabase/migrations/20261219000001_place_kind.sql: a tie goes to the earlier one. */
+ *  Same keys and order as _kind_list() in supabase/migrations/20261231000001_more_kinds.sql (new ones go at the end): a tie goes to the earlier one. */
 export const PLACE_KINDS = [
   ['mall', 'Shopping Mall', '🛍️'], ['shopping_centre', 'Shopping Centre', '🏬'], ['hawker', 'Hawker Centre', '🍜'],
   ['food_court', 'Food Court', '🍱'], ['restaurant', 'Restaurant', '🍽️'], ['cafe', 'Cafe', '☕'],
-  ['kopitiam', 'Coffee Shop / Kopitiam', '🫖'], ['kiosk', 'Food Kiosk', '🥡'], ['market', 'Market', '🧺'],
+  ['kopitiam', 'Coffee Shop / Kopitiam', '🍵'], ['kiosk', 'Food Kiosk', '🥡'], ['market', 'Market', '🧺'],
   ['mrt', 'MRT Station', '🚇'], ['airport', 'Airport', '✈️'], ['hotel', 'Hotel', '🏨'],
   ['petrol', 'Petrol Station', '⛽'], ['hospital', 'Hospital', '🏥'], ['school', 'School', '🏫'],
-  ['office', 'Office Building', '🏢'], ['neighbourhood', 'Neighbourhood', '🏘️'], ['street', 'Street / Roadside', '🛣️']
+  ['office', 'Office Building', '🏢'], ['neighbourhood', 'Neighbourhood', '🏘️'], ['street', 'Street / Roadside', '🛣️'],
+  ['warung', 'Warung / Gerai', '⛺'], ['drive_through', 'Drive-through', '🚦'], ['cloud_kitchen', 'Cloud Kitchen (delivery only)', '🛵'],
+  ['popup_store', 'Pop-up Store', '🎪'], ['push_cart', 'Push-cart', '🛒'], ['night_market', 'Night Market / Pasar Malam', '🌙'],
+  ['bazaar', 'Bazaar', '🏮'], ['event_booth', 'Event Booth', '🎟️'], ['container', 'Container Stall', '📦'],
+  ['vending', 'Vending Machine', '🤖'], ['food_truck', 'Food Truck', '🚚'], ['van', 'Van', '🚐'],
+  ['car', 'Car / Car Boot', '🚗'], ['popup_vehicle', 'Pop-up Vehicle', '🚌'], ['bike_cart', 'Motorbike / Bicycle Cart', '🚲'],
+  ['boat', 'Boat', '⛵'], ['hdb', 'HDB Block', '🏠'], ['apartment', 'Apartment / Condo', '🌇'],
+  ['home', 'Home-based', '🏡'], ['mosque', 'Mosque', '🕌'], ['supermarket', 'Supermarket', '🏪'],
+  ['industrial', 'Industrial Building', '🏭'], ['bus', 'Bus Interchange', '🚏'], ['rest_stop', 'Highway Rest Stop (R&R)', '🅿️'],
+  ['park', 'Park / Beach', '🏖️']
 ];
+/** The same kinds under headings, for the pin form and the filter. The first two show straight away in the form. */
+export const KIND_GROUPS = [
+  ['Places to eat', ['hawker', 'food_court', 'restaurant', 'cafe', 'kopitiam', 'kiosk', 'warung', 'drive_through', 'cloud_kitchen']],
+  ['Street and pop-up', ['street', 'market', 'night_market', 'popup_store', 'push_cart', 'bazaar', 'event_booth', 'container', 'vending']],
+  ['On wheels or water', ['food_truck', 'van', 'car', 'popup_vehicle', 'bike_cart', 'boat']],
+  ['Homes', ['hdb', 'apartment', 'home', 'neighbourhood']],
+  ['Buildings and stops', ['mall', 'shopping_centre', 'mrt', 'bus', 'airport', 'rest_stop', 'petrol', 'hotel', 'hospital', 'school', 'office', 'industrial', 'mosque', 'supermarket', 'park']]
+];
+/** Kinds that move around, so the pin is only their usual spot. */
+export const MOVING_KINDS = ['push_cart', 'food_truck', 'van', 'car', 'popup_vehicle', 'bike_cart', 'boat'];
 export const PLACE_KIND_MAX = 3;
 export const kindOf = (key) => PLACE_KINDS.find(([k]) => k === key) || null;
 export const kindLabel = (key) => kindOf(key)?.[1] || '';
@@ -73,7 +92,15 @@ export const FOOD_WORDS = [
 const KIND_WORDS = { mall: ['mall', 'shopping mall'], shopping_centre: ['shopping centre', 'shopping center'], hawker: ['hawker', 'hawker centre', 'hawker center'],
   food_court: ['food court', 'foodcourt'], restaurant: ['restaurant'], cafe: ['cafe', 'café'], kopitiam: ['kopitiam', 'coffee shop', 'coffeeshop'],
   kiosk: ['kiosk'], market: ['market', 'pasar'], mrt: ['mrt'], airport: ['airport'], hotel: ['hotel'], petrol: ['petrol'], hospital: ['hospital'],
-  school: ['school'], office: ['office'], street: ['street food', 'roadside'] };
+  school: ['school'], office: ['office'], street: ['street food', 'roadside'],
+  warung: ['warung', 'gerai'], drive_through: ['drive-through', 'drive through', 'drive thru', 'drive-thru'], cloud_kitchen: ['cloud kitchen'],
+  popup_store: ['pop-up', 'pop up', 'popup', 'pop-up store', 'pop up store'], push_cart: ['push-cart', 'push cart', 'pushcart'],
+  night_market: ['night market', 'pasar malam', 'pasar', 'market'], bazaar: ['bazaar', 'bazar'], event_booth: ['booth', 'event booth'], container: ['container'],
+  vending: ['vending', 'vending machine'], food_truck: ['food truck', 'foodtruck'], van: ['van', 'food van'], car: ['car boot', 'carboot'],
+  popup_vehicle: ['pop-up vehicle', 'pop up vehicle'], bike_cart: ['bicycle cart', 'bike cart', 'motorbike cart'], boat: ['boat', 'floating market'],
+  hdb: ['hdb', 'void deck'], apartment: ['apartment', 'condo'], home: ['home-based', 'home based', 'homebased', 'home cook', 'home baker'],
+  mosque: ['mosque', 'masjid'], supermarket: ['supermarket'], industrial: ['industrial'], bus: ['bus interchange'],
+  rest_stop: ['rest stop', 'r&r', 'rnr', 'rest area'], park: ['park', 'beach'] };
 /** Words that mean one of our pin types, so its type key is searched too. */
 const TYPE_WORDS = { stall: ['hawker', 'food court', 'stall'], fastfood: ['fast food'], grill: ['grill', 'bbq'], dessert: ['dessert'], bakery: ['bakery'], seafood: ['seafood'], cafe: ['cafe', 'café'] };
 /** What search box text means as food: { cat, terms, kinds }. A category's name or one of its words gives the
@@ -89,7 +116,8 @@ export function foodTerms(q) {
   return { cat: cat ? { key: cat[0], label: cat[1], icon: cat[2] } : null, terms: [...terms].filter((w) => w.length >= 2), kinds };
 }
 
-export const levelName = (n) => (n < 0 ? `Basement ${-n}` : n === 0 ? 'Ground' : `Level ${n}`);
+/** '' when the level is not given: a home-based seller's is never shown. */
+export const levelName = (n) => (n == null ? '' : n < 0 ? `Basement ${-n}` : n === 0 ? 'Ground' : `Level ${n}`);
 
 /** Links that open a place in each navigation app. */
 export function navLinks(p) {

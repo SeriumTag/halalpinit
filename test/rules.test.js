@@ -1,6 +1,8 @@
 // Runs the real Supabase migrations in PGlite and checks every rule through the same RPC calls the app makes.
 import { test, before } from 'node:test';
 import assert from 'node:assert/strict';
+import { PLACE_KINDS, KIND_GROUPS, MOVING_KINDS, foodTerms } from '../public/shared.js';
+import { placeHtml } from '../netlify/lib/render.mjs';
 import { createLocalSupabase } from '../scripts/local-supabase.mjs';
 
 let sb;
@@ -743,6 +745,66 @@ test('"What kind of place is this?": 1 to 3 picks, once per person per place, th
     await tx.exec('set local role authenticated');
     await tx.query('select * from place_kinds');
   }), /permission denied/);
+});
+
+test('place kinds: the app and the database have the same list, every one can be picked, and each is in one group', async () => {
+  const keys = PLACE_KINDS.map(([k]) => k);
+  assert.deepEqual((await sb.db.query('select _kind_list() as l')).rows[0].l, keys);
+  assert.equal(keys.length, 43);
+  assert.deepEqual(KIND_GROUPS.flatMap(([, ks]) => ks).sort(), keys.slice().sort());
+  for (const k of MOVING_KINDS) assert.ok(keys.includes(k), k);
+  for (const k of keys) {
+    const p = await pin({ name: `Kind Try ${k}` });
+    const who = await sb.createUser(`try-${k}@example.test`, 'test-password', 'Trier');
+    assert.equal((await ok('submit_place_kind', { place_id: p.id, kinds: [k] }, who)).kindTop, k);
+  }
+  assert.deepEqual(foodTerms('Food trucks').kinds, ['food_truck']);
+  assert.ok(foodTerms('pasar malam').kinds.includes('night_market'));
+});
+
+test('food sold from home shows the block and street, never the floor or unit', async () => {
+  const secret = { address: 'Blk 123 Ang Mo Kio Ave 3, #05-12, Singapore 560123', unit: '#05-12', level: 5, note: 'Ring at level 5, call 012-345-6789' };
+  const p = await pin({ name: 'Mak Cik Home Kitchen', ...secret });
+  const leak = (x) => /05-12|"level":5|level 5/i.test(JSON.stringify(x));
+  assert.ok(leak(await ok('place_detail', { place_id: p.id })), 'an ordinary place shows its unit');
+  await ok('create_flag', { place_id: p.id, kind: 'name', after: { name: 'Mak Cik Kitchen' } }, U[3]);
+  await ok('submit_place_kind', { place_id: p.id, kinds: ['home', 'hdb', 'cafe'] }, U[1]);
+  for (const who of [undefined, U[0], U[1], admin]) {
+    const d = await ok('place_detail', { place_id: p.id }, who);
+    assert.equal(leak(d), false, JSON.stringify(d));
+    assert.equal(d.address, 'Blk 123 Ang Mo Kio Ave 3, Singapore 560123');
+    assert.equal(d.level, null);
+    assert.match(d.note, /012-345-6789/, 'the phone number stays');
+    assert.equal(leak(await ok('places_near', { lat: p.lat, lng: p.lng, radius: 100 }, who)), false);
+    assert.equal(leak(await ok('search_food', { q: 'Mak Cik' }, who)), false);
+    assert.equal(leak(await ok('search_places', { q: 'Mak Cik' }, who)), false);
+    assert.equal(leak(await ok('place_flags', { place_id: p.id }, who)), false);
+  }
+  const html = placeHtml({ place: await ok('place_detail', { place_id: p.id }), posts: [] }, 'https://x.test');
+  const page = typeof html === 'string' ? html : JSON.stringify(html);
+  assert.doesNotMatch(page, /05-12|Level 5|null/);
+  assert.equal(leak((await sb.db.query('select _branch_tag($1) as t', [p.id])).rows[0].t), false);
+
+  // Outvoted: it was a shop after all, so the unit is back.
+  await ok('submit_place_kind', { place_id: p.id, kinds: ['cafe'] }, U[2]);
+  assert.equal((await ok('place_detail', { place_id: p.id })).unit, '#05-12');
+
+  // Picked while pinning: the unit is not even saved.
+  const q = await pin({ name: 'Home Baker Two', ...secret, kinds: ['home'] });
+  const row = (await sb.db.query('select address, unit from places where id = $1', [q.id])).rows[0];
+  assert.deepEqual(row, { address: 'Blk 123 Ang Mo Kio Ave 3, Singapore 560123', unit: '' });
+
+  const cut = async (t) => (await sb.db.query('select _no_unit($1) as t', [t])).rows[0].t;
+  assert.equal(await cut('A-12-3, Block A, Megan Avenue II, 50450 Kuala Lumpur'), 'Block A, Megan Avenue II, 50450 Kuala Lumpur');
+  assert.equal(await cut('Unit 5-12, 5th floor, 12 Jalan Besar'), '12 Jalan Besar');
+  assert.equal(await cut('Blk 10 #01-12/13 Bedok North Ave 1, 460010'), 'Blk 10 Bedok North Ave 1, 460010');
+  assert.equal(await cut('12A Jalan Yap Kwan Seng'), '12A Jalan Yap Kwan Seng');
+});
+
+test('takeaway places can be pinned; catering and factories cannot', async () => {
+  await pin({ name: 'Ali Cloud Kitchen' });
+  assert.match((await bad('create_place', { place: place({ dineIn: false }) }, U[0])).message, /take away/);
+  assert.equal((await bad('create_place', { place: place({ name: 'Ali Catering' }) }, U[0])).hint, 'name');
 });
 
 test('place kinds: merging carries answers over, and a deleted account takes its answers with it', async () => {

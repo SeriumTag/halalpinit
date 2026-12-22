@@ -1,6 +1,6 @@
 /* global L, maplibregl */
 import { cfg, $, I, h, toast, debounce, store, rpc, account, onAccount, startAccount, refreshAccount, logout, needLogin, openAuth } from './core.js';
-import { PLACE_KINDS, PLACE_KIND_MAX, kindOf, kindLabel, kindTotals, knownKinds, kindShown, kindsShown, kindText, TYPES, CERT_BODIES, levelName, navLinks, badgeText, spotOf, spotCodes, townsFor, MUIS_URL, inSingapore, addressTries, formatPost, PRAYER, prayerSpots, postcodeIn, foodTerms, deviceKind, LOC_HELP, pickScore, walkText, walkMins, walkingLink, pickPhotos, logoOf, nameParts, brandKey, branchLabel, COUNTRY_NAME, trustLine, dishText, AVATARS, COLOURS, FOODS, levelOf, badgesOf, foodMatch, addressLike, bestAddress, SHARE_APP, eatingText, shareHalal, shareLinks } from './shared.js';
+import { KIND_GROUPS, MOVING_KINDS, PLACE_KIND_MAX, kindOf, kindLabel, kindTotals, knownKinds, kindShown, kindsShown, kindText, TYPES, CERT_BODIES, levelName, navLinks, badgeText, spotOf, spotCodes, townsFor, MUIS_URL, inSingapore, addressTries, formatPost, PRAYER, prayerSpots, postcodeIn, foodTerms, deviceKind, LOC_HELP, pickScore, walkText, walkMins, walkingLink, pickPhotos, logoOf, nameParts, brandKey, branchLabel, COUNTRY_NAME, trustLine, dishText, AVATARS, COLOURS, FOODS, levelOf, badgesOf, foodMatch, addressLike, bestAddress, SHARE_APP, eatingText, shareHalal, shareLinks } from './shared.js';
 
 const RADIUS = 2000;
 const state = {
@@ -857,16 +857,19 @@ function tags(p) {
 }
 
 /**
- * "What kind of place is this?": up to 3 chips. With onSubmit it has its own Submit selection button;
- * with onChange (the pin form) it reports the picks as they change.
+ * "What kind of place is this?": up to 3 chips, under headings. The first two groups show; "More kinds" opens the rest.
+ * With onSubmit it has its own Submit selection button; with onChange (the pin form) it reports the picks as they change.
  */
 function kindPicker({ onSubmit, onChange, picked = [] } = {}) {
   picked = picked.slice(0, PLACE_KIND_MAX);
   const note = h('p', { class: 'muted small kind-note', 'aria-live': 'polite' });
+  const hint = h('p', { class: 'kind-hint small', role: 'status', hidden: true });
   let send;
+  let open = false;
   const say = (msg) => { note.textContent = msg ?? (picked.length ? `${picked.length} of ${PLACE_KIND_MAX} picked` : ''); };
-  const chips = PLACE_KINDS.map(([k, label, icon]) => {
-    const b = h('button', { class: 'kind', type: 'button', 'aria-pressed': String(picked.includes(k)), onclick: () => {
+  const chip = (k) => {
+    const [, label, icon] = kindOf(k);
+    const b = h('button', { class: 'kind', type: 'button', 'data-kind': k, 'aria-pressed': String(picked.includes(k)), onclick: () => {
       const i = picked.indexOf(k);
       if (i >= 0) picked.splice(i, 1);
       else if (picked.length >= PLACE_KIND_MAX) return say(`Up to ${PLACE_KIND_MAX}. Tap one to take it off first.`);
@@ -874,13 +877,38 @@ function kindPicker({ onSubmit, onChange, picked = [] } = {}) {
       b.setAttribute('aria-pressed', String(picked.includes(k)));
       if (send) send.disabled = !picked.length;
       say();
+      hints();
       onChange?.(picked.slice());
     } }, h('span', { 'aria-hidden': 'true' }, icon), label);
     return b;
+  };
+  const groups = KIND_GROUPS.map(([name, keys], i) => {
+    const chips = keys.map(chip);
+    return { late: i > 1, chips, el: h('div', { class: 'kind-group', role: 'group', 'aria-label': name }, h('p', { class: 'kind-name' }, name), h('div', { class: 'kinds' }, chips)) };
   });
+  const more = h('button', { class: 'link kind-more', type: 'button', onclick: () => { open = !open; paint(); } });
+  // Closed, the later groups still show what is ticked in them.
+  const paint = () => {
+    for (const g of groups) {
+      if (!g.late) continue;
+      for (const c of g.chips) c.hidden = !open && c.getAttribute('aria-pressed') !== 'true';
+      g.el.hidden = g.chips.every((c) => c.hidden);
+    }
+    more.textContent = open ? 'Fewer kinds ▴' : 'More kinds: vans, homes, malls… ▾';
+    more.setAttribute('aria-expanded', String(open));
+  };
+  const hints = () => {
+    hint.textContent = [
+      picked.includes('home') && `To protect their home, we only show the block and street.${onChange ? ' If it is a house, leave out the house number and put the pin on the street.' : ''}`,
+      onChange && picked.some((k) => MOVING_KINDS.includes(k)) && 'It moves? Pin its usual spot and put its days and times in the tip.'
+    ].filter(Boolean).join(' ');
+    hint.hidden = !hint.textContent;
+  };
   if (onSubmit) send = h('button', { class: 'btn primary wide', type: 'button', disabled: !picked.length, onclick: () => onSubmit(picked.slice()) }, 'Submit selection');
   say();
-  return h('div', { class: 'kind-pick' }, h('div', { class: 'kinds', role: 'group', 'aria-label': 'What kind of place is this?' }, chips), note, send);
+  paint();
+  hints();
+  return h('div', { class: 'kind-pick' }, h('div', { role: 'group', 'aria-label': 'What kind of place is this?' }, groups.map((g) => g.el)), more, hint, note, send);
 }
 
 /** Let search engines know about a new page now (best effort: never in the way of the person posting). */
@@ -1177,7 +1205,7 @@ function renderPlace(p, posts, flags = [], info = {}) {
     placeGrid(p, () => { if (!state.openPanels.has('blog')) blogBtnEl.click(); else $('blog-box')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }),
     h('div', { class: 'where' },
       h('p', { class: 'where-top' },
-        h('span', { class: 'lvl', title: levelName(p.level) }, p.level > 0 ? `L${p.level}` : levelShort(p.level)),
+        p.level != null && h('span', { class: 'lvl', title: levelName(p.level) }, p.level > 0 ? `L${p.level}` : levelShort(p.level)),
         spotOf(p)
           ? h('button', { class: 'mall tap', type: 'button', title: 'What kind of place is this?', onclick: () => openKind(p) }, `${spotOf(p).icon} ${spotOf(p).name}`)
           : h('span', { class: 'lvl-word' }, p.level === 0 ? 'Ground floor' : levelName(p.level))),
@@ -2207,7 +2235,7 @@ function flagOther(p) {
 
 function flagLocation(p) {
   if (state.flagDraft?.p.id !== p.id) {
-    state.flagDraft = { p, d: { lat: p.lat, lng: p.lng, address: p.address, pinAddress: p.address, level: p.level, unit: p.unit } };
+    state.flagDraft = { p, d: { lat: p.lat, lng: p.lng, address: p.address, pinAddress: p.address, level: p.level ?? 1, unit: p.unit } };
   }
   renderFlagLocation();
 }
@@ -2234,7 +2262,9 @@ function renderFlagLocation() {
     h('div', { class: 'cmp now' }, h('small', null, 'Old address'), h('p', null, whereText(p))),
     formField(fields, 'location', 'Where it really is', pinRow),
     formField(fields, 'address', 'Address', addr),
-    h('div', { class: 'two' }, formField(fields, 'level', 'Level', stepper), formField(fields, 'unit', 'Unit', unit, '(optional)')),
+    p.level == null // someone's home: its floor and unit are never shown, so nobody is asked for them
+      ? h('p', { class: 'kind-hint small' }, 'To protect their home, we only show the block and street. Leave the unit number out.')
+      : h('div', { class: 'two' }, formField(fields, 'level', 'Level', stepper), formField(fields, 'unit', 'Unit', unit, '(optional)')),
     flagHint(), submit);
   form.addEventListener('submit', sendFlag(form, submit, fields, p, 'location',
     () => ({ lat: d.lat, lng: d.lng, address: d.address, level: d.level, unit: d.unit })));
@@ -2489,10 +2519,17 @@ function renderForm() {
   showPin();
 
   const chainRow = chainField(d);
+  // Someone's home: no level or unit, on the form or on the map.
+  const floor = h('div', { class: 'two' }, field('level', 'Level', stepper), field('unit', 'Unit', input('unit', { maxlength: 16, placeholder: '#02-14' }), '(optional)'));
+  const atHome = () => {
+    const home = Boolean(d.kinds?.includes('home'));
+    if (home) { d.unit = ''; d.level = 1; floor.querySelector('input').value = ''; sync(); }
+    floor.hidden = home;
+  };
   const form = h('form', { class: 'form', novalidate: true },
     field('name', 'Name of the place', input('name', { maxlength: 80, also: chainRow.typed })),
     field('chain', '', chainRow.el),
-    h('div', { class: 'two' }, field('level', 'Level', stepper), field('unit', 'Unit', input('unit', { maxlength: 16, placeholder: '#02-14' }), '(optional)')),
+    floor,
     field('address', 'Address', addressField),
     field('halal', 'Why is it halal?', h('div', { class: 'cards' }, toggles([
       ['certified', { class: 'card c' }, h('b', null, h('i', { style: { background: 'var(--leaf)' } }), 'Halal certified'), h('small', null, 'Has an official certificate')],
@@ -2501,9 +2538,9 @@ function renderForm() {
     cert,
     field('type', 'Kind of place', h('div', { class: 'types' },
       toggles(Object.entries(TYPES).map(([id, t]) => [id, { class: 'type' }, h('span', { 'aria-hidden': 'true' }, t.icon), t.label]), (id) => d.type === id, (id) => { d.type = id; }))),
-    field('kinds', 'What kind of place is this?', kindPicker({ picked: d.kinds || [], onChange: (k) => { d.kinds = k; } }), `(up to ${PLACE_KIND_MAX}, optional)`),
+    field('kinds', 'What kind of place is this?', kindPicker({ picked: d.kinds || [], onChange: (k) => { d.kinds = k; atHome(); } }), `(up to ${PLACE_KIND_MAX}, optional)`),
     field('note', 'Tip', note, '(optional)'),
-    field('dineIn', '', check('dineIn', 'You can sit down and eat here. It is not catering or a factory.')),
+    field('dineIn', '', check('dineIn', 'Anyone can buy food here, to eat here, take away or have delivered. It is not catering or a factory.')),
     field('confident', '', check('confident', 'A Muslim can eat here confidently, without doubt.')),
     h('p', { class: 'muted small' }, 'Your pin shows as unconfirmed (grey) until other people confirm it.'),
     choice,
@@ -2554,6 +2591,7 @@ function renderForm() {
     }
   });
   sync();
+  atHome();
   show(head('Tell us about it', null, { back: aim }), h('div', { class: 'scroll' }, form));
   snap('full');
 }
@@ -2874,7 +2912,7 @@ function accountTab(pr, line) {
       momentButton()),
     h('details', { class: 'me-section me-how' }, h('summary', null, 'How HalalPinIt works'),
       h('div', { class: 'how' },
-        line('📍', 'Pin places you can sit down and eat at.'),
+        line('📍', 'Pin places you can buy food from, to eat there or take away.'),
         line('✅', 'When enough people confirm a badge, the place is confirmed.'),
         line('🔄', 'When enough people say something changed, the map follows.'),
         line('🔒', 'When enough people say a shop closed, it is taken down.'),
@@ -3224,7 +3262,7 @@ function buildFilters() {
     h('p', { class: 'f-head' }, 'Where'),
     h('label', { class: 'f-row f-where' }, h('span', { class: 'f-icon', 'aria-hidden': 'true' }, '📍'), h('span', { class: 'sr-only' }, 'Kind of place'),
       h('select', { id: 'f-where', onchange: (e) => setFilter('where', e.target.value) },
-        h('option', { value: '' }, 'Anywhere'), PLACE_KINDS.map(([k, label, icon]) => h('option', { value: k }, `${icon} ${label}`)))),
+        h('option', { value: '' }, 'Anywhere'), KIND_GROUPS.map(([name, keys]) => h('optgroup', { label: name }, keys.map((k) => h('option', { value: k }, `${kindOf(k)[2]} ${kindOf(k)[1]}`)))))),
     h('label', { class: 'f-row' }, h('span', { class: 'f-icon', 'aria-hidden': 'true' }, '🤔'), h('span', null, 'Ask what I feel like on Near me'),
       h('input', { type: 'checkbox', id: 'f-mood', onchange: (e) => store.set('moodOff', !e.target.checked) })),
     h('p', { class: 'f-head' }, 'Places to pray'),

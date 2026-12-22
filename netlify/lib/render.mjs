@@ -100,9 +100,12 @@ function restaurantLd(p, origin, { info = {}, moments = [], rating = null, image
   };
 }
 
+/** "Level 2, unit #02-14", or '' for a home-based seller. */
+const floorOf = (p) => [levelName(p.level), p.unit && `unit ${p.unit}`].filter(Boolean).join(', ');
+
 /** Short questions and answers, on the page and as FAQPage data: what people (and AI assistants) ask about a place. */
 function quickAnswers(p, info, rating) {
-  const where = [spotOf(p)?.name, levelName(p.level) + (p.unit ? `, unit ${p.unit}` : ''), p.address].filter(Boolean).join(', ');
+  const where = [spotOf(p)?.name, floorOf(p), p.address].filter(Boolean).join(', ');
   const dish = dishText(info);
   const qa = [
     [`Is ${p.name} halal?`, p.flagged ? 'Someone has flagged it and it is being checked. Check again before you go.'
@@ -147,14 +150,14 @@ export function placeHtml({ place: shared, posts, info: all = {} }, origin) {
     origin, path: `/food/${p.slug}`,
     title: `${p.name}: ${halal}${rating ? ` · ★${rating.value}` : ''} | HalalPinIt`,
     geo: { region: countryOf(p) === 'SG' ? 'SG' : 'MY', placename: [spotOf(p)?.name || townOf(p)?.name, countryOf(p) === 'SG' ? 'Singapore' : 'Malaysia'].filter(Boolean).join(', '), lat: p.lat, lng: p.lng },
-    description: clip(`${p.name} is a ${type.label.toLowerCase()} at ${spotOf(p) ? `${spotOf(p).name}, ` : ''}${p.address} (${levelName(p.level)}). ${halal}. ${moments.length ? `${moments.length} Food Moment${moments.length > 1 ? 's' : ''}.` : ''}`, 160),
+    description: clip(`${p.name} is a ${type.label.toLowerCase()} at ${spotOf(p) ? `${spotOf(p).name}, ` : ''}${p.address}${levelName(p.level) && ` (${levelName(p.level)})`}. ${halal}. ${moments.length ? `${moments.length} Food Moment${moments.length > 1 ? 's' : ''}.` : ''}`, 160),
     jsonLd: [restaurantLd(p, origin, { info, moments, rating, image: cover }), qa.ld, trail.ld],
     body: `${trail.html}
 <article>
 <p class="kicker">${type.icon} ${esc(type.label)}</p>
 <h1>${esc(p.name)}</h1>
 ${badges(p)}
-<p class="where">${spotOf(p) ? `<b>${spotOf(p).icon} ${esc(spotOf(p).name)}</b><br>` : ''}${kindText(p) ? `<span class="kind">Kind of place: ${esc(kindText(p))}</span><br>` : ''}<b>${esc(levelName(p.level))}${p.unit ? `, unit ${esc(p.unit)}` : ''}</b><br>${esc(p.address)}</p>
+<p class="where">${spotOf(p) ? `<b>${spotOf(p).icon} ${esc(spotOf(p).name)}</b><br>` : ''}${kindText(p) ? `<span class="kind">Kind of place: ${esc(kindText(p))}</span><br>` : ''}${floorOf(p) ? `<b>${esc(floorOf(p))}</b><br>` : ''}${esc(p.address)}</p>
 ${inSingapore(p) ? `<p class="muis">Double-check it yourself on the <a href="${MUIS_URL}" rel="noopener">MUIS site</a>: search for this place on MUIS's own list of halal-certified places.</p>
 ` : ''}${rating ? `<p class="rating">★ ${rating.value} out of 5 · from ${rating.n} diners</p>
 ` : ''}<p class="worth">👍 ${p.worth.one} would come back · 👍👍 ${p.worth.two} say must try</p>
@@ -195,7 +198,7 @@ ${post.image ? `<figure class="photo"><img src="${esc(post.image.src)}" alt="${e
 <p class="report"><a href="/#/report/${post.id}" rel="nofollow">⚑ Report this post</a></p>
 </article>
 <aside class="author"><b>${esc(blogger.penName)}</b>${blogger.bio ? `<p>${esc(blogger.bio)}</p>` : ''}${site}</aside>
-${p ? `<section class="place"><h2>${esc(p.name)}</h2>${badges(p)}<p class="where">${spotOf(p) ? `${spotOf(p).icon} ${esc(spotOf(p).name)} · ` : ''}${esc(levelName(p.level))}${p.unit ? `, unit ${esc(p.unit)}` : ''} · ${esc(p.address)}</p>${goThere(p)}</section>`
+${p ? `<section class="place"><h2>${esc(p.name)}</h2>${badges(p)}<p class="where">${spotOf(p) ? `${spotOf(p).icon} ${esc(spotOf(p).name)} · ` : ''}${esc([floorOf(p), p.address].filter(Boolean).join(' · '))}</p>${goThere(p)}</section>`
     : '<p class="muted">This place is no longer on the map.</p>'}
 ${more.length ? `<section><h2>More from ${esc(blogger.penName)}</h2>${more.map((x) => postCard(x)).join('\n')}</section>` : ''}`
   });
@@ -230,7 +233,7 @@ export function areaHtml({ area: a, places }, origin) {
     ? [...new Map(places.map(spotAreaOf).filter(Boolean).map((s) => [s.slug, s])).values()].sort((x, y) => x.name.localeCompare(y.name)) : [];
   const row = (p) => {
     const type = TYPES[p.type] || { label: 'Restaurant', icon: '🍽️' };
-    const bits = [type.label, a.kind === 'town' && spotOf(p)?.name, `${levelName(p.level)}${p.unit ? `, unit ${p.unit}` : ''}`,
+    const bits = [type.label, a.kind === 'town' && spotOf(p)?.name, floorOf(p),
       badgeText(p, CONFIRM_AT).map((b) => b.text).join(', ')].filter(Boolean);
     return `<a class="card" href="/food/${esc(p.slug)}"><b>${type.icon} ${esc(p.name)}</b><small>${esc(bits.join(' · '))}</small></a>`;
   };

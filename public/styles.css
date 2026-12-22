@@ -216,6 +216,7 @@ svg { display: block; }
 .place .photo-badge { left: 4px; bottom: 4px; padding: 1px 5px; font-size: 10.5px; }
 .worth-row .worths { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0; }
 .worth-row .worth { justify-content: center; padding: 0 8px; }
+@media (max-width: 350px) { .worth-row .worths { grid-template-columns: 1fr; } .place .by { overflow-wrap: anywhere; } } /* else the two buttons push the whole card wider than a small phone */
 .kind-slot:not(:empty) { padding-top: 12px; border-top: 1px solid var(--line); }
 .kind-ask { display: flex; align-items: center; gap: 6px; }
 .kind-open { flex: 1; text-align: left; font-size: 15px; color: var(--ink); padding: 6px 0; min-height: 44px; }
@@ -257,6 +258,11 @@ input.in:focus, textarea.in:focus { border-color: var(--leaf); }
 .kinds { display: flex; flex-wrap: wrap; gap: 8px; }
 .kind { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 13px; border-radius: 20px; border: 2px solid var(--line); background: #fff; font-weight: 700; font-size: 14.5px; }
 .kind[aria-pressed=true] { border-color: var(--leaf); background: var(--leaf-soft); }
+.kind[hidden], .kind-group[hidden] { display: none; }
+.kind-group { margin-bottom: 12px; }
+.kind-name { margin: 0 0 6px; color: var(--muted); font-size: 13px; font-weight: 800; }
+.kind-more { min-height: 40px; font-weight: 800; }
+.kind-hint { margin: 6px 0; padding: 10px 12px; border-radius: 12px; background: var(--mango-soft); }
 .kind-pick .kind-note { min-height: 1.2em; margin: 8px 0; }
 .kind-box b { font-weight: 800; }
 .kind-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
