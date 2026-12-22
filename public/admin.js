@@ -1,5 +1,6 @@
 // Admin page: owner claims, writers, Food Moments, held photos (and older blog posts). The database checks the admin role on every call.
 import { $, h, toast, rpc, account, onAccount, startAccount, openAuth, logout } from './core.js';
+import { matchLogos } from './shared.js';
 
 let tab = 'claims';
 // Tell search engines about a post the moment it goes up.
@@ -112,7 +113,7 @@ async function render() {
     h('div', { class: 'top' }, h('img', { src: '/icon.svg', width: 36, height: 36, alt: '' }), h('h1', null, 'Admin'),
       h('a', { class: 'mini', href: '/', style: { 'text-decoration': 'none', display: 'inline-grid', 'place-items': 'center' } }, 'Map'),
       h('button', { class: 'mini', type: 'button', onclick: logout }, 'Log out')),
-    h('div', { class: 'tabs' }, tabBtn('claims', `Owner claims (${q.claims.length})`), tabBtn('bloggers', `Writers (${q.bloggers.length})`), tabBtn('flags', `Flags (${fl.waiting.length} new)`), tabBtn('posts', toCheck ? `Food Moments (${toCheck} to check)` : 'Food Moments'), tabBtn('photos', `Photos (${ph.photos.length + ph.postImages.length + (ph.logos || []).length} to check)`), tabBtn('chains', 'Chain logos'), tabBtn('testers', `Android testers (${testers.length})`), tabBtn('dups', 'Duplicates'), tabBtn('muis', 'MUIS list')),
+    h('div', { class: 'tabs' }, tabBtn('claims', `Owner claims (${q.claims.length})`), tabBtn('bloggers', `Writers (${q.bloggers.length})`), tabBtn('flags', `Flags (${fl.waiting.length} new)`), tabBtn('posts', toCheck ? `Food Moments (${toCheck} to check)` : 'Food Moments'), tabBtn('photos', `Photos (${ph.photos.length + ph.postImages.length + (ph.logos || []).length} to check)`), tabBtn('chains', 'Chains'), tabBtn('testers', `Android testers (${testers.length})`), tabBtn('dups', 'Duplicates'), tabBtn('muis', 'MUIS list')),
     ...list);
 }
 
@@ -159,6 +160,8 @@ function flagBody(f) {
     return [h('p', null, h('b', null, 'Now: '), where(f.before)), h('p', null, h('b', null, 'Suggested: '), where(f.after), ' ',
       h('a', { href: map, target: '_blank', rel: 'noopener' }, 'see spot'))];
   }
+  const chainWord = (x) => (x.chain ? `Branch of ${x.chainName}` : 'Not a branch');
+  if (f.kind === 'branch') return [h('p', null, h('b', null, 'Now: '), chainWord(f.before)), h('p', null, h('b', null, 'Suggested: '), chainWord(f.after))];
   if (f.kind === 'name') return [h('p', null, h('b', null, 'Now: '), f.before.name), h('p', null, h('b', null, 'Suggested: '), f.after.name)];
   return [h('p', { style: { 'white-space': 'pre-line' } }, f.after.note)];
 }
@@ -337,11 +340,62 @@ async function logoData(file) {
     return { data, width: c.width, height: c.height };
   } finally { URL.revokeObjectURL(url); }
 }
+/** Many logo files at once, each named after its chain. Shows every match first; nothing is saved until "Save all". */
+function manyLogos(rows) {
+  const out = h('div');
+  const pick = async (chosen) => {
+    out.replaceChildren(h('p', { class: 'muted' }, 'Reading the pictures…'));
+    let files;
+    try { files = await unpackLogos(chosen); } catch { return out.replaceChildren(h('p', null, 'That bundle file could not be read.')); }
+    const good = [], left = [];
+    for (const [i, m] of matchLogos(files.map((f) => f.name), rows).entries()) {
+      if (!m.chain) { left.push(`${m.file}: no chain has this name, or it is here twice`); continue; }
+      try { good.push({ ...m, image: await logoData(files[i]), on: !m.chain.logo }); } catch { left.push(`${m.file}: not a picture we can use`); }
+    }
+    const save = h('button', { class: 'btn primary', type: 'button', onclick: async () => {
+      const todo = good.filter((g) => g.on);
+      if (!todo.length) return toast('Nothing is ticked.');
+      save.disabled = true;
+      let done = 0;
+      const failed = [];
+      for (const g of todo) {
+        save.textContent = `Saving ${done + failed.length + 1} of ${todo.length}…`;
+        try { await rpc('admin_brand_logo', { brand_key: g.chain.key, image: g.image }); done++; } catch (e) { failed.push(`${g.chain.name}: ${e.message}`); }
+      }
+      if (!failed.length) { toast(`${done} logo${done === 1 ? '' : 's'} saved.`); return render(); }
+      out.replaceChildren(h('p', null, `${done} saved, ${failed.length} not saved:`), ...failed.map((t) => h('p', { class: 'muted' }, t)));
+    } }, 'Save all');
+    out.replaceChildren(
+      ...good.map((g) => h('label', { class: 'chain-row' },
+        h('input', { type: 'checkbox', checked: g.on, onchange: (e) => { g.on = e.target.checked; } }),
+        h('img', { src: g.image.data, alt: '', class: 'chain-logo' }),
+        h('div', { class: 'chain-mid' }, h('b', null, g.chain.name), h('small', { class: 'muted' }, `${g.chain.branches} branches${g.chain.logo ? ' · already has a logo: tick to replace it' : ''}`)))),
+      ...left.map((t) => h('p', { class: 'muted' }, `⚠️ ${t}`)),
+      good.length ? h('div', { class: 'row' }, save, h('button', { class: 'btn soft', type: 'button', onclick: () => out.replaceChildren() }, 'Cancel')) : '');
+  };
+  return h('div', { class: 'box' },
+    h('label', { class: 'btn soft', for: 'many-logos' },
+      h('input', { type: 'file', accept: 'image/*,.json', multiple: true, id: 'many-logos', style: { display: 'none' }, onchange: (e) => { const f = [...e.target.files]; e.target.value = ''; if (f.length) pick(f); } }),
+      '📷 Upload many logos'),
+    h('p', { class: 'muted' }, 'Name each file after its chain, like old-chang-kee.png.'), out);
+}
+/** A bundle: one .json file of { "old-chang-kee.png": "data:image/png;base64,…" }, opened into its pictures. */
+async function unpackLogos(files) {
+  const out = [];
+  for (const f of files) {
+    if (!/\.json$/i.test(f.name)) { out.push(f); continue; }
+    for (const [name, data] of Object.entries(JSON.parse(await f.text()))) {
+      const m = /^data:(image\/(?:png|jpeg|webp));base64,([a-z0-9+/=]+)$/i.exec(data);
+      out.push(new File(m ? [Uint8Array.from(atob(m[2]), (ch) => ch.charCodeAt(0))] : ['?'], name, { type: m ? m[1] : '' }));
+    }
+  }
+  return out;
+}
 let chainFilter = '';
 /** Chains with 2 or more branches: one logo each, shown on every branch that has no logo of its own. */
 async function chainsList() {
-  let rows;
-  try { rows = await rpc('admin_brands'); } catch (e) { return [h('p', null, e.message)]; }
+  let rows, rules;
+  try { [rows, rules] = await Promise.all([rpc('admin_brands'), rpc('admin_chain_rules')]); } catch (e) { return [h('p', null, e.message)]; }
   const box = h('div');
   const set = async (key, image) => {
     try {
@@ -349,6 +403,9 @@ async function chainsList() {
       toast(image ? `Logo saved. It shows on ${n} branch${n === 1 ? '' : 'es'}.` : 'Chain logo removed.');
       render();
     } catch (e) { toast(e.message); }
+  };
+  const rule = async (key, what, target) => {
+    try { await rpc('admin_chain_rule', { chain: key, rule: what, target }); toast('Saved.'); render(); } catch (e) { toast(e.message); }
   };
   const draw = () => {
     const q = chainFilter.trim().toLowerCase();
@@ -364,18 +421,24 @@ async function chainsList() {
       } });
       return h('div', { class: 'box chain-row', 'data-key': r.key },
         r.logo ? h('img', { src: r.logo, alt: '', class: 'chain-logo' }) : h('span', { class: 'chain-logo none' }, '—'),
-        h('div', { class: 'chain-mid' }, h('b', null, r.name.replace(/(\s*@|\s+\(|\s+-\s+|\s+\|\s+)[\s\S]*$/, '')), h('small', { class: 'muted' }, `${r.branches} branches · ${r.country} · ${r.logo ? 'has a logo' : 'no logo yet'}`)),
+        h('div', { class: 'chain-mid' }, h('b', null, r.name), h('small', { class: 'muted' }, `${r.branches} branches · ${r.country} · ${r.logo ? 'has a logo' : 'no logo yet'}`)),
         h('div', { class: 'row' },
           h('label', { class: 'btn soft', for: id }, input, r.logo ? 'Change' : '📷 Upload'),
-          r.logo && h('button', { class: 'btn soft', type: 'button', onclick: () => { if (confirm(`Remove the ${r.name} logo from all its branches?`)) set(r.key, null); } }, 'Remove')));
+          r.logo && h('button', { class: 'btn soft', type: 'button', onclick: () => { if (confirm(`Remove the ${r.name} logo from all its branches?`)) set(r.key, null); } }, 'Remove logo'),
+          h('button', { class: 'btn soft', type: 'button', onclick: () => { const t = prompt(`"${r.name}" is the same chain as… (type the other chain's name)`); if (t?.trim()) rule(r.key, 'same', t.trim()); } }, 'Same as…'),
+          h('button', { class: 'btn soft', type: 'button', onclick: () => { if (confirm(`Not a chain? The ${r.branches} places called "${r.name}" stop sharing photos, Food Moments and thumbs.`)) rule(r.key, 'none'); } }, 'Not a chain')));
     }));
   };
   draw();
   const done = rows.filter((r) => r.logo);
   return [
-    h('p', { class: 'muted' }, `One logo per chain shows on all its branches (unless a branch has its own). ${done.length} of ${rows.length} chains have one, covering ${done.reduce((s, r) => s + r.branches, 0)} branches.`),
+    h('p', { class: 'muted' }, `Branches of a chain in the same country share photos, Food Moments and thumbs. One logo per chain shows on all its branches (unless a branch has its own). ${done.length} of ${rows.length} chains have one, covering ${done.reduce((s, r) => s + r.branches, 0)} branches.`),
+    manyLogos(rows),
     h('input', { class: 'in', type: 'search', placeholder: 'Find a chain…', value: chainFilter, oninput: (e) => { chainFilter = e.target.value; draw(); } }),
-    box];
+    box,
+    rules.length > 0 && h('details', { class: 'box' }, h('summary', null, `Rules for chain names (${rules.length})`),
+      rules.map((r) => h('div', { class: 'row' }, h('p', { style: { flex: 1 } }, h('b', null, r.key), r.kind === 'none' ? ' is not a chain' : ` is the same as ${r.value}`),
+        h('button', { class: 'btn soft', type: 'button', onclick: () => rule(r.key, 'clear') }, 'Take back'))))].filter(Boolean);
 }
 
 /** Opens a claim's photo full size in a new tab. */

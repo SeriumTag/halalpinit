@@ -264,3 +264,14 @@ test('place page for Google: honest rating, Food Moments as reviews, halal facts
   assert.doesNotMatch(jb, /out of 5/);
   assert.match(jb, /<meta name="geo.region" content="MY">/);
 });
+
+test('a chain branch page: only its own rating and Food Moments for Google, plus one line for the chain', () => {
+  const moment = { kind: 'moment', body: 'Crispy and hot, worth the queue at lunch time today.', excerpt: 'Crispy', penName: 'Aisha', createdAt: '2026-12-01T00:00:00Z', image: null };
+  const own = { ...moment, id: 901, title: 'Own Wings' }, other = { ...moment, id: 902, title: 'Other Wings', from: { id: 5, name: 'X' } };
+  const html = placeHtml({ place: { ...place, worth: { one: 50, two: 60 }, worthHere: { one: 1, two: 2 }, chain: { key: 'x', name: 'Xy <b>', branches: 7, country: 'SG' } },
+    posts: [own, other], info: { nope: 9, nopeHere: 1, topDish: { name: 'Other Wings', n: 9 }, topDishHere: null } }, origin);
+  assert.match(html, /"ratingValue":4,"ratingCount":4/);
+  assert.match(html, /Own Wings/);
+  assert.doesNotMatch(html, /Other Wings/);
+  assert.match(html, /All 7 Xy &lt;b&gt; branches in Singapore: 👍 50 · 👍👍 60/);
+});

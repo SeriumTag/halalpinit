@@ -345,6 +345,72 @@ export function inSingapore(p) {
   return p?.lat >= 1.15 && p?.lat <= 1.48 && p?.lng >= 103.59 && p?.lng <= 104.1 && p.lat < straitLat(p.lng);
 }
 
+// Short forms people type in addresses, spelled out: the address service does not know most of them.
+const SHORT_WORDS = {
+  jln: 'Jalan', jl: 'Jalan', lor: 'Lorong', lrg: 'Lorong', ave: 'Avenue', av: 'Avenue', rd: 'Road', cres: 'Crescent', cresc: 'Crescent', ctrl: 'Central',
+  nth: 'North', sth: 'South', upp: 'Upper', bt: 'Bukit', pl: 'Place', tmn: 'Taman', kg: 'Kampung', kpg: 'Kampung', hwy: 'Highway', cct: 'Circuit',
+  jb: 'Johor Bahru', kl: 'Kuala Lumpur', pj: 'Petaling Jaya'
+};
+for (const t of TOWNS) for (const x of t.short) if (x.length >= 3) SHORT_WORDS[x.toLowerCase()] = t.name;
+const SHORT_LATER = { st: 'Street', dr: 'Drive', cl: 'Close', ln: 'Lane' }; // not as the first word: St Andrew's, Dr Mahathir
+export const spellOut = (t) => String(t).split(' ').map((w, i) => {
+  const [, word, end] = w.match(/^([a-z]+)\.?(,?)$/i) || [];
+  const full = word && (Object.hasOwn(SHORT_WORDS, word.toLowerCase()) ? SHORT_WORDS[word.toLowerCase()] : i && SHORT_LATER[word.toLowerCase()]);
+  return full ? full + end : w;
+}).join(' ');
+/** A short address without its unit, level, "Blk" and "No", and with its short forms spelled out. */
+function tidyAddress(t) {
+  const out = spellOut(t
+    .replace(/#\s*[a-z]?\d+-\d+[a-z]?/gi, '')
+    .replace(/(^|\s)[a-z]?\d{1,2}-\d{2,4}[a-z]?(?=[\s,]|$)/gi, '$1')
+    .replace(/\b(unit|level|lvl|floor|flr|tingkat|aras|suite)\s*\d[\d-]*[a-z]?\b\.?/gi, '')
+    .replace(/\b(block|blok|blk|no)\b\.?\s*(?=\d)/gi, '')
+    .replace(/\s+,/g, ',').replace(/,(\s*,)+/g, ',').replace(/\s+/g, ' ').replace(/^[\s,]+|[\s,]+$/g, ''));
+  return out.length > 1 ? out : t;
+}
+
+const ADDRESS_NOISE = new Set(['singapore', 'malaysia', 'blk', 'block', 'no']);
+const addressWords = (t) => spellOut(String(t || '').replace(/[,.]/g, ' ').replace(/\s+/g, ' ').trim()).toLowerCase().replace(/[^\p{L}\p{N}/ ]/gu, ' ').split(/\s+/).filter((w) => w && !ADDRESS_NOISE.has(w));
+const STREET_WORD = /\b(street|avenue|road|drive|lane|crescent|close|place|walk|link|way|rise|view|terrace|grove|central|circuit|highway|jalan|lorong|persiaran|lebuh|lebuhraya|lengkok|taman|kampung|boulevard)\b/i;
+/** Does it read like an address: a street word ('street'), and a house number too ('full')? */
+export function addressLike(q) {
+  const t = tidyAddress(String(q).trim());
+  if (!STREET_WORD.test(t)) return '';
+  return /^\d+[a-z]?\b/i.test(t) || /\b(blk|block|no\.?)\s*\d/i.test(q) ? 'full' : 'street';
+}
+/**
+ * The found address that fits the typed words best: { at, label, exact, number, score }, or null when none really fits.
+ * number: true when only the house number was not found, so `at` is just somewhere on that street.
+ */
+export function bestAddress(q, found) {
+  const code = postcodeIn(q)?.code || '';
+  const bare = String(q).replace(code, ' ').replace(/\s+/g, ' ').trim();
+  const number = (bare.match(/\b(?:blk|block|blok|no)\b\.?\s*(\d+[a-z]?)\b/i)?.[1] || tidyAddress(bare).match(/^(\d+[a-z]?)\b/i)?.[1] || '').toLowerCase();
+  const want = addressWords(tidyAddress(bare));
+  if (number && want.includes(number)) want.splice(want.indexOf(number), 1);
+  // "road" alone says nothing about which road: at least one telling word must match.
+  const telling = want.filter((w) => !STREET_WORD.test(w));
+  let best = null;
+  for (const a of found) {
+    const all = new Set(addressWords([a.name, a.street, a.address].filter(Boolean).join(' ')));
+    const named = new Set(addressWords(a.name));
+    const street = new Set(addressWords(a.street));
+    const share = (set) => (want.length ? want.filter((w) => set.has(w)).length / want.length : 0);
+    const hit = want.length ? share(all) : code ? 1 : 0;
+    const sameCode = !!code && (a.postcode === code || a.name === code);
+    const sameNumber = !!number && String(a.number || '').toLowerCase().replace(/^(blk|block|no\.?|lot)\s*/, '') === number;
+    if (!sameCode && (hit < 0.5 || (telling.length && !telling.some((w) => all.has(w))))) continue;
+    // Jalan Loyang Besar is not Jalan Besar: a street with words nobody typed is another street.
+    const other = number && [...street].some((w) => !want.includes(w));
+    const score = (sameCode ? 100 : 0) + (sameNumber ? 30 : 0) + hit * 40 + share(named) * 5 - (other ? 35 : 0);
+    if (best && best.score >= score) continue;
+    const label = number && a.street && share(street) > 0 ? [sameNumber && a.number, a.street].filter(Boolean).join(' ')
+      : a.street && share(street) > share(named) ? a.street : a.name;
+    best = { at: a, label, score, exact: sameCode || (hit === 1 && !other && (!number || sameNumber)), number: !!number && !sameNumber && hit === 1 && !other };
+  }
+  return best;
+}
+
 /**
  * The searches to try for a typed or pasted address, best first. A long formal address
  * ("Abc Sdn. Bhd. Unit C-12-4, Level 12, Block C, Megan Avenue II, No. 12, Jalan ..., 50450 Kuala Lumpur W.P. ...")
@@ -353,7 +419,12 @@ export function inSingapore(p) {
 export function addressTries(q) {
   const clean = String(q).replace(/[\u200B-\u200D\u2060\uFEFF]/g, '').replace(/[\u00AD\u2010-\u2013]/g, '-').replace(/\s+/g, ' ').trim();
   const tries = [clean];
-  if (!/,/.test(clean) && clean.split(' ').length <= 6) return tries;
+  if (clean.split(' ').length <= 6) {
+    // A short one: without the unit and with short forms spelled out ("blk 123 amk ave 3"), then without the house number.
+    const tidy = tidyAddress(clean);
+    const street = STREET_WORD.test(tidy) ? tidy.replace(/^\d+[a-z]?\s+/i, '') : tidy;
+    return [...new Map([tidy, clean, street].map((t) => [t.toLowerCase(), t])).values()];
+  }
   let parts = clean.split(',').map((part) => part
     .replace(/^.*?\b(sdn\.?\s*bhd|pte\.?\s*ltd|bhd|ltd|plc|enterprise|trading|restaurant sdn)\b\.?/i, '')
     .replace(/#\s*[a-z]?\d+-\d+[a-z]?/gi, '')
@@ -535,7 +606,7 @@ export function trustLine(p, info = {}, now = Date.now()) {
 export function dishText(info = {}) {
   const d = info.topDish;
   if (!d?.name) return '';
-  return d.n > 1 ? `People order: ${d.name} (${d.n})` : `Tried here: ${d.name}`;
+  return d.n > 1 ? `People order: ${d.name} (${d.n})` : `${'topDishHere' in info && !info.topDishHere ? 'Tried at another branch' : 'Tried here'}: ${d.name}`;
 }
 
 // ---------- the Me page: avatar, food profile, levels ----------
@@ -658,6 +729,13 @@ export function nameParts(name) {
   return { main, stall, where: where || (!isStall && inBrackets ? inBrackets : '') };
 }
 
+/** Which branch it is, in a word or two, for the tag on a shared photo or Food Moment: the mall, else the town, else what the name or address says. */
+export function branchLabel(p) {
+  return spotOf(p)?.name || townOf(p)?.name || nameParts(p?.name).where.replace(/^@\s*/, '')
+    || String(p?.address || '').split(',')[0].trim() || 'Another branch';
+}
+export const COUNTRY_NAME = { SG: 'Singapore', MY: 'Malaysia' };
+
 // Words that say what kind of company it is, not which chain: left out of the chain name.
 const BRAND_SKIP = /\b(pte|ltd|sdn|bhd|management|singapore|malaysia|restaurant|restoran|outlet)\b/g;
 /**
@@ -668,4 +746,36 @@ export function brandKey(name) {
   const main = String(name || '').replace(/(\s*@|\s+\(|\s+-\s+|\s+\|\s+)[\s\S]*$/, '');
   const k = main.toLowerCase().replace(/['’]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').replace(BRAND_SKIP, ' ').replace(/\s+/g, ' ').trim();
   return k || null;
+}
+
+// ---------- sharing ----------
+export const SHARE_APP = 'Looking for halal food? HalalPinIt shows halal places near you in Singapore and Malaysia.';
+/** The message sent with "I'm eating here". The link goes after it. */
+export const eatingText = (p) => `🍽️ I'm eating at ${[p.name, p.address].filter(Boolean).join(', ').replace(/\.$/, '')}. Join me!`;
+/** The halal line on a shared picture: only what is confirmed and not flagged, since a saved picture never updates. */
+export function shareHalal(p) {
+  if (p.flagged || p.status === 'removed') return '';
+  const sure = badgeText(p).filter((b) => b.sure).map((b) => b.text);
+  return sure.length ? `✅ ${sure.join(' · ')}` : '';
+}
+/** Links that open a chat app with the message ready, for browsers without their own share list. */
+export const shareLinks = (text, url) => ({
+  whatsapp: `https://wa.me/?text=${encodeURIComponent(`${text}\n${url}`)}`,
+  telegram: `https://t.me/share/url?url=${encodeURIComponent(url)}&text=${encodeURIComponent(text)}`
+});
+
+/**
+ * Which chain each logo file is for, by its file name ("old-chang-kee.png" is Old Chang Kee): [{ file, chain }], chain null when none.
+ * Whole names only, never a part of one; two files for one chain: the first counts.
+ */
+export function matchLogos(fileNames, chains) {
+  const by = new Map();
+  for (const c of chains) for (const n of [c.name, c.key]) if (slugOf(n) && !by.has(slugOf(n))) by.set(slugOf(n), c);
+  const taken = new Set();
+  return fileNames.map((file) => {
+    const chain = by.get(slugOf(String(file).replace(/\.[a-z0-9]+$/i, ''))) || null;
+    if (!chain || taken.has(chain.key)) return { file, chain: null };
+    taken.add(chain.key);
+    return { file, chain };
+  });
 }

@@ -1,6 +1,6 @@
 /* global L, maplibregl */
 import { cfg, $, I, h, toast, debounce, store, rpc, account, onAccount, startAccount, refreshAccount, logout, needLogin, openAuth } from './core.js';
-import { PLACE_KINDS, PLACE_KIND_MAX, kindOf, kindLabel, kindTotals, knownKinds, kindShown, kindsShown, kindText, TYPES, CERT_BODIES, levelName, navLinks, badgeText, spotOf, spotCodes, townsFor, MUIS_URL, inSingapore, addressTries, formatPost, PRAYER, prayerSpots, postcodeIn, foodTerms, deviceKind, LOC_HELP, pickScore, walkText, walkMins, walkingLink, pickPhotos, logoOf, nameParts, brandKey, trustLine, dishText, AVATARS, COLOURS, FOODS, levelOf, badgesOf, foodMatch } from './shared.js';
+import { PLACE_KINDS, PLACE_KIND_MAX, kindOf, kindLabel, kindTotals, knownKinds, kindShown, kindsShown, kindText, TYPES, CERT_BODIES, levelName, navLinks, badgeText, spotOf, spotCodes, townsFor, MUIS_URL, inSingapore, addressTries, formatPost, PRAYER, prayerSpots, postcodeIn, foodTerms, deviceKind, LOC_HELP, pickScore, walkText, walkMins, walkingLink, pickPhotos, logoOf, nameParts, brandKey, branchLabel, COUNTRY_NAME, trustLine, dishText, AVATARS, COLOURS, FOODS, levelOf, badgesOf, foodMatch, addressLike, bestAddress, SHARE_APP, eatingText, shareHalal, shareLinks } from './shared.js';
 
 const RADIUS = 2000;
 const state = {
@@ -51,11 +51,12 @@ function signSize(text) {
  * The shop's sign, like a little shop front: a striped awning in the shop's colour over a signboard with its food
  * icon and name. A small sign (place card, owner form) shows the initials. An owner's own logo fills the board.
  */
+const signName = (p) => nameParts(p.name).main.replace(/\s+(management\s+)?(pte\.?\s*ltd\.?|sdn\.?\s*bhd\.?)$/i, '').toUpperCase();
 function logoEl(p, cls = '', { small = false } = {}) {
   const own = coverThumb(p.logo, 200);
   // Branches of one chain share a colour; company words (Management Pte Ltd) stay off the sign.
-  const sign = { text: logoOf(p.name).text, colour: logoOf(brandKey(p.name) || p.name).colour };
-  const main = nameParts(p.name).main.replace(/\s+(management\s+)?(pte\.?\s*ltd\.?|sdn\.?\s*bhd\.?)$/i, '').toUpperCase();
+  const sign = { text: logoOf(p.name).text, colour: logoOf(p.chainKey || brandKey(p.name) || p.name).colour };
+  const main = signName(p);
   const size = signSize(main);
   const board = h('span', { class: 'sf-board' },
     small ? h('b', { class: 'sf-initials' }, sign.text)
@@ -122,7 +123,7 @@ function closeSheet() { if (state.aiming) stopAim(); clearFlagSpot(); leaveHash(
 
 /** Move the map so a spot sits in the part the sheet does not cover. */
 function focusOn(lat, lng, zoom = Math.max(map.getZoom(), 17)) {
-  const dy = wide() ? 0 : innerHeight * 0.36; // the card covers 80%: the spot sits in the strip of map above it
+  const dy = wide() ? 0 : innerHeight * 0.275; // the card covers 75%: the spot sits in the strip of map above it
   map.setView(map.unproject(map.project([lat, lng], zoom).add([0, dy]), zoom), zoom);
 }
 
@@ -186,9 +187,12 @@ const MAT = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
 const prayIcon = (x) => (x.kind === 'mosque' ? '🕌' : MAT);
 const prayKey = (x) => `${x.name}|${x.lat}|${x.lng}`;
 const prayerMarkers = new Map(); // prayKey → marker (Singapore ones stay; Malaysian ones come and go with the view)
-let pendingPrayer = null; // a Malaysian place picked in search, opened once its square has loaded
+let pendingPrayer = null; // a place picked in the list or search: its bubble opens once the map is there (and, in Malaysia, its square has loaded)
+let prayBack = null; // picked in the list: how to bring that list back
 function prayerCard(x) {
   const to = navLinks(x);
+  const saved = store.get('navApp');
+  const apps = navApps().sort((a, b) => (b[0] === saved) - (a[0] === saved)); // the app they usually use comes first
   const label = x.kind === 'mosque' ? (x.my ? 'Masjid' : 'Mosque') : x.my ? 'Surau / musolla' : 'Musollah (prayer room)';
   return h('div', { class: 'pray-card' },
     h('b', null, x.name),
@@ -196,8 +200,12 @@ function prayerCard(x) {
     x.address ? h('p', null, x.address) : null,
     x.how ? h('p', null, x.how) : null,
     x.kind === 'musollah' && (!x.my || x.how) ? h('p', { class: 'pray-note' }, `Last checked ${x.my ? 'Dec 2026' : 'Sep 2024'}, it may have moved.`) : null,
+    h('b', { class: 'pray-with', id: 'pray-with' }, 'Go there with'),
+    h('div', { class: 'pray-go', role: 'group', 'aria-labelledby': 'pray-with' }, apps.map(([id, name, icon]) => h('a', {
+      class: id === saved ? 'mine' : null, href: to[id], target: id === 'other' ? null : '_blank', rel: 'noopener'
+    }, h('span', { 'aria-hidden': 'true' }, icon), name))),
     photoStrip({ pray_key: prayKey(x) }, x.kind === 'mosque' ? 'Add photo of entrance' : 'Add photo of the way in'),
-    h('div', { class: 'pray-go' }, h('a', { href: to.google, target: '_blank', rel: 'noopener' }, 'Google Maps'), h('a', { href: to.waze, target: '_blank', rel: 'noopener' }, 'Waze')));
+    prayBack?.key === prayKey(x) && h('button', { class: 'pray-back', type: 'button', onclick: () => { const b = prayBack; map.closePopup(); prayerList(b.kind, b); } }, '‹ Back to the list'));
 }
 let prayCovers = {}; // prayKey → the community's photo
 const prayDivIcon = (x) => {
@@ -216,7 +224,7 @@ function prayerMarker(x) {
   const m = L.marker([x.lat, x.lng], {
     title: x.name, alt: x.name, zIndexOffset: -1000, keyboard: true,
     icon: prayDivIcon(x)
-  }).bindPopup(() => prayerCard(x), { maxWidth: 280, minWidth: 240, autoPanPaddingTopLeft: [12, 140], autoPanPaddingBottomRight: [12, 90] });
+  }).bindPopup(() => prayerCard(x), { maxWidth: Math.min(280, innerWidth - 72), minWidth: Math.min(240, innerWidth - 72), autoPanPaddingTopLeft: [12, 166], autoPanPaddingBottomRight: [12, 128] });
   m.pray = x;
   return m;
 }
@@ -230,7 +238,10 @@ function startPrayer() {
     prayer[x.kind].addLayer(m);
   }
   map.on('zoomend', showPrayer);
+  map.on('moveend', openPending);
   map.on('moveend', () => showMalaysia().catch(() => {}));
+  map.on('popupopen', () => document.body.classList.add('bubble-open')); // the pills at the bottom make room
+  map.on('popupclose', () => { prayBack = null; document.body.classList.remove('bubble-open'); });
   showPrayer();
   showMalaysia().catch(() => {});
   loadPrayCovers();
@@ -278,18 +289,27 @@ async function showMalaysia() {
     }
   }
   for (const [key, m] of myShown) if (!keep.has(key)) { m.remove(); prayer.mosque.removeLayer(m); prayer.musollah.removeLayer(m); myShown.delete(key); }
-  if (pendingPrayer) { const m = myShown.get(pendingPrayer); if (m) { pendingPrayer = null; m.openPopup(); } }
+  openPending();
 }
 let myIndex = null;
 /** Malaysian masjid and surau by name, for search (loaded on the first search). */
 async function myPrayerSpots(q, near) {
   return prayerSpots(q, near, await myAll());
 }
-function openPrayer(x) {
+/** Shows a mosque or musollah on the map with its bubble. back: the list it was picked from. */
+function openPrayer(x, back = null) {
   resetSearch();
+  map.closePopup();
+  if (!state.filter[x.kind]) { state.filter[x.kind] = true; paintFilters(); showPrayer(); }
+  pendingPrayer = prayKey(x);
+  prayBack = back && { ...back, key: pendingPrayer };
   map.setView([x.lat, x.lng], Math.max(map.getZoom(), 17));
-  if (x.my) { pendingPrayer = prayKey(x); return; }
-  setTimeout(() => prayerMarkers.get(prayKey(x))?.openPopup(), 300);
+}
+function openPending() {
+  const m = pendingPrayer && (prayerMarkers.get(pendingPrayer) || myShown.get(pendingPrayer));
+  if (!m || !map.hasLayer(m)) return;
+  pendingPrayer = null;
+  m.openPopup();
 }
 
 // ---------- prayer times: MUIS in Singapore, JAKIM in Malaysia (loaded only when needed) ----------
@@ -332,8 +352,8 @@ async function updatePrayerTimes() {
 const prayerTimesSoon = debounce(() => updatePrayerTimes().catch(() => {}), 300);
 function zonePicker(now) {
   const states = [...new Set(pt.zones.map((z) => z.state))];
-  const sel = h('select', { id: 'pt-zone', 'aria-label': 'Prayer time zone', onchange: (e) => { store.set('myZone', e.target.value || null); updatePrayerTimes(); } },
-    h('option', { value: '' }, 'Nearest zone (automatic)'),
+  const sel = h('select', { id: 'pt-zone', 'aria-label': 'Prayer time zone', onchange: (e) => { store.set('myZone', e.target.value || null); delete $('pray-card').dataset.sig; updatePrayerTimes(); } }, // redrawn even if a far zone was not used, so the list never names the wrong one
+    h('option', { value: '' }, now.picked ? 'Nearest zone (automatic)' : `${now.zone.code}: ${now.zone.areas} (nearest)`),
     ...states.map((s) => h('optgroup', { label: s }, ...pt.zones.filter((z) => z.state === s).map((z) => h('option', { value: z.code }, `${z.code}: ${z.areas}`)))));
   sel.value = now.picked ? now.zone.code : '';
   return h('label', { class: 'pt-zone' }, h('span', null, 'Zone'), sel);
@@ -343,23 +363,28 @@ function fillPrayerCard() {
   if (!now) return;
   const { next } = now;
   const { today } = next;
-  const day = new Date(`${today.date}T12:00:00+08:00`).toLocaleDateString('en-SG', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Asia/Singapore' });
+  const card = $('pray-card');
+  const day = new Date(`${today.date}T12:00:00+08:00`).toLocaleDateString('en-SG', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'Asia/Singapore' });
   const nowMin = pt.mod.sgNow().minutes;
   const toMin = (hm) => +hm.slice(0, 2) * 60 + +hm.slice(3);
-  $('pray-card').replaceChildren(h('div', null,
-    h('p', { class: 'f-head' }, 'Prayer times today'),
-    h('p', { class: 'pt-day' }, day, ' · ', now.place),
-    now.zone ? h('p', { class: 'pt-note pt-area' }, `${now.zone.code}: ${now.zone.areas}`) : null,
+  const past = pt.mod.PRAYERS.filter((p) => toMin(today.times[p]) <= nowMin);
+  // It refreshes every 30 seconds: with nothing new to show, leave an open zone list and the keyboard's place alone.
+  const sig = JSON.stringify([today, next.name, next.time, !!next.tomorrow, past.length, now.place, now.zone?.code, now.picked]);
+  if (card.firstChild && card.dataset.sig === sig) return;
+  card.dataset.sig = sig;
+  const onZone = document.activeElement?.id === 'pt-zone';
+  card.replaceChildren(h('div', null,
+    h('div', { class: 'pt-top' }, h('b', null, day, ' · ', now.place),
+      h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Close', icon: I.x, onclick: () => { closePrayerCard(); $('pray-now').focus(); } })),
     h('ol', { class: 'pt-list' }, ...pt.mod.PRAYERS.map((p) => h('li', {
-      class: [p === next.name && !next.tomorrow ? 'next' : '', toMin(today.times[p]) <= nowMin ? 'past' : '', p === 'Syuruk' ? 'sunrise' : ''].join(' ').trim() || null
-    }, h('span', null, p === 'Syuruk' ? 'Syuruk (sunrise)' : p), h('b', null, today.times[p])))),
+      class: [p === next.name && !next.tomorrow ? 'next' : '', past.includes(p) ? 'past' : ''].join(' ').trim() || null
+    }, h('span', null, p, p === 'Syuruk' && h('span', { class: 'sr-only' }, ' (sunrise)')), h('b', null, today.times[p])))),
     next.tomorrow ? h('p', { class: 'pt-note' }, `Next: Subuh tomorrow at ${next.time}`) : null,
     today.estimated ? h('p', { class: 'pt-note' }, `Estimated: ${now.estimatedBy} has not published this date yet.`) : null,
     now.zone ? zonePicker(now) : null,
-    h('p', { class: 'pt-note' }, `Source: ${now.source}.`),
-    h('div', { class: 'f-foot' },
-      h('button', { class: 'btn', type: 'button', onclick: prayNearHere }, '🕌 Places to pray near here'),
-      h('button', { class: 'btn primary', type: 'button', onclick: () => { closePrayerCard(); $('pray-now').focus(); } }, 'Done'))));
+    h('button', { class: 'pt-go', type: 'button', onclick: prayNearHere }, '🕌 Places to pray near here', h('span', { 'aria-hidden': 'true' }, '›')),
+    h('p', { class: 'pt-note' }, `Source: ${now.source}.`)));
+  if (onZone) $('pt-zone')?.focus();
 }
 function openPrayerCard() {
   if (!ptNow) return;
@@ -387,7 +412,7 @@ function prayNearHere() {
 const myAll = () => (myIndex ||= fetch('/prayer-my/index.json').then((r) => r.json())
   .then((rows) => rows.map(([k, name, lat, lng, where]) => ({ kind: k === 'm' ? 'mosque' : 'musollah', name, address: '', where, lat, lng, my: true }))));
 /** Every mosque and musollah, nearest first, with how long it takes to walk there. */
-async function prayerList(kind = '') {
+async function prayerList(kind = '', at = null) {
   if (state.aiming) stopAim();
   closeResults();
   closeFilterMenu();
@@ -396,10 +421,10 @@ async function prayerList(kind = '') {
   state.current = null;
   state.prayKind = kind;
   mark();
-  const from = centre() || map.getCenter();
-  const fromText = centre() ? (state.spot ? `Nearest to ${state.spot.label}` : 'Nearest to you') : 'Nearest to the middle of the map';
+  const from = at?.from || centre() || map.getCenter();
+  const fromText = at?.fromText || (centre() ? (state.spot ? `Nearest to ${state.spot.label}` : 'Nearest to you') : 'Nearest to the middle of the map');
   const apple = /iPhone|iPad|Macintosh/.test(navigator.userAgent);
-  const chip = (k, label) => h('button', { class: 'chip', type: 'button', 'aria-pressed': String(kind === k), onclick: () => prayerList(k) }, label);
+  const chip = (k, label) => h('button', { class: 'chip', type: 'button', 'aria-pressed': String(kind === k), onclick: () => prayerList(k, at && { from, fromText }) }, label);
   const list = h('div', { class: 'pray-list' }, h('p', { class: 'muted' }, 'Loading…'));
   show(head('Places to pray', fromText, { action: close() }), h('div', { class: 'scroll' },
     h('div', { class: 'pray-chips', role: 'group', 'aria-label': 'Show' }, chip('', 'All'), chip('mosque', '🕌 Mosques'), chip('musollah', 'Musollahs')),
@@ -416,7 +441,11 @@ async function prayerList(kind = '') {
     const walk = walkMins(m);
     const label = x.kind === 'mosque' ? (x.my ? 'Masjid' : 'Mosque') : x.my ? 'Surau' : 'Musollah';
     return h('div', { class: 'pray-row' },
-      h('button', { class: 'pray-main', type: 'button', onclick: () => { snap('half'); openPrayer(x); } },
+      h('button', { class: 'pray-main', type: 'button', onclick: () => {
+        const back = { from, fromText, kind, shown, scroll: list.closest('.scroll').scrollTop };
+        closeSheet(); // the map and the bubble need the room
+        openPrayer(x, back);
+      } },
         h('span', { class: 'pray-ico', 'aria-hidden': 'true', icon: x.kind === 'mosque' ? undefined : MAT }, x.kind === 'mosque' ? '🕌' : null),
         h('span', { class: 'pray-text' }, h('b', null, x.name), h('small', null, [label, x.address || x.where].filter(Boolean).join(' · '))),
         h('span', { class: 'pray-time' }, h('b', null, walk ? `🚶 ${walk}` : '🚗 far'), h('small', null, far(m)))),
@@ -432,7 +461,8 @@ async function prayerList(kind = '') {
   };
   more.onclick = next;
   list.replaceChildren(more);
-  next();
+  do next(); while (shown < Math.min(at?.shown || 0, rows.length));
+  if (at?.scroll) list.closest('.scroll').scrollTop = at.scroll;
 }
 function startPrayerTimes() {
   const pill = h('button', { id: 'pray-now', class: 'chip pray-now', type: 'button', hidden: true, 'aria-haspopup': 'dialog', 'aria-expanded': 'false', 'aria-controls': 'pray-card',
@@ -1105,6 +1135,7 @@ function renderPlace(p, posts, flags = [], info = {}) {
     h('p', { class: 'label' }, 'Wrong details'),
     flagBtn('The address or location is wrong', 'Or it moved. Move the pin, fix the address, level or unit', () => flagLocation(p)),
     flagBtn('The name is wrong', null, () => flagName(p)),
+    flagBtn("It's the wrong branch or chain", p.chain ? `Now a branch of ${p.chain.name}. Branches share photos and Food Moments` : 'Branches of one chain share photos and Food Moments', () => flagBranch(p)),
     flagBtn('Something else', 'Tell the admin team in your own words', () => flagOther(p)),
     h('p', { class: 'label' }, 'Halal status'),
     !p.certified && claimRow(p, 'certified', 'It is now halal certified'),
@@ -1164,7 +1195,8 @@ function renderPlace(p, posts, flags = [], info = {}) {
       blogBtnEl,
       flagBtnEl),
     h('div', { class: 'worth-row' }, h('span', { class: 'label' }, 'Worth it?'),
-      h('div', { class: 'worths' }, worthBtn(1, "I'd come back", p.worth.one), worthBtn(2, 'Must try', p.worth.two))),
+      h('div', { class: 'worths' }, worthBtn(1, "I'd come back", p.worth.one), worthBtn(2, 'Must try', p.worth.two)),
+      p.chain && h('p', { class: 'muted small chain-note' }, `Added up from ${p.chain.branches} ${p.chain.name} branches in ${COUNTRY_NAME[p.chain.country]}`)),
     kindSection(p),
     pending.length > 0 && h('section', { class: 'confirm-row' }, h('h2', { class: 'h2' }, 'Can you confirm?'),
       h('p', { class: 'muted' }, 'Only confirm what you know.'), pending),
@@ -1240,18 +1272,211 @@ async function removePin(p) {
   if (!confirm(`Delete your pin for ${p.name}?`)) return;
   try { await rpc('delete_place', { place_id: p.id }); toast('Pin deleted.'); closeSheet(); load(); } catch (e) { toast(e.message); }
 }
-async function share(p) {
-  const url = `${location.origin}/food/${encodeURIComponent(p.slug)}`;
+const placeUrl = (p) => `${location.origin}/food/${encodeURIComponent(p.slug)}`;
+const copyText = async (t, done) => { try { await navigator.clipboard.writeText(t); toast(done); } catch { toast('Could not copy that.'); } };
+/** Can this browser's own share list take it (with the picture, if there is one)? */
+const canShare = (file) => !!navigator.share && (!file || !!navigator.canShare?.({ files: [file] }));
+/** Opens the phone's own share list. With a picture the link goes inside the message: many apps drop a separate link. */
+async function sendShare({ title, text, url, file }) {
   try {
-    if (navigator.share) await navigator.share({ title: p.name, text: `${p.name}: halal food on HalalPinIt`, url });
-    else { await navigator.clipboard.writeText(url); toast('Link copied.'); }
-  } catch (e) { if (e.name !== 'AbortError') toast('Could not share that.'); }
+    await navigator.share(file ? { files: [file], text: `${text}\n${url}` } : { title, text, url });
+    return true;
+  } catch (e) {
+    if (e.name !== 'AbortError') toast('Could not share that.'); // AbortError: they closed the list
+    return false;
+  }
+}
+/** WhatsApp, Telegram and Copy, for browsers without a share list. */
+function shareButtons(text, url) {
+  const to = shareLinks(text, url);
+  return [h('a', { class: 'btn soft', href: to.whatsapp, target: '_blank', rel: 'noopener' }, 'WhatsApp'),
+    h('a', { class: 'btn soft', href: to.telegram, target: '_blank', rel: 'noopener' }, 'Telegram')];
+}
+function shareDialog(title, ...kids) {
+  const dlg = $('share');
+  dlg.replaceChildren(h('button', { class: 'icon-btn x', type: 'button', 'aria-label': 'Close', icon: I.x, onclick: () => dlg.close() }),
+    h('h2', { id: 'share-title' }, title), ...kids.filter(Boolean));
+  if (!dlg.open) dlg.showModal();
+  dlg.scrollTop = 0;
+  return dlg;
+}
+/** A link and its words: straight to the phone's share list, else a pop-up with the ways to send it. */
+function shareLink({ title, text, url }) {
+  if (canShare()) { $('share').close(); return sendShare({ title, text, url }); }
+  shareDialog(title, h('p', { class: 'share-msg' }, text, h('br'), url),
+    h('div', { class: 'share-ways' }, shareButtons(text, url), h('button', { class: 'btn soft span', type: 'button', onclick: () => copyText(`${text}\n${url}`, 'Copied.') }, 'Copy message')));
+}
+const shareApp = () => shareLink({ title: 'Share HalalPinIt', text: SHARE_APP, url: location.origin });
+/** Share on a place: "I'm eating here" with a picture, or just its name and link. */
+function share(p) {
+  const opt = (icon, label, sub, fn) => h('button', { class: 'app', type: 'button', onclick: fn }, h('span', { 'aria-hidden': 'true' }, icon), h('b', null, label, h('small', null, sub)));
+  shareDialog(`Share ${p.name}`, h('div', { class: 'apps share-apps' },
+    opt('🍽️', "I'm eating here", 'A picture and message for your friends', () => eatingHere(p)),
+    opt('📍', 'Share this place', 'Its name and link', () => shareLink({ title: p.name, text: `${p.name}: halal food on HalalPinIt`, url: placeUrl(p) }))));
+}
+
+/** "I'm eating here": a tall picture for a chat, a WhatsApp Status or a Story. Nothing is saved or sent to HalalPinIt. */
+function eatingHere(p) {
+  const text = eatingText(p);
+  const url = placeUrl(p);
+  let file = null;
+  let shown = null; // the preview's address
+  let turn = 0;
+  const pic = h('img', { class: 'share-pic', alt: `Picture: I'm eating here, ${p.name}`, width: 1080, height: 1920 });
+  const send = h('button', { class: 'btn primary wide', type: 'button', icon: I.share, disabled: true, onclick: () => sendShare({ title: p.name, text, url, file }) }, 'Share');
+  const save = h('a', { class: 'btn soft', download: `halalpinit-${p.slug}.jpg` }, 'Save picture');
+  const ways = h('div', { class: 'share-ways' });
+  const draw = async (own) => {
+    const mine = ++turn;
+    const blob = await eatingPicture(p, own);
+    if (mine !== turn || !$('share').open) return;
+    // Made before Share is tapped: phones refuse a share list that opens too long after the tap.
+    file = new File([blob], `halalpinit-${p.slug}.jpg`, { type: 'image/jpeg' });
+    if (shown) URL.revokeObjectURL(shown);
+    pic.src = save.href = shown = URL.createObjectURL(blob);
+    send.hidden = !canShare(file);
+    send.disabled = false;
+    ways.replaceChildren(...(send.hidden ? shareButtons(text, url) : []), h('button', { class: 'btn soft', type: 'button', onclick: () => copyText(`${text}\n${url}`, 'Message copied.') }, 'Copy message'), save);
+  };
+  const addText = h('span', null, 'Add my food photo');
+  const input = h('input', { type: 'file', accept: 'image/*', class: 'sr-only', onchange: async () => {
+    const f = input.files[0];
+    input.value = '';
+    if (!f) return;
+    try { await draw(await shrinkPhoto(f)); addText.textContent = 'Change my photo'; } catch { toast('That photo could not be opened. Try another one.'); }
+  } });
+  const dlg = shareDialog("I'm eating here", pic,
+    h('label', { class: 'btn soft wide share-add' }, input, h('span', { 'aria-hidden': 'true' }, '📷'), addText),
+    send, ways,
+    h('p', { class: 'muted small' }, 'Your photo stays on this device. Some apps send only the picture: use Copy message to add the link.'));
+  dlg.addEventListener('close', () => { turn++; if (shown) URL.revokeObjectURL(shown); shown = null; }, { once: true });
+  draw().catch(() => toast('Could not make the picture.'));
+}
+const loadImg = async (src) => { const i = new Image(); i.src = src; await i.decode(); return i; };
+/** Splits text into lines that fit, making the letters smaller until it takes few enough lines. */
+function fitText(g, text, { size, min, weight, width, lines }) {
+  const words = noBreak(text).split(/\s+/).filter(Boolean);
+  for (let s = size; ; s -= 4) {
+    g.font = `${weight} ${s}px Nunito, system-ui, sans-serif`;
+    const out = [];
+    for (const w of words) {
+      const next = out.length ? `${out.at(-1)} ${w}` : w;
+      if (out.length && g.measureText(next).width <= width) out[out.length - 1] = next; else out.push(w);
+    }
+    if (s <= min || (out.length <= lines && out.every((l) => g.measureText(l).width <= width))) return { size: s, lines: out };
+  }
+}
+/** Draws the picture (1080 × 1920): their food photo, else the place's photo, else its shop sign; then what and where. */
+async function eatingPicture(p, own = null) {
+  await Promise.all([600, 800, 900].map((w) => document.fonts.load(`${w} 40px Nunito`))).catch(() => {});
+  const W = 1080, H = 1920, TOP = 1080;
+  const c = document.createElement('canvas');
+  c.width = W;
+  c.height = H;
+  const g = c.getContext('2d');
+  g.fillStyle = '#123c2d';
+  g.fillRect(0, 0, W, H);
+  const cover = !own && p.cover ? await loadImg(p.cover).catch(() => null) : null;
+  const photo = own ? await loadImg(own) : cover;
+  if (photo) {
+    const k = Math.max(W / photo.naturalWidth, TOP / photo.naturalHeight);
+    const w = photo.naturalWidth * k, ht = photo.naturalHeight * k;
+    g.save();
+    g.beginPath();
+    g.rect(0, 0, W, TOP);
+    g.clip();
+    g.drawImage(photo, (W - w) / 2, (TOP - ht) / 2, w, ht);
+    g.restore();
+  } else await drawSign(g, p, W, TOP);
+
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  // The label sits across the edge of the photo.
+  g.font = '900 56px Nunito, system-ui, sans-serif';
+  const label = "🍽️ I'm eating here";
+  const lw = g.measureText(label).width + 96;
+  g.fillStyle = '#db2c49';
+  g.beginPath();
+  g.roundRect((W - lw) / 2, TOP - 56, lw, 112, 56);
+  g.fill();
+  g.fillStyle = '#fff';
+  g.fillText(label, W / 2, TOP + 3);
+
+  let y = TOP + 110;
+  const write = (text, o) => {
+    const t = fitText(g, text, { width: W - 140, ...o });
+    g.font = `${o.weight} ${t.size}px Nunito, system-ui, sans-serif`;
+    g.fillStyle = o.colour;
+    for (const l of t.lines) { y += t.size * 0.6; g.fillText(l, W / 2, y); y += t.size * 0.6; }
+    y += o.gap;
+  };
+  write(p.name, { ...(p.name.length > 45 ? { size: 64, lines: 3 } : { size: 92, lines: 2 }), min: 40, weight: 900, colour: '#fff', gap: 14 });
+  if (p.address) write(p.address, { size: 42, min: 28, weight: 600, lines: 2, colour: '#d5e6dd', gap: 22 });
+  const halal = shareHalal(p);
+  if (halal) {
+    write(halal, { size: 46, min: 30, weight: 800, lines: 1, colour: '#fff', gap: 0 });
+    write(`on HalalPinIt, ${new Date().toLocaleDateString('en-SG', { day: 'numeric', month: 'short', year: 'numeric' })}`, { size: 32, min: 28, weight: 600, lines: 1, colour: '#a9c6b8', gap: 0 });
+  }
+  // Clear of the buttons apps draw over the bottom of a Story.
+  const icon = await loadImg('/icon-192.png').catch(() => null);
+  g.font = '900 48px Nunito, system-ui, sans-serif';
+  const site = 'halalpinit.com';
+  const sw = g.measureText(site).width;
+  const x = (W - sw - (icon ? 92 : 0)) / 2;
+  if (icon) g.drawImage(icon, x, 1690, 72, 72);
+  g.textAlign = 'left';
+  g.fillStyle = '#fff';
+  g.fillText(site, x + (icon ? 92 : 0), 1729);
+  return new Promise((done, no) => c.toBlob((bl) => (bl ? done(bl) : no(new Error('no picture'))), 'image/jpeg', 0.9));
+}
+/** The same little shop front as in the lists (awning and board), or the shop's own logo on the board. */
+async function drawSign(g, p, W, H) {
+  const colour = logoOf(p.chainKey || brandKey(p.name) || p.name).colour;
+  g.fillStyle = '#e4f1ea';
+  g.fillRect(0, 0, W, H);
+  const x = 170, w = W - 340, y = 260, aw = 130, bh = 500;
+  g.fillStyle = '#fff';
+  g.fillRect(x + 30, y + 60, w - 60, aw + bh - 60);
+  g.strokeStyle = colour;
+  g.lineWidth = 12;
+  g.strokeRect(x + 30, y + 60, w - 60, aw + bh - 60);
+  const n = 8, sw = w / n;
+  for (let i = 0; i < n; i++) {
+    g.fillStyle = i % 2 ? '#fff' : colour;
+    g.beginPath();
+    g.roundRect(x + i * sw, y, sw, aw + sw / 2, [i ? 0 : 30, i < n - 1 ? 0 : 30, sw / 2, sw / 2]);
+    g.fill();
+  }
+  const top = y + aw + sw / 2 + 20, bottom = y + aw + bh - 24;
+  const logo = p.logo ? await loadImg(p.logo).catch(() => null) : null;
+  if (logo) {
+    const k = Math.min((w - 130) / logo.naturalWidth, (bottom - top) / logo.naturalHeight);
+    const lw = logo.naturalWidth * k, lh = logo.naturalHeight * k;
+    g.drawImage(logo, (W - lw) / 2, (top + bottom - lh) / 2, lw, lh);
+    return;
+  }
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillStyle = colour;
+  g.font = '110px system-ui, sans-serif';
+  g.fillText(iconOf(p), W / 2, top + 70);
+  const t = fitText(g, signName(p), { size: 104, min: 36, weight: 900, width: w - 130, lines: 2 });
+  g.font = `900 ${t.size}px Nunito, system-ui, sans-serif`;
+  g.fillStyle = colour;
+  const mid = (top + 140 + bottom) / 2;
+  t.lines.forEach((l, i) => g.fillText(l, W / 2, mid + (i - (t.lines.length - 1) / 2) * t.size * 1.1));
 }
 
 // ---------- going there ----------
 const APPS = [
   ['google', 'Google Maps', '🗺️'], ['waze', 'Waze', '🚗'], ['apple', 'Apple Maps', '🍎'], ['other', 'Another map app', '📍']
 ];
+/** The map apps this device can open. */
+function navApps() {
+  const apple = /iPhone|iPad|Macintosh/.test(navigator.userAgent);
+  const android = /Android/.test(navigator.userAgent);
+  return APPS.filter(([id]) => (id !== 'other' || android) && (id !== 'apple' || apple || !android));
+}
 function openNav(p, app) {
   const url = navLinks(p)[app];
   if (app === 'other') location.href = url;
@@ -1265,14 +1490,11 @@ function goThere(p) {
 }
 function pickNav(p) {
   const dlg = $('go');
-  const apple = /iPhone|iPad|Macintosh/.test(navigator.userAgent);
-  const android = /Android/.test(navigator.userAgent);
   const remember = h('input', { type: 'checkbox', checked: true });
-  const apps = APPS.filter(([id]) => (id !== 'other' || android) && (id !== 'apple' || apple || !android));
   dlg.replaceChildren(
     h('button', { class: 'icon-btn x', type: 'button', 'aria-label': 'Close', icon: I.x, onclick: () => dlg.close() }),
     h('h2', null, 'Open in'), h('p', { class: 'muted' }, p.name),
-    h('div', { class: 'apps' }, apps.map(([id, label, icon]) => h('button', { class: 'app', type: 'button', onclick: () => {
+    h('div', { class: 'apps' }, navApps().map(([id, label, icon]) => h('button', { class: 'app', type: 'button', onclick: () => {
       if (remember.checked) store.set('navApp', id);
       dlg.close();
       openNav(p, id);
@@ -1359,6 +1581,7 @@ const coverOf = (photos) => [...photos].sort((a, b) => (b.ups - b.downs) - (a.up
  * The place's photos, Instagram-like: outside photos (tap to check them with 👍 / 👎), then 4 and 5 star
  * Food Moment photos (tap to read the moment), and a tile to add one. 9 at first, "See all photos" for the rest.
  */
+const fromTag = (from) => h('small', { class: 'ig-from' }, `📍 ${branchLabel(from)}`);
 function placeGrid(p, openMoments) {
   const where = { place_id: p.id };
   const box = h('div', { class: 'place-grid' }, h('div', { class: 'ig-grid' }, ...Array.from({ length: 3 }, () => h('span', { class: 'ig-tile skel', 'aria-hidden': 'true' }))));
@@ -1367,9 +1590,11 @@ function placeGrid(p, openMoments) {
   const draw = (r) => {
     const outside = r.photos.map((ph, i) => h('button', { class: 'ig-tile', type: 'button', 'aria-label': ph.status === 'confirmed' ? 'Outside photo, confirmed' : 'Outside photo, not confirmed yet', onclick: () => photoViewer(r, i, where, draw) },
       h('img', { src: coverThumb(ph.src, 320) || ph.src, alt: '', loading: 'lazy', onerror: (e) => e.target.closest('.ig-tile').remove() }),
+      ph.from && fromTag(ph.from),
       h('small', { class: `ig-badge ${ph.status}` }, ph.status === 'confirmed' ? '✓' : `👍 ${ph.ups}/10`)));
     const food = moments.map((x) => h('button', { class: 'ig-tile', type: 'button', 'aria-label': `Food Moment: ${x.dish}`, onclick: openMoments },
       h('img', { src: coverThumb(x.src, 320) || x.src, alt: '', loading: 'lazy', onerror: (e) => e.target.closest('.ig-tile').remove() }),
+      x.from && fromTag(x.from),
       h('small', { class: 'ig-dist' }, x.dish)));
     const tiles = [...outside, ...food];
     const add = r.canAdd && photoAddTile(where, (fresh) => { draw(fresh); }, 'Add a photo');
@@ -1379,7 +1604,7 @@ function placeGrid(p, openMoments) {
       !tiles.length && h('p', { class: 'muted small grid-note' }, 'Be the first to add a photo of the outside.'),
       many && h('button', { class: 'btn soft wide', type: 'button', onclick: () => { all = true; draw(r); } }, `See all photos (${tiles.length})`)].filter(Boolean));
   };
-  Promise.all([rpc('photos_for', where), rpc('moment_photos', { ids: [p.id] }).catch(() => [])]).then(([r, ms]) => {
+  Promise.all([rpc('photos_for', where), rpc('moment_photos', { ids: [p.id], chain: true }).catch(() => [])]).then(([r, ms]) => {
     moments = ms.filter((x) => (x.stars ? x.stars >= 4 : true));
     draw(r);
   }).catch(() => box.remove());
@@ -1419,7 +1644,7 @@ function photoViewer(r, i, where, draw) {
     const n = list.photos.length;
     const vote = (up, reason) => needLogin(async () => {
       try {
-        const fresh = await rpc('vote_photo', { photo_id: ph.id, up, reason });
+        const fresh = await rpc('vote_photo', { photo_id: ph.id, up, reason, ...(where.place_id ? { at_place: where.place_id } : {}) });
         draw(fresh);
         coverChanged(where);
         const j = fresh.photos.findIndex((x) => x.id === ph.id);
@@ -1441,6 +1666,7 @@ function photoViewer(r, i, where, draw) {
         h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Previous photo', icon: I.back, onclick: () => step(-1) }),
         h('span', null, `${at + 1} of ${n}`),
         h('button', { class: 'icon-btn flip', type: 'button', 'aria-label': 'Next photo', icon: I.back, onclick: () => step(1) })),
+      ph.from && h('p', { class: 'from-note' }, `📍 Taken at the ${branchLabel(ph.from)} branch`),
       h('p', { class: 'muted small' }, status),
       coverOf(list.photos)?.id === ph.id ? h('p', { class: 'cover-note' }, '📌 On the map pin') : null,
       h('p', { class: 'muted small' }, 'The photo with the most 👍 shows on the map pin.'),
@@ -1673,6 +1899,7 @@ function momentCard(x, { place = false } = {}) {
     h('div', { class: 'moment-text' },
       h('b', null, x.title),
       place && h('a', { class: 'moment-place', href: `/food/${encodeURIComponent(x.placeSlug)}`, onclick: (e) => { e.preventDefault(); go(x.placeId); } }, `📍 ${x.placeName}`),
+      !place && x.from && h('a', { class: 'moment-place', href: `/food/${encodeURIComponent(x.placeSlug)}`, 'aria-label': `See the ${branchLabel(x.from)} branch`, onclick: (e) => { e.preventDefault(); go(x.placeId); } }, `📍 ${branchLabel(x.from)}`),
       h('p', null, x.body),
       h('small', { class: 'by-who' }, avatarEl({ ...x.avatar, name: x.penName }), `by ${x.penName}`,
         !mine && [' · ', h('button', { class: 'link report-link', type: 'button', onclick: () => needLogin(() => reportView(x.id)) }, 'Report')],
@@ -1820,7 +2047,8 @@ function reportView(postId) {
 }
 
 // ---------- flags ----------
-const FLAG_TITLE = { location: 'Address or location', name: 'Name', other: 'Something else' };
+const FLAG_TITLE = { location: 'Address or location', name: 'Name', other: 'Something else', branch: 'Branch or chain' };
+const chainWord = (x) => (x.chain ? `Branch of ${x.chainName}` : 'Not a branch');
 const whereText = (x) => [x.address, levelName(x.level), x.unit && `Unit ${x.unit}`].filter(Boolean).join(' · ');
 let flagLayer = null;
 function clearFlagSpot() { if (flagLayer) { flagLayer.remove(); flagLayer = null; } }
@@ -1846,6 +2074,8 @@ function flagCard(p, f) {
       gap >= 5 && h('button', { class: 'mini', type: 'button', icon: I.pin, onclick: () => showFlagSpot(f) }, 'Show on map')];
   } else if (f.kind === 'name') {
     rows = [cmp('Old name', 'now', f.before.name), cmp('New name', 'new', f.after.name)];
+  } else if (f.kind === 'branch') {
+    rows = [cmp('Now', 'now', chainWord(f.before)), cmp('Should be', 'new', chainWord(f.after))];
   } else {
     rows = [cmp('What they say', 'new', f.after.note)];
   }
@@ -1887,6 +2117,7 @@ function sendFlag(form, submit, fields, p, kind, after) {
       state.flagDraft = null;
       if (kind === 'other') toast('Sent to the admin team. Thanks!');
       else if (list.some((x) => x.mine && x.kind === kind)) toast('Flag sent. Others will check it.');
+      else if (list.some((x) => x.kind === kind && x.myVote === 1)) toast('Thanks! Someone said the same, so we added yours to it.');
       else { celebrate(); toast('Thanks! The place is updated.'); }
       go(p.id);
       load();
@@ -1912,6 +2143,54 @@ function flagName(p) {
   show(head('The name is wrong', p.name, { back: flagBack(p) }), h('div', { class: 'scroll' }, form));
   snap('full');
   name.focus();
+}
+
+/**
+ * A box to look up a chain on the map near a spot. onPick gets { key, name, branches }, or null for "Not a branch",
+ * or (with allowNew) { name } for a chain that is not on the map yet.
+ */
+function chainSearch({ at, start = '', allowNew = false, onPick }) {
+  const out = h('div', { class: 'matches', 'aria-live': 'polite' });
+  const alone = () => h('button', { class: 'result', type: 'button', onclick: () => onPick(null) }, h('span', { 'aria-hidden': 'true' }, '🏠'),
+    h('span', null, h('b', null, 'Not a branch'), h('small', null, 'It is a shop of its own')));
+  let seq = 0;
+  const look = async (q) => {
+    const mine = ++seq;
+    let list = [];
+    if (q.trim().length > 1) { try { list = await rpc('find_chains', { q, lat: at().lat, lng: at().lng, address: at().address || '' }); } catch { /* they can still pick "Not a branch" */ } }
+    if (mine !== seq) return;
+    out.replaceChildren(...list.map((c) => h('button', { class: 'result', type: 'button', onclick: () => onPick(c) }, h('span', { 'aria-hidden': 'true' }, '🏬'),
+      h('span', null, h('b', null, c.name), h('small', null, `${count(c.branches, 'branch', 'branches')} in ${COUNTRY_NAME[c.country]}`)))),
+    ...(allowNew && q.trim().length > 1 && !list.some((c) => c.exact) ? [h('button', { class: 'result', type: 'button', onclick: () => onPick({ name: q.trim() }) }, h('span', { 'aria-hidden': 'true' }, '＋'),
+      h('span', null, h('b', null, `New chain: ${q.trim()}`), h('small', null, 'Not on the map yet')))] : []), alone());
+  };
+  const type = debounce(() => look(input.value), 350);
+  const input = h('input', { class: 'in', type: 'search', value: start, maxlength: 80, autocomplete: 'off', placeholder: 'Type the chain, e.g. KFC', 'aria-label': 'Find the chain', oninput: type });
+  look(start);
+  return h('div', { class: 'chain-find' }, input, out);
+}
+
+function flagBranch(p) {
+  state.view = 'form';
+  const fields = {};
+  let picked; // undefined until they choose
+  const now = p.chain ? `Branch of ${p.chain.name}` : 'Not a branch of any chain on the map';
+  const chosen = h('div', { class: 'cmp new', hidden: true });
+  const submit = h('button', { class: 'btn primary wide', type: 'submit', disabled: true }, 'Send flag');
+  const find = chainSearch({ at: () => p, allowNew: true, onPick: (c) => {
+    picked = c;
+    chosen.replaceChildren(h('small', null, 'Should be'), h('p', null, c ? `Branch of ${c.name}` : 'Not a branch'));
+    chosen.hidden = false;
+    submit.disabled = false;
+    chosen.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  } });
+  const form = h('form', { class: 'form', novalidate: true },
+    h('div', { class: 'cmp now' }, h('small', null, 'Now'), h('p', null, now)),
+    formField(fields, 'chain', 'Which chain is it really?', find), chosen,
+    h('p', { class: 'muted small' }, 'Once 5 people send or agree with the same answer, it changes. Its photos, Food Moments and thumbs go with it.'), submit);
+  form.addEventListener('submit', sendFlag(form, submit, fields, p, 'branch', () => (picked === null ? { chain: null } : picked.key ? { chain: picked.key } : { name: picked.name })));
+  show(head('Wrong branch or chain', p.name, { back: flagBack(p) }), h('div', { class: 'scroll' }, form));
+  snap('full');
 }
 
 function flagOther(p) {
@@ -2091,12 +2370,55 @@ function aimDone() {
   if (state.flagDraft) renderFlagLocation(); else renderForm();
 }
 
+/**
+ * "Branch of KFC": found from the name as it is typed and already picked; Change and Not a branch are one tap away.
+ * d.chainPick: undefined = from the name, null = not a branch, { key, name, branches } = the one they chose.
+ */
+function chainField(d) {
+  const el = h('div', { class: 'chain-pick', 'aria-live': 'polite' });
+  let list = [], finding = false, seq = 0;
+  const pick = (c) => { d.chainPick = c; finding = false; draw(); };
+  const link = (text, fn) => h('button', { class: 'mini', type: 'button', onclick: fn }, text);
+  const change = () => link('Change', () => { finding = true; draw(); el.querySelector('input')?.focus(); });
+  const row = (label, name, ...kids) => h('div', { class: 'pinrow chain-row' }, h('span', { class: 'pinicon', 'aria-hidden': 'true' }, '🏬'),
+    h('span', { class: 'mid' }, h('small', null, label), h('b', null, name)), h('span', { class: 'chain-acts' }, ...kids));
+  const inAll = (c) => `${c.branches} in ${COUNTRY_NAME[c.country]}`;
+  function draw() {
+    const exact = list.find((c) => c.exact), near = list.find((c) => c.near);
+    if (d.name.trim().length < 2) return el.replaceChildren();
+    if (finding) return el.replaceChildren(chainSearch({ at: () => d, start: d.name, onPick: pick }), h('button', { class: 'link small', type: 'button', onclick: () => { finding = false; draw(); } }, 'Cancel'));
+    if (d.chainPick === null) return el.replaceChildren(row('Not a branch', 'A shop of its own', change()));
+    const c = d.chainPick || exact;
+    if (c) return el.replaceChildren(row(`Branch ✓ · ${inAll(c)}`, c.name, change(), link('Not a branch', () => pick(null))));
+    if (near) return el.replaceChildren(row(`Is it a branch? · ${inAll(near)}`, near.name, link('Yes, a branch', () => pick(near)), change()));
+    el.replaceChildren(h('button', { class: 'link small', type: 'button', onclick: () => { finding = true; draw(); el.querySelector('input')?.focus(); } }, 'Part of a chain? Choose it'));
+  }
+  const look = async () => {
+    const mine = ++seq;
+    let got = [];
+    if (d.name.trim().length > 1) { try { got = await rpc('find_chains', { q: d.name, lat: d.lat, lng: d.lng, address: d.address || '' }); } catch { /* it still joins by its name */ } }
+    if (mine !== seq) return;
+    list = got;
+    if (!finding) draw();
+  };
+  const later = debounce(look, 400);
+  let was = brandKey(d.name);
+  const typed = () => {
+    // Another name: what they chose for the old one no longer holds.
+    if (brandKey(d.name) !== was) { was = brandKey(d.name); d.chainPick = undefined; finding = false; list = []; draw(); }
+    later();
+  };
+  draw();
+  look();
+  return { el, typed, look };
+}
+
 function renderForm() {
   state.view = 'form';
   const d = state.draft;
   const fields = {};
   const field = (...a) => formField(fields, ...a);
-  const input = (k, props) => h('input', { class: 'in', type: 'text', value: d[k], autocomplete: 'off', ...props, oninput: (e) => { d[k] = e.target.value; } });
+  const input = (k, { also, ...props } = {}) => h('input', { class: 'in', type: 'text', value: d[k], autocomplete: 'off', ...props, oninput: (e) => { d[k] = e.target.value; also?.(); } });
   const syncers = [];
   const sync = () => syncers.forEach((f) => f());
   const toggles = (items, on, pick) => items.map(([id, props, ...kids]) => {
@@ -2145,6 +2467,7 @@ function renderForm() {
     matches.replaceChildren();
     choice.replaceChildren();
     showPin();
+    chainRow.look();
     if (!quiet) toast(`Pin moved to ${a.name}.`);
   };
   const findTyped = async () => {
@@ -2168,8 +2491,10 @@ function renderForm() {
   const addressField = h('div', null, pinRow, editBtn, typing);
   showPin();
 
+  const chainRow = chainField(d);
   const form = h('form', { class: 'form', novalidate: true },
-    field('name', 'Name of the place', input('name', { maxlength: 80 })),
+    field('name', 'Name of the place', input('name', { maxlength: 80, also: chainRow.typed })),
+    field('chain', '', chainRow.el),
     h('div', { class: 'two' }, field('level', 'Level', stepper), field('unit', 'Unit', input('unit', { maxlength: 16, placeholder: '#02-14' }), '(optional)')),
     field('address', 'Address', addressField),
     field('halal', 'Why is it halal?', h('div', { class: 'cards' }, toggles([
@@ -2215,7 +2540,7 @@ function renderForm() {
       return;
     }
     try {
-      const place = await rpc('create_place', { place: d });
+      const place = await rpc('create_place', { place: { ...d, chainPick: undefined, chain: d.chainPick === undefined ? undefined : d.chainPick && d.chainPick.key } });
       if (place.slug) announce(`/food/${encodeURIComponent(place.slug)}`);
       // The pinner's own answer to "What kind of place is this?": their one submission for it.
       if (d.kinds?.length) await rpc('submit_place_kind', { place_id: place.id, kinds: d.kinds }).catch((e) => toast(e.message));
@@ -2261,7 +2586,11 @@ async function postsView() {
 }
 
 async function meView() {
-  if (!account.user) return openAuth({ done: meView });
+  if (!account.user) {
+    openAuth({ done: meView });
+    $('auth').append(h('button', { class: 'link share-app-link', type: 'button', onclick: () => { $('auth').close(); shareApp(); } }, '💚 Share HalalPinIt with friends'));
+    return;
+  }
   // Already on Me (a change was saved, or another tab was tapped): keep the page where it was.
   const old = state.view === 'me' && $('panel').dataset.view === 'me' && $('panel').querySelector('.scroll');
   const keep = old ? { top: old.scrollTop, tab: state.meShown, bodyH: old.querySelector('.me-body')?.offsetHeight || 0 } : null;
@@ -2306,7 +2635,8 @@ async function meView() {
 
   const body = h('div', { class: 'me-body', role: 'tabpanel' }, tab === 'account' ? accountTab(pr, line) : tab === 'badges' ? badgesTab(pr) : loading());
   if (keep) body.style.minHeight = `${keep.bodyH}px`;
-  show(head('Me', null, { action: !wide() && close() }), h('div', { class: 'scroll' }, card, tabs, body));
+  show(head('Me', null, { action: !wide() && close() }), h('div', { class: 'scroll' }, card,
+    h('button', { class: 'btn soft wide share-app', type: 'button', icon: I.share, onclick: shareApp }, 'Share HalalPinIt with friends'), tabs, body));
   if (!keep) snap('full');
   state.meShown = tab;
   const sc = $('panel').querySelector('.scroll');
@@ -2488,10 +2818,8 @@ function mapAppName() {
 /** "Which map app should Go there open?": the same apps as the Open in chooser, plus "Ask me each time". */
 function mapAppPicker(sub) {
   const dlg = $('profile');
-  const apple = /iPhone|iPad|Macintosh/.test(navigator.userAgent);
-  const android = /Android/.test(navigator.userAgent);
   const now = store.get('navApp') || '';
-  const apps = [...APPS.filter(([id]) => (id !== 'other' || android) && (id !== 'apple' || apple || !android)), ['', 'Ask me each time', '❓']];
+  const apps = [...navApps(), ['', 'Ask me each time', '❓']];
   dlg.replaceChildren(
     h('button', { class: 'icon-btn x', type: 'button', 'aria-label': 'Close', icon: I.x, onclick: () => dlg.close() }),
     h('h2', { id: 'profile-title' }, 'Which map app should Go there open?'),
@@ -2623,16 +2951,32 @@ function deleteRoute() {
 // ---------- search ----------
 function closeResults() { $('results').hidden = true; }
 
-/** Looks up an address or place name, nearest to `near` first. Returns [{ name, address, lat, lng }]. */
+/**
+ * Looks up an address or place name, best match first, then nearest to `near`. Returns [{ name, address, lat, lng }]
+ * with `best` (see bestAddress) when one really fits the words.
+ */
 async function findAddresses(q, near) {
-  // A long pasted address may find nothing as it is: then try tidier, shorter forms of it, one at a time.
+  // As typed it may find nothing, or the wrong place: then try tidier, shorter forms of it, one at a time, until one fits.
   const tries = addressTries(q);
+  const home = inSingapore(near) ? 'Singapore' : 'Malaysia';
+  // Best to worst: exact here, the right street here without the number, exact across the border, the closest.
+  const rank = (b) => (b.at.country === home ? (b.exact ? 4 : b.number ? 3 : 1) : b.exact ? 2 : 0);
+  // The same street is often in both countries: "12 Jalan Besar" in Singapore means the one in Singapore.
+  if (addressLike(q) && !/singapore|malaysia/i.test(q) && !postcodeIn(q)) tries.splice(1, 0, `${tries[0]}, ${home}`);
+  let kept = [];
+  let best = null;
   for (const [i, t] of tries.entries()) {
     let found;
-    try { found = await findAddress(t, near); } catch (e) { if (i === 0) throw e; return []; }
-    if (found.length || i === tries.length - 1) return found;
+    try { found = await findAddress(t, near); } catch (e) { if (i === 0) throw e; break; }
+    const b = bestAddress(q, found);
+    const better = b && (!best || rank(b) > rank(best) || (rank(b) === rank(best) && b.score > best.score));
+    if (better || !kept.length) { kept = found; if (better) best = b; }
+    if (best && rank(best) === 4) break;
+    if (kept.length && !addressLike(q) && !postcodeIn(q)) break; // a name, not an address: what it found is what there is
   }
-  return [];
+  const list = best ? [best.at, ...kept.filter((a) => a !== best.at)] : kept;
+  list.best = best;
+  return list;
 }
 
 // Photon finds addresses; when it is down, Nominatim (slower, one lookup a second) stands in for a few minutes.
@@ -2641,13 +2985,13 @@ let nominatimAt = 0;
 const NOT_AVAILABLE = 'Address search is not available right now.';
 
 async function findAddress(q, near) {
-  // A bare number is a postal code: keep exact matches only, and only in Singapore and Malaysia (the box), not look-alikes from other countries.
+  // Only Singapore and Malaysia (the box, then the country). A bare number is a postal code: keep exact matches only.
   const code = /^[0-9]+$/.test(q.trim()) ? q.trim() : null;
   let found = null;
   if (Date.now() > photonDownUntil) {
     // A slow or down address service must not hold up the halal spots, so give up after a few seconds.
     try {
-      const r = await fetch(`https://photon.komoot.io/api/?limit=6&lang=en&lat=${near.lat.toFixed(4)}&lon=${near.lng.toFixed(4)}${code ? '&bbox=99.5,0.8,119.5,7.5' : ''}&q=${encodeURIComponent(q)}`, { signal: AbortSignal.timeout(6000) });
+      const r = await fetch(`https://photon.komoot.io/api/?limit=10&lang=en&lat=${near.lat.toFixed(4)}&lon=${near.lng.toFixed(4)}&bbox=99.5,0.8,119.5,7.5&q=${encodeURIComponent(q)}`, { signal: AbortSignal.timeout(6000) });
       if (r.ok) found = ((await r.json()).features || []).map((f) => {
         const p = f.properties;
         return { name: p.name, number: p.housenumber, street: p.street, town: p.city || p.town || p.village, postcode: p.postcode, country: p.country,
@@ -2670,17 +3014,21 @@ async function findAddress(q, near) {
       });
     } catch { throw new Error(NOT_AVAILABLE); }
   }
-  return found.filter((p) => !code || p.name === code || p.postcode === code).map((p) => {
+  return found.filter((p) => /^(singapore|malaysia)$/i.test(p.country || '') && (!code || p.name === code || p.postcode === code)).map((p) => {
     const street = [p.number, p.street].filter(Boolean).join(' ');
     const parts = [...new Set([p.name, street, p.town, p.postcode, p.country].filter(Boolean))];
-    return { name: parts[0] || q, address: parts.join(', '), lat: p.lat, lng: p.lng };
-  }).filter((a, i, all) => all.findIndex((b) => b.address === a.address) === i); // same address twice is one choice
+    return { name: parts[0] || q, address: parts.join(', '), lat: p.lat, lng: p.lng, number: p.number, street: p.street, postcode: p.postcode, town: p.town, country: p.country };
+  }).filter((a, i, all) => all.findIndex((b) => b.address === a.address) === i).slice(0, 6); // same address twice is one choice
 }
 
 let searchSeq = 0;
-const search = debounce(async () => {
+let searchFor = ''; // the words being looked up now
+let enterFor = ''; // Enter was pressed for these words: open the first result once it is here
+const runSearch = async () => {
   const q = $('q').value.trim();
+  if (q && q === searchFor) return; // already looking these up
   const mine = ++searchSeq;
+  searchFor = q;
   if (q.length < 2) return closeResults();
   // A mall or MRT station name finds it: its halal spots share its postal code.
   const malls = state.aiming ? [] : [...new Map(spotCodes(q).map((x) => [`${x.name}|${x.town || ''}`, x])).values()].slice(0, 4);
@@ -2725,21 +3073,67 @@ const search = debounce(async () => {
   if (pcAt) kids.unshift(h('h3', null, 'Postcode'), result(h('span', { 'aria-hidden': 'true' }, '📍'), `Halal food within 2 km of ${pc.code}`,
     pcAt.address.replace(new RegExp(`\\b${pc.code}\\b,? ?`), '').replace(/^,\s*|,\s*$/g, '') || (pc.country === 'sg' ? 'Singapore' : 'Malaysia'),
     () => nearSpot({ lat: pcAt.lat, lng: pcAt.lng, label: pc.code }, { ask: true })));
-  if (found.length) kids.push(h('h3', null, 'Addresses'), ...found.map((a) => result(h('span', { icon: I.pin }), a.name, a.address, () => pickAddress(a))));
-  if (!kids.length) kids.push(h('p', null, addr.status === 'rejected' ? 'Address search is not available right now.' : 'Nothing found. Try a street name or postal code.'));
+  // A typed address goes straight to the map with its 2 km list. First in line when it is clearly an address, or when nothing else matches.
+  const best = found.best;
+  const like = addressLike(q);
+  const bare = pc && !like; // just a postcode, maybe with its town: the Postcode row above is the one
+  const first = like === 'full' || (like && best?.exact) || !kids.length;
+  if (best && !state.aiming && !bare) {
+    const go = result(h('span', { 'aria-hidden': 'true' }, '📍'), `Go to ${best.label}`, `Halal food within 2 km${best.at.town ? ` · ${best.at.town}` : ''}`, () => goAddress(best));
+    if (first) kids.unshift(go); else kids.push(h('h3', null, 'Address'), go);
+  }
+  const others = found.filter((a) => state.aiming || bare || a !== best?.at);
+  const weak = !state.aiming && !bare && !best;
+  if (weak && like) kids.unshift(h('p', null, addr.status === 'rejected' ? NOT_AVAILABLE : "We couldn't find that address. Check the spelling, or try the postal code."));
+  if (others.length) kids.push(h('h3', null, best && !state.aiming && !bare ? 'Other addresses' : 'Addresses'), ...others.map((a) => {
+    const row = result(h('span', { icon: I.pin }), a.name, a.address, () => pickAddress(a));
+    if (weak) row.classList.add('weak');
+    return row;
+  }));
+  if (!kids.length || (weak && like && !others.length)) {
+    if (!kids.length) kids.push(h('p', null, addr.status === 'rejected' ? NOT_AVAILABLE : state.aiming ? 'Nothing found. Try a street name or postal code.' : "We couldn't find that. Check the spelling, or try a street name or postal code."));
+    if (!state.aiming) {
+      const mid = result(h('span', { 'aria-hidden': 'true' }, '🗺️'), 'Use the middle of the map', 'Halal food within 2 km of it', () => { const c = map.getCenter(); nearSpot({ lat: c.lat, lng: c.lng, label: 'the map centre' }, { list: true }); });
+      mid.classList.add('weak');
+      kids.push(mid);
+    }
+  }
+  searchFor = '';
   $('results').replaceChildren(...kids);
   $('results').hidden = false;
-}, 350);
-function resetSearch() { searchSeq++; $('q').value = ''; $('q-clear').hidden = true; closeResults(); $('q').blur(); }
+  $('results').dataset.q = q;
+  if (enterFor === q) openFirst();
+};
+const search = debounce(runSearch, 350);
+/** Enter: the first result, as soon as there is one. Weak guesses are only shown, never opened by themselves. */
+function openFirst() {
+  enterFor = '';
+  $('results').querySelector('.result:not(.weak)')?.click();
+}
+function enterSearch() {
+  const q = $('q').value.trim();
+  if (q.length < 2) return;
+  if (!$('results').hidden && $('results').dataset.q === q && !searchFor) return openFirst();
+  enterFor = q;
+  $('results').replaceChildren(h('p', null, 'Searching…'));
+  $('results').hidden = false;
+  runSearch();
+}
+function resetSearch() { searchSeq++; searchFor = enterFor = ''; $('q').value = ''; $('q-clear').hidden = true; closeResults(); $('q').blur(); }
 /** A place picked in search: while pinning it moves the pin; otherwise it is "near me" around that place (circle, list, pop-up). */
 function pickAddress(a) {
   resetSearch();
   if (state.aiming) aimAt(a);
-  else nearSpot({ lat: a.lat, lng: a.lng, label: a.name || 'this place' }, { ask: true });
+  else nearSpot({ lat: a.lat, lng: a.lng, label: a.name || 'this place' }, a.address ? { list: true } : { ask: true });
+}
+/** A typed address: its pin, the 2 km circle and the list, and a word when it is only the closest thing found. */
+function goAddress(b) {
+  nearSpot({ lat: b.at.lat, lng: b.at.lng, label: b.label }, { list: true });
+  if (!b.exact) toast(b.number ? `Showing ${b.label}. We couldn't find the exact number.` : `Showing ${b.label}, the closest we found.`, 6000);
 }
 
 /** Halal spots within 2 km of a searched postcode: like Near me, but around that spot instead of the person. */
-function nearSpot(a, { ask = false } = {}) {
+function nearSpot(a, { ask = false, list = false } = {}) {
   resetSearch();
   state.spot = { lat: a.lat, lng: a.lng, label: a.label };
   state.mode = 'near';
@@ -2749,8 +3143,10 @@ function nearSpot(a, { ask = false } = {}) {
   state.found = L.circleMarker([a.lat, a.lng], { radius: 9, color: '#fff', weight: 3, fillColor: '#db2c49', fillOpacity: 1, interactive: false }).addTo(map);
   if (ring) ring.setLatLng(state.spot);
   else ring = L.circle(state.spot, { radius: RADIUS, color: '#0b7f52', weight: 2, dashArray: '6 8', fillColor: '#0b7f52', fillOpacity: 0.05, interactive: false }).addTo(map);
-  map.fitBounds(ring.getBounds(), { paddingTopLeft: [10, 120], paddingBottomRight: [10, 90] });
+  map.fitBounds(ring.getBounds(), { paddingTopLeft: [10, 120], paddingBottomRight: [10, 90], animate: !list });
+  if (list) { if (state.view === 'place') leaveHash(); focusOn(a.lat, a.lng, map.getZoom()); } // the pin shows above the list
   load().then(() => {
+    if (list) { state.sort = 'near'; renderList(); snap('half'); return; }
     if (wide() || state.view === 'list') renderList();
     if (ask && !state.aiming && !store.get('moodOff')) askMood();
   });
@@ -2910,41 +3306,99 @@ function applyStrict(now = false) {
 }
 function applyPrayerSetting() { document.body.classList.toggle('no-prayer', !!store.get('prayerOff')); }
 
+/**
+ * Slides the card like Google Maps: it follows the finger, then glides to 75%, 90% or closed. The handle and title
+ * always drag it. The content drags it too when it cannot scroll that way: down from its top, or up while at 75%.
+ */
 function dragSheet() {
   const sheet = $('sheet');
-  let start = null;
-  const heights = () => ({ closed: 0, half: innerHeight * 0.52, full: innerHeight - 150 });
-  sheet.addEventListener('pointerdown', (e) => {
-    if (wide() || (e.target.closest('button, a') && !e.target.closest('#grip')) || !e.target.closest('#grip, .head')) return;
-    start = { y: e.clientY, h: sheet.offsetHeight, moved: false };
-  });
-  addEventListener('pointermove', (e) => {
-    if (!start) return;
-    const dy = start.y - e.clientY;
-    if (Math.abs(dy) < 6 && !start.moved) return;
-    start.moved = true;
+  let d = null; // the drag: where it started, the stops, the last few positions
+  /** The heights the style sheet gives each stop, so the two can never disagree. */
+  const stopsNow = () => {
+    const { snap: was } = sheet.dataset, h = sheet.style.height;
+    const stops = { closed: 0 };
     sheet.classList.add('drag');
-    sheet.style.height = `${Math.max(40, Math.min(innerHeight - 140, start.h + dy))}px`;
-  });
-  const end = (e) => {
-    if (!start) return;
-    const s = start;
-    start = null;
+    sheet.style.height = '';
+    for (const k of ['half', 'full']) { sheet.dataset.snap = k; stops[k] = sheet.offsetHeight; }
+    sheet.dataset.snap = was;
+    sheet.style.height = h;
+    return stops;
+  };
+  const begin = (y) => {
+    const h = sheet.offsetHeight;
+    d = { ...d, on: true, y, h, stops: stopsNow(), path: [{ y, t: performance.now() }] };
+    sheet.style.height = `${h}px`;
+  };
+  const move = (y) => {
+    const h = d.h + d.y - y;
+    sheet.style.height = `${Math.max(40, Math.min(d.stops.full, h))}px`;
+    // Past the top stop, the rest of the swipe scrolls the content.
+    if (d.scroll && h > d.stops.full) d.scroll.scrollTop = h - d.stops.full;
+    const now = performance.now();
+    d.path = [...d.path.filter((x) => now - x.t < 120), { y, t: now }];
+  };
+  const finish = (cancelled) => {
+    const g = d;
+    d = null;
+    if (!g?.on) return;
     sheet.classList.remove('drag');
-    if (!s.moved) return;
-    const aimAt = sheet.offsetHeight + (s.y - e.clientY) * 0.25; // lean the way it was flung
-    const hs = heights();
-    const to = Object.keys(hs).reduce((a, b) => (Math.abs(hs[a] - aimAt) < Math.abs(hs[b] - aimAt) ? a : b));
-    if (to === 'closed') closeSheet(); else snap(to);
+    // The click that follows a drag is not a tap on whatever was under the finger.
     sheet.dataset.dragged = '1';
     setTimeout(() => delete sheet.dataset.dragged, 50);
+    const h = sheet.offsetHeight, now = performance.now();
+    const recent = g.path.filter((x) => now - x.t < 120);
+    const [first, last] = [recent[0], recent.at(-1)];
+    const speed = !cancelled && first && last.t > first.t ? (first.y - last.y) / (last.t - first.t) : 0; // px a millisecond, up is +
+    const names = ['closed', 'half', 'full'];
+    let to = names.reduce((x, y) => (Math.abs(g.stops[x] - h) <= Math.abs(g.stops[y] - h) ? x : y));
+    if (speed > 0.4) to = names.find((k) => g.stops[k] > h) || 'full';
+    if (speed < -0.4) to = names.findLast((k) => g.stops[k] < h) || 'closed';
+    // A form or settings being filled in stops at 75%: only ✕ closes it, so nothing typed is lost.
+    if (to === 'closed' && (cancelled || state.view === 'form' || $('panel').querySelector('form, textarea, input:not([type=file], [type=search])'))) to = 'half';
+    if (to === 'closed') closeSheet(); else snap(to);
   };
-  addEventListener('pointerup', end);
-  addEventListener('pointercancel', end);
-  $('grip').addEventListener('click', () => {
-    if (sheet.dataset.dragged) return;
-    snap(sheet.dataset.snap === 'full' ? 'half' : 'full');
+
+  // The handle and the title: finger or mouse.
+  sheet.addEventListener('pointerdown', (e) => {
+    if (e.button || !e.isPrimary || !e.target.closest('#grip, .head') || e.target.closest('input')) return;
+    d = { startY: e.clientY, id: e.pointerId };
   });
+  addEventListener('pointermove', (e) => {
+    if (!d || d.id !== e.pointerId) return;
+    if (!d.on) { if (Math.abs(e.clientY - d.startY) < 6) return; begin(d.startY); }
+    move(e.clientY);
+  });
+  addEventListener('pointerup', (e) => { if (d?.id === e.pointerId) finish(); });
+  sheet.addEventListener('dragstart', (e) => { if (d) e.preventDefault(); }); // a selection or picture under the mouse
+  addEventListener('pointercancel', (e) => { if (d?.id === e.pointerId) finish(true); });
+
+  // The content: touch only, and only when it takes over from scrolling.
+  let t = null;
+  sheet.addEventListener('touchstart', (e) => {
+    if (t && d?.on) finish(true); // a second finger
+    const scroll = e.target.closest('.scroll');
+    t = e.touches.length === 1 && scroll && !e.target.closest('input, textarea, select') ? { x: e.touches[0].clientX, y: e.touches[0].clientY, scroll } : null;
+  }, { passive: true });
+  sheet.addEventListener('touchmove', (e) => {
+    if (!t) return;
+    const { clientX: x, clientY: y } = e.touches[0];
+    if (!d?.on) {
+      const dx = x - t.x, dy = y - t.y;
+      if (Math.max(Math.abs(dx), Math.abs(dy)) < 4) return;
+      const ours = e.cancelable && Math.abs(dy) > Math.abs(dx) && (dy > 0 ? t.scroll.scrollTop <= 0 : sheet.dataset.snap === 'half');
+      if (!ours) { t = null; return; }
+      d = { scroll: t.scroll };
+      begin(t.y);
+    }
+    if (e.cancelable) e.preventDefault();
+    move(y);
+  }, { passive: false });
+  const lift = (cancelled) => () => { if (t && d?.on) finish(cancelled); t = null; };
+  sheet.addEventListener('touchend', lift(false));
+  sheet.addEventListener('touchcancel', lift(true));
+
+  sheet.addEventListener('click', (e) => { if (sheet.dataset.dragged) { e.preventDefault(); e.stopPropagation(); } }, true);
+  $('grip').addEventListener('click', () => snap(sheet.dataset.snap === 'full' ? 'half' : 'full'));
 }
 
 function route() {
@@ -2982,11 +3436,11 @@ async function boot() {
   $('placer-q').addEventListener('input', placerType);
   $('placer-q').addEventListener('focus', () => setTimeout(() => $('placer').scrollIntoView({ block: 'nearest' }), 300));
   $('placer-find').addEventListener('submit', (e) => { e.preventDefault(); placerSearch(true); });
-  $('q').addEventListener('input', () => { $('q-clear').hidden = !$('q').value; search(); });
+  $('q').addEventListener('input', () => { $('q-clear').hidden = !$('q').value; enterFor = ''; search(); });
   $('q').addEventListener('focus', () => { if ($('q').value.trim().length > 1) search(); });
   $('q').addEventListener('keydown', (e) => {
     if (e.key === 'Escape') resetSearch();
-    if (e.key === 'Enter') { e.preventDefault(); $('results').querySelector('.result')?.click(); }
+    if (e.key === 'Enter') { e.preventDefault(); enterSearch(); }
   });
   $('q-clear').onclick = () => { resetSearch(); $('q').focus(); };
   addEventListener('hashchange', route);

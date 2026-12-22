@@ -130,8 +130,12 @@ function crumbs(trail, origin) {
 const areaLink = (a) => a && [a.name, `/halal/${a.slug}`];
 const placeTrail = (p) => [areaLink(townOf(p)), areaLink(spotAreaOf(p))].filter(Boolean);
 
-export function placeHtml({ place: p, posts, info = {} }, origin) {
-  const moments = posts.filter((x) => x.kind === 'moment');
+export function placeHtml({ place: shared, posts, info: all = {} }, origin) {
+  // Search pages stay about this one branch: its own rating, top dish and Food Moments. What the chain shares is one line.
+  const p = { ...shared, worth: shared.worthHere || shared.worth };
+  const info = { ...all, nope: all.nopeHere ?? all.nope, topDish: 'topDishHere' in all ? all.topDishHere : all.topDish };
+  const chain = shared.chain;
+  const moments = posts.filter((x) => x.kind === 'moment' && !x.from);
   const blogs = posts.filter((x) => x.kind !== 'moment');
   const type = TYPES[p.type] || { label: 'Restaurant', icon: '🍽️' };
   const halal = badgeText(p, CONFIRM_AT).map((b) => b.text).join(', ');
@@ -154,7 +158,8 @@ ${badges(p)}
 ${inSingapore(p) ? `<p class="muis">Double-check it yourself on the <a href="${MUIS_URL}" rel="noopener">MUIS site</a>: search for this place on MUIS's own list of halal-certified places.</p>
 ` : ''}${rating ? `<p class="rating">★ ${rating.value} out of 5 · from ${rating.n} diners</p>
 ` : ''}<p class="worth">👍 ${p.worth.one} would come back · 👍👍 ${p.worth.two} say must try</p>
-${p.note ? `<p class="note">${esc(p.note)}</p>` : ''}
+${chain ? `<p class="worth">All ${chain.branches} ${esc(chain.name)} branches in ${chain.country === 'SG' ? 'Singapore' : 'Malaysia'}: 👍 ${shared.worth.one} · 👍👍 ${shared.worth.two}</p>
+` : ''}${p.note ? `<p class="note">${esc(p.note)}</p>` : ''}
 ${goThere(p)}
 </article>
 ${qa.html}

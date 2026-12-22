@@ -1,7 +1,7 @@
 // Tidying long pasted addresses so the address search can find them (public/shared.js).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { addressTries, postcodeIn, knownKinds, kindShown, kindsShown, kindText, foodTerms, deviceKind, LOC_HELP, pickScore, walkText, walkMins, walkingLink, agoText, trustLine, dishText, levelOf, badgesOf, foodMatch, FOODS, AVATARS } from '../public/shared.js';
+import { addressTries, addressLike, bestAddress, spellOut, postcodeIn, knownKinds, kindShown, kindsShown, kindText, foodTerms, deviceKind, LOC_HELP, pickScore, walkText, walkMins, walkingLink, agoText, trustLine, dishText, levelOf, badgesOf, foodMatch, FOODS, AVATARS, eatingText, shareHalal, shareLinks } from '../public/shared.js';
 
 test('a long Malaysian company address loses the company, unit, level and repeats', () => {
   const q = 'Al\u00ADMaidah Global SDN. BHD UNIT C\u00AD12\u00AD4, LEVEL 12, BLOCK C, MEGAN AVENUE II, NO. 12, JALAN YAP KWAN SENG, 50450 KUALA LUMPUR W.P. KUALA LUMPUR MALAYSIA, 50450, KUALA LUMPUR, Wilayah Persekutuan';
@@ -200,4 +200,60 @@ test('chain names: branches of one chain share a name, different shops do not', 
   assert.equal(brandKey('Restoran Al-Azhar Sdn Bhd'), 'al azhar');
   assert.notEqual(brandKey('Super Sushi'), brandKey('Sushi Express'));
   assert.equal(brandKey('Pte Ltd'), null);
+});
+
+test('branchLabel: the mall, else the town, else the name or the street', async () => {
+  const { branchLabel } = await import('../public/shared.js');
+  assert.equal(branchLabel({ name: 'KFC', address: '1 Jurong West Central 2, Singapore 648886', lat: 1.3397, lng: 103.7067 }), 'Jurong Point');
+  assert.equal(branchLabel({ name: 'KFC', address: '1 Some Road', lat: 1.4360, lng: 103.7866 }), 'Woodlands');
+  assert.equal(branchLabel({ name: 'KFC @ Kota Tinggi', address: 'Jalan Lombong, 81900', lat: 1.73, lng: 103.9 }), 'Kota Tinggi');
+  assert.equal(branchLabel({ name: 'KFC', address: 'Jalan Lombong, 81900 Kota Tinggi', lat: 1.73, lng: 103.9 }), 'Jalan Lombong');
+});
+
+test('sharing: the "I\'m eating here" message, halal line and chat links', () => {
+  const my = { name: 'Restoran ZZ', address: 'Jalan Trus, 80000 Johor Bahru, Johor', muslimOwned: true, muslimConfirmed: true };
+  assert.equal(eatingText(my), "🍽️ I'm eating at Restoran ZZ, Jalan Trus, 80000 Johor Bahru, Johor. Join me!");
+  assert.equal(eatingText({ name: 'Kopi' }), "🍽️ I'm eating at Kopi. Join me!");
+  assert.equal(shareHalal(my), '✅ Muslim-owned');
+  assert.equal(shareHalal({ ...my, certified: true, certBody: 'JAKIM', certifiedConfirmed: false }), '✅ Muslim-owned', 'an unconfirmed badge is left out');
+  assert.equal(shareHalal({ ...my, muslimConfirmed: false }), '', 'nothing confirmed, nothing claimed');
+  assert.equal(shareHalal({ ...my, flagged: true }), '', 'flagged: nothing claimed');
+  const to = shareLinks('A & B', 'https://halalpinit.com/food/a-b');
+  assert.equal(new URL(to.whatsapp).searchParams.get('text'), 'A & B\nhttps://halalpinit.com/food/a-b');
+  assert.equal(new URL(to.telegram).searchParams.get('url'), 'https://halalpinit.com/food/a-b');
+  assert.equal(new URL(to.telegram).searchParams.get('text'), 'A & B');
+});
+
+test('a short address loses its unit and gets its short forms spelled out', () => {
+  assert.equal(addressTries('31 woodlands ave 6 #05-12')[0], '31 woodlands Avenue 6');
+  assert.equal(addressTries('blk 123 amk ave 3')[0], '123 Ang Mo Kio Avenue 3');
+  assert.equal(addressTries('No 5 Jln Trus JB')[0], '5 Jalan Trus Johor Bahru');
+  assert.equal(addressTries('level 3, 5 Sims Ave')[0], '5 Sims Avenue');
+  assert.equal(addressTries('456 Tampines St 42').at(-1), 'Tampines Street 42', 'last, the street without the number');
+  assert.equal(spellOut("St Andrew's Rd"), "St Andrew's Road", 'St first is a saint');
+  for (const q of ['Lot 10', 'Level 33', 'coffee shop']) assert.deepEqual(addressTries(q), [q], q);
+});
+
+test('what reads like an address', () => {
+  for (const q of ['31 woodlands ave 6', 'Blk 456 Tampines St 42', 'Lorong 5 Toa Payoh blk 75', 'No 5 Jln Trus']) assert.equal(addressLike(q), 'full', q);
+  for (const q of ['Jalan Kayu', 'Yishun Ring Rd']) assert.equal(addressLike(q), 'street', q);
+  for (const q of ['nasi lemak', 'KFC', 'Tampines', '730123', 'Causeway Point']) assert.equal(addressLike(q), '', q);
+});
+
+test('the found address that fits best, and whether it is exact', () => {
+  const at = (name, number, street, postcode, town = 'Singapore') => ({ name, number, street, postcode, town, country: 'Singapore', address: [name, street, town, postcode].filter(Boolean).join(', ') });
+  const amk = [at('Ang Mo Kio', undefined, 'Ang Mo Kio Avenue 3', '560343'), at('123 Ang Mo Kio Avenue 3', 'Blk 123', 'Ang Mo Kio Avenue 3', '560123')];
+  const b = bestAddress('blk 123 amk ave 3', amk);
+  assert.equal(b.at, amk[1]);
+  assert.equal(b.exact, true);
+  assert.equal(b.label, 'Blk 123 Ang Mo Kio Avenue 3');
+  const near = bestAddress('999 amk ave 3', amk);
+  assert.deepEqual([near.exact, near.number, near.label], [false, true, 'Ang Mo Kio Avenue 3']);
+  assert.equal(bestAddress('blk 1 amk ave 9 singapore 560123', amk).at, amk[1], 'the postal code wins');
+  assert.equal(bestAddress('qwerty road', amk), null, 'nothing fits');
+  assert.equal(bestAddress('99 qwerty road', [at('99 Rowell Road', '99', 'Rowell Road', '207662')]), null, 'only "road" fits');
+  const besar = [at('12 Jalan Loyang Besar', '12', 'Jalan Loyang Besar', '509394'), at('Jalan Besar', undefined, 'Jalan Besar', '208787')];
+  const jb = bestAddress('12 jln besar', besar);
+  assert.deepEqual([jb.at, jb.number, jb.label], [besar[1], true, 'Jalan Besar'], 'Jalan Loyang Besar is another street');
+  assert.equal(bestAddress('tampinse street 42', [at('Tampines Street 42', undefined, undefined, '520447')]).exact, false, 'a typo is only the closest');
 });

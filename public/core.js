@@ -38,7 +38,14 @@ export function h(tag, props, ...kids) {
 
 export function toast(msg, ms = 3600) {
   const t = h('div', { class: 'toast' }, msg);
-  $('toasts').append(t);
+  const box = $('toasts');
+  box.append(t);
+  // Over an open pop-up too: shown again each time, so it is always on top.
+  if (box.showPopover && document.querySelector('dialog[open]')) {
+    box.popover = 'manual';
+    if (box.matches(':popover-open')) box.hidePopover();
+    box.showPopover();
+  }
   setTimeout(() => t.remove(), ms);
 }
 export const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };

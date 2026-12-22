@@ -44,6 +44,9 @@ svg { display: block; }
 /* top: search + filters */
 #top { position: absolute; z-index: 1000; inset: calc(10px + env(safe-area-inset-top, 0px)) 12px auto; pointer-events: none; }
 #top > * { pointer-events: auto; }
+#top:has(#results:not([hidden])) { z-index: 1200; } /* results on top of an open card: the map part stops being its own layer meanwhile */
+#stage:has(#results:not([hidden])) { isolation: auto; }
+#results:not([hidden]) ~ * { visibility: hidden; } /* the filter chips and prayer time wait underneath */
 #searchbar { display: flex; align-items: center; gap: 8px; height: 54px; padding: 0 7px 0 12px; border-radius: 27px; background: #fff; box-shadow: var(--shadow); }
 #searchbar:focus-within { box-shadow: var(--shadow), 0 0 0 3px var(--leaf); }
 #searchbar img { flex: none; }
@@ -125,10 +128,12 @@ svg { display: block; }
 #sheet.opening { transition: transform .28s cubic-bezier(.2, .8, .2, 1), clip-path .28s cubic-bezier(.2, .8, .2, 1), visibility 0s; }
 #panel.swap { animation: swap .16s ease-out; }
 @keyframes swap { from { opacity: 0; } }
-#sheet[data-snap=half] { height: 80dvh; }
-#sheet[data-snap=full] { height: calc(100dvh - var(--dock) - var(--safe-b) - 72px - env(safe-area-inset-top, 0px)); }
+/* Two stops, as parts of the whole screen with the tab bar: 75%, and 90% (or just under the search bar on a phone with a notch). */
+#sheet[data-snap=half] { height: calc(75dvh - var(--dock) - var(--safe-b)); }
+#sheet[data-snap=full] { height: calc(min(90dvh, 100dvh - 72px - env(safe-area-inset-top, 0px)) - var(--dock) - var(--safe-b)); }
 #sheet.drag { transition: none; }
 #grip { flex: none; height: 26px; width: 100%; display: grid; place-items: center; touch-action: none; border-radius: 26px 26px 0 0; }
+#grip, .head, #sheet.drag { -webkit-user-select: none; user-select: none; } /* dragging moves the card, it does not select words */
 #grip i { width: 42px; height: 5px; border-radius: 3px; background: #c8d6ce; }
 #panel { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .head { flex: none; display: flex; align-items: center; gap: 12px; padding: 4px 18px 14px; touch-action: none; }
@@ -283,6 +288,7 @@ dialog .x { position: absolute; top: 12px; right: 12px; }
 .h2 { font-size: 18px; font-weight: 900; margin-top: 10px; }
 
 #toasts { position: fixed; z-index: 3000; left: 12px; right: 12px; top: calc(76px + env(safe-area-inset-top, 0px)); display: grid; justify-items: center; gap: 8px; pointer-events: none; }
+#toasts[popover] { bottom: auto; width: auto; height: auto; margin: 0; padding: 0 0 12px; border: 0; background: none; overflow: visible; }
 .toast { padding: 12px 20px; border-radius: 24px; background: var(--ink); color: #fff; font-weight: 700; box-shadow: var(--shadow); animation: drop .25s; }
 @keyframes drop { from { opacity: 0; translate: 0 -12px; } }
 .yum { position: fixed; z-index: 4000; font-size: 30px; pointer-events: none; animation: yum 1.4s cubic-bezier(.15, .7, .4, 1) forwards; }
@@ -304,6 +310,7 @@ dialog .x { position: absolute; top: 12px; right: 12px; }
 .sheet-open .dock-btn.big { transform: translateY(16px) scale(.72); box-shadow: 0 3px 8px rgb(219 44 73 / .3); }
 #count { position: absolute; z-index: 1000; left: 50%; translate: -50% 0; bottom: calc(var(--dock) + var(--safe-b) + 14px); padding: 10px 18px; border-radius: 22px; background: #fff; box-shadow: var(--shadow); font-weight: 800; width: max-content; max-width: calc(100vw - 32px); text-align: center; }
 #count:empty { display: none; }
+.bubble-open #count, .bubble-open #loc-hint { visibility: hidden; }
 /* "📍 Location off": a quiet pill above the count; tapping it opens the location card. */
 #loc-hint { position: absolute; z-index: 1000; left: 50%; translate: -50% 0; bottom: calc(var(--dock) + var(--safe-b) + 66px); padding: 7px 14px; border-radius: 18px; background: var(--ink); color: #fff; font-size: 14px; font-weight: 700; width: max-content; max-width: calc(100vw - 32px); box-shadow: var(--shadow); }
 #loc-hint b { color: #9ee6c1; }
@@ -539,8 +546,13 @@ form.local { margin-top: 18px; padding-top: 16px; border-top: 1px dashed var(--l
 .pray-card small { color: #5b6b63; }
 .pray-card p { margin: 6px 0; }
 .pray-card .pray-note { font-size: 12px; color: #6b7a72; }
-.pray-go { display: flex; gap: 8px; margin-top: 8px; }
-.pray-go a { flex: 1; text-align: center; padding: 7px 8px; border-radius: 10px; background: #eaf5ef; color: #1f5f49; font-weight: 600; text-decoration: none; }
+.pray-card .pray-with { margin-top: 8px; font-size: 13px; }
+.pray-go { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 4px 0 8px; }
+.pray-go a { display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; padding: 4px 6px; border-radius: 12px; background: #eaf5ef; color: #1f5f49; font-size: 14px; font-weight: 700; line-height: 1.2; text-decoration: none; }
+.pray-go a:last-child:nth-child(odd) { grid-column: 1 / -1; }
+.leaflet-popup-content:has(.pray-card) { max-height: calc(100dvh - 344px); overflow-y: auto; } /* between the prayer time pill and the tab bar, on small phones too */
+.pray-go a.mine { background: #1f5f49; color: #fff; }
+.pray-back { display: block; min-height: 40px; margin-top: 4px; color: #1f5f49; font-size: 14px; font-weight: 700; }
 
 /* Filter: All + a Filter chip that opens a tick list */
 .chip .f-badge { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: var(--leaf); color: #fff; font-size: 12px; line-height: 20px; text-align: center; }
@@ -566,18 +578,20 @@ form.local { margin-top: 18px; padding-top: 16px; border-top: 1px dashed var(--l
 .chip.pray-now { display: inline-flex; height: 36px; margin-top: -4px; padding: 0 12px; font-weight: 600; font-size: 14px; }
 .chip.pray-now[hidden], #pray-card[hidden] { display: none; }
 .chip.pray-now b { font-weight: 800; }
-#pray-card { width: min(300px, calc(100vw - 24px)); margin-top: 8px; padding: 8px 14px 12px; border-radius: 18px; background: #fff; box-shadow: var(--shadow); }
-.pt-day { margin: 0 0 6px; font-weight: 700; }
-.pt-list { list-style: none; margin: 0; padding: 0; }
-.pt-list li { display: flex; justify-content: space-between; align-items: center; min-height: 40px; padding: 0 10px; margin: 0 -10px; border-bottom: 1px solid var(--mist); font-weight: 700; }
-.pt-list li.sunrise { font-weight: 500; color: var(--muted); }
-.pt-list li.past { color: #9aa7a0; }
-.pt-list li.next { background: #eaf5ef; color: #1f5f49; border-radius: 10px; border-color: transparent; }
+#pray-card { width: min(270px, calc(100vw - 24px)); margin-top: 8px; padding: 4px 12px 10px; border-radius: 18px; background: #fff; box-shadow: var(--shadow); }
+.pt-top { display: flex; align-items: center; justify-content: space-between; height: 40px; font-size: 14px; }
+.pt-top .icon-btn { margin-right: -8px; }
+.pt-list { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; list-style: none; margin: 0; padding: 0; }
+.pt-list li { display: grid; justify-items: center; padding: 4px 2px; border-radius: 10px; background: var(--mist); font-size: 12px; font-weight: 600; line-height: 1.3; }
+.pt-list b { font-size: 16px; font-weight: 800; }
+.pt-list li.past { color: var(--muted); background: none; }
+.pt-list li.next { background: #1f5f49; color: #fff; }
+.pt-go { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 40px; margin-top: 2px; font-size: 14px; font-weight: 700; text-align: left; }
 .pt-note { margin: 8px 0 0; font-size: 12px; color: var(--muted); }
-#pray-card .f-foot .btn { font-size: 14px; padding: 0 12px; white-space: normal; }
+#pray-card .pt-note { margin-top: 4px; }
+#pray-card .pt-go + .pt-note { margin-top: 0; }
 .aiming #pray-now, .aiming #pray-card { display: none; }
-.pt-area { margin-top: -2px; }
-.pt-zone { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 13px; font-weight: 700; color: var(--muted); }
+.pt-zone { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 13px; font-weight: 700; color: var(--muted); }
 .pt-zone select { flex: 1; min-width: 0; height: 36px; padding: 0 8px; border: 1px solid #d6e2dc; border-radius: 10px; background: #fff; color: var(--ink); font: inherit; font-weight: 600; }
 
 /* Food Moments: one dish, a few words, an optional photo. */
@@ -811,3 +825,28 @@ p.trust, p.dish { margin: 0; font-size: 14.5px; }
 .logo-big { display: block; width: min(240px, 70%); aspect-ratio: 1; object-fit: contain; margin: 12px auto; border-radius: 18px; background: #fff; box-shadow: 0 2px 10px rgb(20 50 38 / .15); }
 .logo-edit { display: flex; gap: 8px; justify-content: center; margin-top: 8px; }
 .logo-flags { display: grid; gap: 8px; margin-top: 8px; }
+
+/* Branches of one chain: the tag on a shared photo, the row in the pin form, the chain finder. */
+.ig-from { position: absolute; left: 4px; top: 4px; max-width: calc(100% - 8px); padding: 1px 6px; border-radius: 8px; background: rgb(0 0 0 / .6); color: #fff; font-size: 11px; font-weight: 700; line-height: 1.35; text-align: left; overflow-wrap: break-word; }
+.from-note { margin: 0; font-weight: 800; color: var(--leaf); }
+.chain-note { margin: 6px 0 0; }
+.chain-pick .pinrow { margin-bottom: 0; flex-wrap: wrap; }
+.chain-pick .pinicon { font-size: 22px; }
+.chain-pick .mid { min-width: 130px; }
+.chain-acts { display: flex; flex-wrap: wrap; gap: 6px; }
+.chain-pick .link.small { margin-top: 0; }
+.chain-pick:empty { display: none; }
+
+/* Sharing a place, "I'm eating here", and HalalPinIt itself */
+#share h2 { padding-right: 36px; font-size: 22px; overflow-wrap: break-word; }
+.share-apps b small { display: block; margin-top: 1px; font-size: 13px; font-weight: 600; color: var(--muted); }
+.share-pic { display: block; width: auto; height: min(46dvh, 430px); aspect-ratio: 9 / 16; margin: 14px auto; border-radius: 16px; background: var(--mist); box-shadow: 0 4px 16px rgb(20 50 38 / .25); }
+.share-add { display: flex; gap: 8px; margin-bottom: 8px; cursor: pointer; }
+.share-add:focus-within { outline: 3px solid var(--leaf); outline-offset: 2px; }
+.share-ways { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 8px 0; }
+.share-ways .btn { padding: 0 10px; font-size: 15px; text-decoration: none; }
+.share-ways .span { grid-column: 1 / -1; }
+.share-msg { margin: 12px 0; padding: 12px 14px; border-radius: 16px; background: var(--mist); overflow-wrap: anywhere; }
+#share .btn[hidden] { display: none; }
+.share-app { margin: 12px 0; }
+.share-app-link { display: block; margin: 14px auto 0; }
