@@ -58,7 +58,7 @@ function logoEl(p, cls = '', { small = false } = {}) {
   const size = signSize(main);
   const board = h('span', { class: 'sf-board' },
     small ? h('b', { class: 'sf-initials' }, sign.text)
-      : [h('span', { class: 'sf-icon', 'aria-hidden': 'true' }, iconOf(p)), h('b', { class: 'sf-name', style: { '--fs': size.toFixed(2) } }, main)]);
+      : [h('span', { class: 'sf-icon', 'aria-hidden': 'true' }, iconOf(p)), h('b', { class: 'sf-name', style: { '--fs': size.toFixed(2) } }, main.replace(/-/g, '\u2011'))]);
   if (own) board.append(h('img', { src: own, alt: '', loading: 'lazy', onerror: (e) => e.target.remove() }));
   return h('span', { class: `shopfront${small ? ' small' : ''} ${cls}`, style: { '--logo': sign.colour }, 'aria-hidden': 'true' },
     h('span', { class: 'sf-awning' }), board);
