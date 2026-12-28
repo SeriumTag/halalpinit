@@ -36,8 +36,9 @@ export function h(tag, props, ...kids) {
   return el;
 }
 
-export function toast(msg, ms = 3600) {
-  const t = h('div', { class: 'toast' }, msg);
+/** A short message at the top. action: { label, run } adds a button to it, such as Undo. */
+export function toast(msg, ms = 3600, action = null) {
+  const t = h('div', { class: 'toast' }, msg, action && h('button', { type: 'button', onclick: () => { t.remove(); action.run(); } }, action.label));
   const box = $('toasts');
   box.append(t);
   // Over an open pop-up too: shown again each time, so it is always on top.

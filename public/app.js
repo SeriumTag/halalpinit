@@ -1240,9 +1240,9 @@ function renderPlace(p, posts, flags = [], info = {}) {
       h('button', { class: 'act fav', type: 'button', 'aria-pressed': String(!!p.myFavourite),
         'aria-label': p.myFavourite ? 'Saved. Remove from favourites' : 'Save to favourites',
         onclick: () => act(p, async () => {
-          const fresh = await rpc('set_favourite', { place_id: p.id, favourite: !p.myFavourite });
-          if (state.group) state.group.ids = state.group.ids.filter((id) => id !== p.id); // taken off, or new and not in it yet
-          toast(fresh.myFavourite ? 'Saved to your favourites.' : 'Removed from your favourites.');
+          if (p.myFavourite) return removeFavourite(p);
+          const fresh = await rpc('set_favourite', { place_id: p.id, favourite: true });
+          toast('Saved to your favourites.');
           return fresh;
         }) }, h('span', { class: 'ico', 'aria-hidden': 'true' }, p.myFavourite ? '♥' : '♡'), h('span', { class: 'w', 'aria-hidden': 'true' }, p.myFavourite ? 'Saved' : 'Save')),
       h('button', { class: 'act share', type: 'button', 'aria-label': 'Share', onclick: () => share(p) },
@@ -2892,7 +2892,7 @@ async function meView() {
         f.live.length > 0 && groupCard(f),
         ...f.places.map((p) => h('div', { class: 'fav-row' }, h('div', { class: 'fav-item' }, item(p), f.group?.ids.includes(p.id) && h('small', { class: 'group-tag' }, `📁 ${f.group.name}`)),
           h('button', { class: 'mini', type: 'button', 'aria-label': `Remove ${p.name} from favourites`, onclick: async () => {
-            try { await rpc('set_favourite', { place_id: p.id, favourite: false }); toast('Removed from your favourites.'); meView(); load(); } catch (e) { toast(e.message); }
+            try { await removeFavourite(p); meView(); load(); } catch (e) { toast(e.message); }
           } }, 'Remove'))),
         f.live.length > 0 && h('button', { class: 'btn primary wide', type: 'button', icon: I.pin, style: { 'margin-top': '14px' }, onclick: () => { closeSheet(); showFavourites(true); } }, 'Show them on the map')
       ].filter(Boolean) : [h('div', { class: 'empty empty-card' }, h('div', { class: 'big', 'aria-hidden': 'true' }, '♡'),
@@ -3008,6 +3008,28 @@ function keepGroup(f) {
   paintFilters();
   if (gone) load();
   return f;
+}
+/** Takes a place off the favourites, with a few seconds to undo it: back in the favourites, and in the group if it was in it. */
+async function removeFavourite(p) {
+  const wasIn = (await myFavourites()).group?.ids.includes(p.id);
+  const fresh = await rpc('set_favourite', { place_id: p.id, favourite: false });
+  if (state.group) state.group.ids = state.group.ids.filter((id) => id !== p.id);
+  const undo = async () => {
+    try {
+      await rpc('set_favourite', { place_id: p.id, favourite: true });
+      const { group } = await myFavourites();
+      if (wasIn && group) keepGroup(await rpc('save_favourite_group', { name: group.name, places: [...group.ids, p.id] }));
+      toast('Back in your favourites.');
+    } catch (e) { toast(e.message); }
+    // Only what is open now is redrawn: they may have moved on.
+    if (state.view === 'me') meView();
+    else if (state.view === 'place' && state.current?.id === p.id) openPlace(p.id, { quiet: true });
+    load();
+  };
+  // A place that left the map cannot be saved again.
+  if (p.status === 'removed') toast('Removed from your favourites.');
+  else toast('Removed from your favourites.', 8000, { label: 'Undo', run: undo });
+  return fresh;
 }
 /** Me, Saved: the person's group, or an offer to make it. */
 function groupCard(f) {

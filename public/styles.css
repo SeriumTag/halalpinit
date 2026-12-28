@@ -334,6 +334,8 @@ dialog .x { position: absolute; top: 12px; right: 12px; }
 
 #toasts { position: fixed; z-index: 3000; left: 12px; right: 12px; top: calc(76px + env(safe-area-inset-top, 0px)); display: grid; justify-items: center; gap: 8px; pointer-events: none; }
 #toasts[popover] { bottom: auto; width: auto; height: auto; margin: 0; padding: 0 0 12px; border: 0; background: none; overflow: visible; }
+.toast:has(button) { display: flex; align-items: center; }
+.toast button { flex: none; min-height: 44px; margin: -12px -14px -12px 6px; padding: 0 14px; border-radius: 22px; color: #ffd166; font-weight: 900; text-decoration: underline; pointer-events: auto; }
 .toast { padding: 12px 20px; border-radius: 24px; background: var(--ink); color: #fff; font-weight: 700; box-shadow: var(--shadow); animation: drop .25s; }
 @keyframes drop { from { opacity: 0; translate: 0 -12px; } }
 .yum { position: fixed; z-index: 4000; font-size: 30px; pointer-events: none; animation: yum 1.4s cubic-bezier(.15, .7, .4, 1) forwards; }
