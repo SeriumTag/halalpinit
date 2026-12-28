@@ -287,11 +287,21 @@ test('a Muslim-friendly page warns about the alcohol and never says it is simply
   assert.doesNotMatch(html, /class="muis"|is a halal/);
   assert.deepEqual(jsonLd(html).servesCuisine, ['Restaurant']);
 });
+test('a Muslim-friendly page with no alcohol has the softer note and never mentions alcohol', () => {
+  const dry = { ...friendly, sellsAlcohol: false };
+  const html = placeHtml({ place: dry, posts: [] }, origin);
+  assert.match(html, /<p class="soft-note">Muslim-friendly food\. Not halal certified/);
+  assert.match(html, /<title>Pub Grub: Muslim-friendly (·|\|)/);
+  assert.match(html, /<h3>Is Pub Grub halal\?<\/h3><p>The food is Muslim-friendly/);
+  assert.doesNotMatch(html, /alcohol|waswas|🍷|is a halal/);
+  const area = { kind: 'mall', slug: 'x-mall', name: 'X Mall', icon: '🏬' };
+  assert.doesNotMatch(areaHtml({ area, places: [place, dry] }, origin), /alcohol|waswas/);
+});
 test('an area page lists Muslim-friendly places apart and does not count them as halal places', () => {
   const area = { kind: 'mall', slug: 'x-mall', name: 'X Mall', icon: '🏬' };
   const html = areaHtml({ area, places: [place, friendly] }, origin);
   assert.match(html, /1 halal place pinned by the community/);
-  assert.match(html, /<h2>Muslim-friendly \(alcohol sold\)<\/h2>/);
+  assert.match(html, /<h2>Muslim-friendly<\/h2>[\s\S]*alcohol is sold there[\s\S]*Pub Grub[\s\S]*\(alcohol sold\)/);
   assert.equal(jsonLd(html).numberOfItems, 1);
   assert.match(areaHtml({ area, places: [friendly] }, origin), /noindex/);
 });

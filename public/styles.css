@@ -140,7 +140,7 @@ svg { display: block; }
 #grip i { width: 42px; height: 5px; border-radius: 3px; background: #c8d6ce; }
 #panel { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .head { flex: none; display: flex; align-items: center; gap: 12px; padding: 4px 18px 14px; touch-action: none; }
-.head h1 { flex: 1; min-width: 0; font-size: 20px; line-height: 1.2; font-weight: 900; }
+.head h1 { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 20px; line-height: 1.2; font-weight: 900; }
 .head h1 small { display: block; font-size: 14px; font-weight: 600; color: var(--muted); }
 .scroll { position: relative; flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 18px calc(24px + var(--safe-b)); }
 
@@ -259,7 +259,11 @@ input.in:focus, textarea.in:focus { border-color: var(--leaf); }
 .card.f[aria-pressed=true] { border-color: var(--wine); background: var(--wine-soft); }
 /* The warning on every place that sells alcohol. */
 .waswas { margin: 0; padding: 10px 12px; border-radius: 12px; background: var(--wine-soft); color: var(--wine); font-weight: 800; line-height: 1.35; }
-.cards + .waswas { margin-top: 10px; }
+.soft-note { margin: 0; padding: 10px 12px; border-radius: 12px; background: var(--mist); font-weight: 700; line-height: 1.35; }
+.friendly-box { display: grid; gap: 10px; }
+.friendly-ticks { display: grid; gap: 14px; padding: 14px; border: 2px solid var(--line); border-radius: 16px; }
+.friendly-ticks .check { align-items: flex-start; }
+.friendly-ticks small { display: block; color: var(--muted); font-weight: 600; }
 .dir-wine { display: block; color: var(--wine); font-size: 12px; font-weight: 800; }
 .dir-card.has-photo .dir-wine { color: #ffd9df; }
 /* Take a photo / Upload a photo */
@@ -891,3 +895,22 @@ p.trust, p.dish { margin: 0; font-size: 14.5px; }
 #share .btn[hidden] { display: none; }
 .share-app { margin: 12px 0; }
 .share-app-link { display: block; margin: 14px auto 0; }
+
+/* The one group of favourites */
+.group-bar { display: flex; gap: 8px; margin: 0 0 10px; overflow-x: auto; }
+.group-bar .chip { display: block; flex: none; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.group-card { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px 14px; margin: 4px 0 10px; border: 1.5px solid var(--line); border-radius: 18px; }
+.group-ico { font-size: 24px; }
+.group-text { flex: 1 1 130px; min-width: 0; overflow-wrap: anywhere; }
+.group-text small { display: block; color: var(--muted); }
+.group-card .mini.show { background: var(--leaf); color: #fff; }
+.fav-item { flex: 1; min-width: 0; }
+.group-tag { display: block; margin: 6px 0 4px; font-weight: 700; color: var(--leaf); overflow-wrap: anywhere; }
+.group-picks { display: grid; gap: 12px; margin: 8px 0 14px; }
+.group-picks .check { align-items: flex-start; min-height: 40px; }
+.group-picks .check span { min-width: 0; overflow-wrap: anywhere; }
+.group-picks small { display: block; font-weight: 500; }
+.group-toggle { width: 100%; min-height: 44px; margin-top: 10px; padding: 8px 14px; border-radius: 16px; background: var(--mist); font-weight: 800; overflow-wrap: anywhere; }
+.group-toggle[aria-pressed=true] { background: var(--leaf-soft); color: var(--leaf); }
+.f-row[hidden] { display: none; }
+.f-name { min-width: 0; overflow-wrap: anywhere; }

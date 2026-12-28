@@ -1,6 +1,6 @@
 /* global L, maplibregl */
 import { cfg, $, I, h, toast, debounce, store, rpc, account, onAccount, startAccount, refreshAccount, logout, needLogin, openAuth } from './core.js';
-import { KIND_GROUPS, MOVING_KINDS, PLACE_KIND_MAX, kindOf, kindLabel, kindTotals, knownKinds, kindShown, kindsShown, kindText, typeFromKinds, TYPES, CERT_BODIES, levelName, navLinks, badgeText, spotOf, spotCodes, townsFor, MUIS_URL, inSingapore, addressTries, formatPost, PRAYER, prayerSpots, postcodeIn, foodTerms, deviceKind, LOC_HELP, pickScore, walkText, walkMins, walkingLink, pickPhotos, logoOf, nameParts, brandKey, COUNTRY_NAME, WASWAS, DAYS, hoursLines, openNow, trustLine, dishText, AVATARS, COLOURS, FOODS, levelOf, badgesOf, foodMatch, addressLike, bestAddress, SHARE_APP, eatingText, shareHalal, shareLinks } from './shared.js';
+import { sellsAlcohol, friendlyNote, KIND_GROUPS, MOVING_KINDS, PLACE_KIND_MAX, kindOf, kindLabel, kindTotals, knownKinds, kindShown, kindsShown, kindText, typeFromKinds, TYPES, CERT_BODIES, levelName, navLinks, badgeText, spotOf, spotCodes, townsFor, MUIS_URL, inSingapore, addressTries, formatPost, PRAYER, prayerSpots, postcodeIn, foodTerms, deviceKind, LOC_HELP, pickScore, walkText, walkMins, walkingLink, pickPhotos, logoOf, nameParts, brandKey, COUNTRY_NAME, DAYS, hoursLines, openNow, trustLine, dishText, AVATARS, COLOURS, FOODS, levelOf, badgesOf, foodMatch, addressLike, bestAddress, SHARE_APP, eatingText, shareHalal, shareLinks } from './shared.js';
 
 const RADIUS = 2000;
 const state = {
@@ -23,8 +23,8 @@ function celebrate() {
   }
 }
 // Colour by status: purple while something is flagged, green once confirmed (wine red if it sells alcohol), grey while new.
-const shade = (p) => (p.flagged ? 'flagged' : p.status !== 'confirmed' ? 'new' : p.muslimFriendly ? 'wine' : 'ok');
-/** "3 halal spots", or just "3 spots" when some of them sell alcohol. */
+const shade = (p) => (p.flagged ? 'flagged' : p.status !== 'confirmed' ? 'new' : sellsAlcohol(p) ? 'wine' : 'ok');
+/** "3 halal spots", or just "3 spots" when some of them are only Muslim-friendly. */
 const spotWord = (list) => (list.some((p) => p.muslimFriendly) ? 'spot' : 'halal spot');
 const iconOf = (p) => TYPES[p.type]?.icon || '🍽️';
 /** Unit numbers like #01-01 stay on one line: the hyphen does not break. */
@@ -80,6 +80,7 @@ const metres = (p) => (centre() ? L.latLng(p.lat, p.lng).distanceTo(centre()) : 
 const far = (m) => (m === null ? '' : m < 950 ? `${Math.max(10, Math.round(m / 10) * 10)} m` : `${(m / 1000).toFixed(m < 9500 ? 1 : 0)} km`);
 // Computers get the same layout as phones (a bottom card over the map), so the side-list layout is off.
 const wide = () => false;
+const shorten = (t, max) => (t.length > max ? `${t.slice(0, max - 1).trim()}…` : t);
 const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const loved = (p) => p.worth.two * 2 + p.worth.one;
 
@@ -523,9 +524,9 @@ async function load() {
     const kind = foodKind();
     if (!kind) {
       places = []; // both food ticks off: places to pray only
-    } else if (state.filter.fav) {
+    } else if (state.filter.fav || state.filter.group) {
       // Every favourite, not just the ones in view, so moving the map never hides one.
-      places = account.user ? (await rpc('my_favourites')).places.filter((p) => p.status !== 'removed'
+      places = account.user ? (await myFavourites()).places.filter((p) => p.status !== 'removed' && (!state.filter.group || state.group?.ids.includes(p.id))
         && ((state.filter.certified && p.certified) || (state.filter.muslim && p.muslimOwned) || (state.filter.friendly && p.muslimFriendly))) : [];
     } else if (state.mode === 'near' && centre()) {
       places = await rpc('places_near', { lat: centre().lat, lng: centre().lng, radius: RADIUS, kind });
@@ -587,6 +588,8 @@ function updateCount() {
   $('count').textContent = state.match && foodKind()
     ? (n ? `${state.match.icon} ${state.match.label}: ${n} ${n === 1 ? 'spot' : 'spots'} within 2 km` : `${state.match.icon} ${state.match.label}: none within 2 km yet`)
     : !foodKind() ? 'Food spots hidden: open Filter to show them'
+    : state.filter.group
+    ? `📁 ${shorten(state.group?.name || 'My group', 16)}: ${n} ${n === 1 ? 'place' : 'places'}`
     : state.filter.fav
     ? (n ? `${n} ${n === 1 ? 'favourite' : 'favourites'}` : 'No favourites yet: tap ♥ on a place')
     : state.mode === 'near' && centre()
@@ -940,7 +943,7 @@ function item(p, opts) {
       h('b', null, p.name, p.myFavourite && h('span', { class: 'fav-mark', 'aria-label': 'Favourite' }, ' ♥')),
       h('span', { class: 'sub' }, noBreak(bits)),
       h('span', { class: 'sub' }, gone ? (p.removedReason === 'closed' ? 'Shop closed' : p.removedReason === 'lapsed' ? 'No halal badge left' : p.removedReason === 'duplicate' ? 'Listed twice' : 'Removed')
-        : `${[p.certified && 'Halal certified', p.muslimOwned && 'Muslim-owned', p.muslimFriendly && '🍷 Muslim-friendly, alcohol sold'].filter(Boolean).join(', ')}${p.flagged ? ' · flag being checked' : p.status === 'confirmed' ? '' : ' · unconfirmed'}`)),
+        : `${[p.certified && 'Halal certified', p.muslimOwned && 'Muslim-owned', p.muslimFriendly && (sellsAlcohol(p) ? '🍷 Muslim-friendly, alcohol sold' : 'Muslim-friendly')].filter(Boolean).join(', ')}${p.flagged ? ' · flag being checked' : p.status === 'confirmed' ? '' : ' · unconfirmed'}`)),
     !gone && loved(p) > 0 && h('span', { class: 'love', 'aria-label': `${p.worth.one} would come back, ${p.worth.two} say must try` },
       p.worth.two ? `👍👍 ${p.worth.two}` : `👍 ${p.worth.one}`));
 }
@@ -976,13 +979,13 @@ function dirCard(p) {
   const d = centre() ? far(metres(p)) : '';
   const photo = coverThumb(p.cover, 320);
   const parts = nameParts(p.name);
-  return h('button', { class: `dir-card ${shade(p)}${photo ? ' has-photo' : ''}`, type: 'button', 'aria-label': `${p.name}${p.muslimFriendly ? ', alcohol sold here' : ''}${d ? `, ${d} away` : ''}`, disabled: p.status === 'removed', onclick: () => go(p.id) },
+  return h('button', { class: `dir-card ${shade(p)}${photo ? ' has-photo' : ''}`, type: 'button', 'aria-label': `${p.name}${sellsAlcohol(p) ? ', alcohol sold here' : ''}${d ? `, ${d} away` : ''}`, disabled: p.status === 'removed', onclick: () => go(p.id) },
     photo ? h('img', { class: 'dir-photo', src: photo, alt: '', loading: 'lazy', onerror: (e) => { e.target.closest('.dir-card').classList.remove('has-photo'); e.target.remove(); } }) : null,
     logoEl(p, photo ? 'dir-logo dir-badge' : 'dir-logo', { small: !!photo }),
     h('span', { class: 'dir-text' },
       photo && h('b', { class: 'dir-name' }, parts.main),
       (parts.where || parts.stall) && h('small', { class: 'dir-where' }, [parts.stall && `Stall ${parts.stall}`, parts.where].filter(Boolean).join(' ')),
-      p.muslimFriendly && h('small', { class: 'dir-wine' }, '🍷 Alcohol sold')),
+      sellsAlcohol(p) && h('small', { class: 'dir-wine' }, '🍷 Alcohol sold')),
     (d || p.myFavourite) && h('small', { class: 'dir-tag' }, p.myFavourite && h('i', { class: 'dir-fav', 'aria-label': 'Favourite' }, '♥'), d));
 }
 
@@ -999,9 +1002,10 @@ function renderList() {
   else if (state.sort === 'new') list.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
   const sortBtn = (id, label) => h('button', { type: 'button', 'aria-pressed': String(state.sort === id), onclick: () => { state.sort = id; renderList(); } }, label);
   const near = state.mode === 'near' && centre();
-  const favs = state.filter.fav;
+  const grouped = state.filter.group;
+  const favs = state.filter.fav || grouped;
   // Same as the ♥ Favourites chip on the map: on shows only your favourites, off goes back to everything.
-  const favBtn = h('button', { class: 'fav-seg', type: 'button', 'aria-pressed': String(favs), onclick: () => showFavourites(!favs) },
+  const favBtn = h('button', { class: 'fav-seg', type: 'button', 'aria-pressed': String(favs), onclick: () => (grouped ? setFilter('group', false) : showFavourites(!favs)) },
     h('span', { 'aria-hidden': 'true' }, '♥'), ' Favourites');
   const tab = store.get('listTab') === 'photos' ? 'photos' : 'dir';
   const tabBtn = (id, label) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(tab === id), onclick: () => { store.set('listTab', id); renderList(); } }, label);
@@ -1009,6 +1013,11 @@ function renderList() {
     h('div', { class: 'list-tabs', role: 'tablist', 'aria-label': 'Show as' }, tabBtn('dir', '🏬 Directory'), tabBtn('photos', '📸 Photos')),
     tab === 'dir' && h('div', { class: 'seg', role: 'group', 'aria-label': 'Sort and show' },
       list.length > 1 && [centre() && sortBtn('near', 'Nearest'), sortBtn('loved', 'Most loved'), sortBtn('new', 'Newest')], favBtn),
+    favs && h('div', { class: 'group-bar', role: 'group', 'aria-label': 'Which favourites' },
+      h('button', { class: 'chip', type: 'button', 'aria-pressed': String(!grouped), onclick: () => grouped && showFavourites(true) }, 'All favourites'),
+      state.group
+        ? h('button', { class: 'chip', type: 'button', 'aria-pressed': String(grouped), onclick: () => !grouped && setFilter('group', true) }, `📁 ${state.group.name}`)
+        : h('button', { class: 'chip', type: 'button', onclick: groupForm }, '📁 Make a group')),
     list.length
       ? tab === 'photos' ? photosTab([...list].sort((a, b) => (centre() ? metres(a) - metres(b) : 0)), !wasList) : h('div', { class: 'dir-grid' }, list.slice(0, 150).map(dirCard))
       : !foodKind()
@@ -1016,6 +1025,11 @@ function renderList() {
           h('b', null, 'Food spots are hidden'),
           h('p', null, 'Halal certified, Muslim-owned and Muslim-friendly are all off in Filter.'),
           h('button', { class: 'btn primary', type: 'button', onclick: () => { state.filter.certified = state.filter.muslim = true; paintFilters(); load(); } }, 'Show food spots'))
+      : grouped
+        ? h('div', { class: 'empty' }, h('div', { class: 'big', 'aria-hidden': 'true' }, '📁'),
+          h('b', null, 'Nothing to show in this group'),
+          h('p', null, 'Add some of your favourites to it, or check your other filters.'),
+          h('button', { class: 'btn primary', type: 'button', onclick: groupForm }, 'Edit group'))
       : favs
         ? h('div', { class: 'empty' }, h('div', { class: 'big', 'aria-hidden': 'true' }, '♡'),
           h('b', null, 'No favourites yet'),
@@ -1024,7 +1038,9 @@ function renderList() {
           h('b', null, near ? 'Nothing pinned within 2 km yet' : 'No spots here yet'),
           h('p', null, 'Know a good halal place nearby? Pin it for everyone.'),
           h('button', { class: 'btn primary', type: 'button', icon: I.pin, onclick: startPin }, 'Pin a spot')));
-  show(favs
+  show(grouped
+    ? head(state.group?.name || 'My group', count(list.length, 'place'), { action: !wide() && close() })
+    : favs
     ? head(list.length ? count(list.length, 'favourite') : 'Favourites', 'saved by you', { action: !wide() && close() })
     : head(list.length ? `${count(list.length, spotWord(list))}` : 'HalalPinIt', near ? `within 2 km of ${fromWhere()}` : 'in this area', { action: !wide() && close() }), scroll);
   scroll.scrollTop = was;
@@ -1137,7 +1153,7 @@ function renderPlace(p, posts, flags = [], info = {}) {
   const pending = [];
   if (p.certified && !p.certifiedConfirmed) pending.push(claimRow(p, 'certified', 'It is halal certified', p.certBody && p.certBody !== 'Other' ? `By ${p.certBody}` : null));
   if (p.muslimOwned && !p.muslimConfirmed) pending.push(claimRow(p, 'muslim_owned', 'It is Muslim-owned'));
-  if (p.muslimFriendly && !p.friendlyConfirmed) pending.push(claimRow(p, 'muslim_friendly', 'The meat is halal, but alcohol is sold here'));
+  if (p.muslimFriendly && !p.friendlyConfirmed) pending.push(sellsAlcohol(p) ? claimRow(p, 'muslim_friendly', 'The meat is halal, but alcohol is sold here') : claimRow(p, 'muslim_friendly', 'The food is Muslim-friendly', 'The meat is halal'));
 
   const flagBtn = (label, hint, fn) => h('button', { class: 'claim flag-opt', type: 'button', onclick: () => needLogin(fn) },
     h('span', { class: 'tick', 'aria-hidden': 'true' }, '⚑'), h('span', { class: 'mid' }, h('b', null, label), hint && h('small', null, hint)));
@@ -1175,7 +1191,7 @@ function renderPlace(p, posts, flags = [], info = {}) {
     !p.certified && claimRow(p, 'certified', 'It is now halal certified'),
     !p.muslimOwned && claimRow(p, 'muslim_owned', 'It is now Muslim-owned'),
     !p.muslimFriendly && claimRow(p, 'muslim_friendly', 'It sells alcohol (Muslim-friendly)', 'The meat is halal, but alcohol is sold here'),
-    p.muslimFriendly && claimRow(p, 'lost_muslim_friendly', 'It no longer sells alcohol', 'If it is certified or Muslim-owned, tick that too, or it leaves the map'),
+    p.muslimFriendly && (sellsAlcohol(p) ? claimRow(p, 'no_alcohol', 'It does not sell alcohol', 'The food is still Muslim-friendly') : claimRow(p, 'alcohol', 'It sells alcohol', 'The food is still Muslim-friendly')),
     h('p', { class: 'label' }, 'Not halal anymore'),
     p.certified && claimRow(p, 'lost_certified', 'It lost its halal certificate', 'No certificate any more'),
     p.muslimOwned && claimRow(p, 'lost_muslim_owned', 'It is no longer Muslim-owned'),
@@ -1205,10 +1221,10 @@ function renderPlace(p, posts, flags = [], info = {}) {
           : [logoEl(p, 'hero-logo', { small: true }), logoUpload(p, '📷 Add logo', (fresh) => { state.current = fresh; renderPlaceAgain(); load(); }, 'add-logo')]),
       h('div', { class: 'hero-text' },
         h('div', { class: 'halal-row' },
-          h('p', { class: `trust${p.muslimFriendly ? ' wine' : sureBadge && !p.flagged ? '' : ' unsure'}` }, trustLine(p, info)),
+          h('p', { class: `trust${sellsAlcohol(p) ? ' wine' : sureBadge && !p.flagged ? '' : ' unsure'}` }, trustLine(p, info)),
           !p.muslimFriendly && muisCheck(p)),
         dishText(info) && h('p', { class: 'dish' }, '🍽️ ', dishText(info)))),
-    p.muslimFriendly && h('p', { class: 'waswas' }, '🍷 ', WASWAS),
+    p.muslimFriendly && friendlyNoteEl(p),
     placeGrid(p, () => { if (!state.openPanels.has('blog')) blogBtnEl.click(); else $('blog-box')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }),
     h('div', { class: 'where' },
       h('p', { class: 'where-top' },
@@ -1225,6 +1241,7 @@ function renderPlace(p, posts, flags = [], info = {}) {
         'aria-label': p.myFavourite ? 'Saved. Remove from favourites' : 'Save to favourites',
         onclick: () => act(p, async () => {
           const fresh = await rpc('set_favourite', { place_id: p.id, favourite: !p.myFavourite });
+          if (state.group) state.group.ids = state.group.ids.filter((id) => id !== p.id); // taken off, or new and not in it yet
           toast(fresh.myFavourite ? 'Saved to your favourites.' : 'Removed from your favourites.');
           return fresh;
         }) }, h('span', { class: 'ico', 'aria-hidden': 'true' }, p.myFavourite ? '♥' : '♡'), h('span', { class: 'w', 'aria-hidden': 'true' }, p.myFavourite ? 'Saved' : 'Save')),
@@ -1232,6 +1249,7 @@ function renderPlace(p, posts, flags = [], info = {}) {
         h('span', { class: 'ico', icon: I.share, 'aria-hidden': 'true' }), h('span', { class: 'w', 'aria-hidden': 'true' }, 'Share')),
       blogBtnEl,
       flagBtnEl),
+    p.myFavourite && state.group && groupToggle(p),
     h('div', { class: 'worth-row' }, h('span', { class: 'label' }, 'Worth it?'),
       h('div', { class: 'worths' }, worthBtn(1, "I'd come back", p.worth.one), worthBtn(2, 'Must try', p.worth.two), worthBtn(-1, 'Not for me')),
       p.chain && h('p', { class: 'muted small chain-note' }, `Branch of ${p.chain.name}. The thumbs, photos and Food Moments here are for this location only.`)),
@@ -1452,7 +1470,7 @@ async function eatingPicture(p, own = null) {
   if (p.address) write(p.address, { size: 42, min: 28, weight: 600, lines: 2, colour: '#d5e6dd', gap: 22 });
   const halal = shareHalal(p);
   if (halal && p.muslimFriendly) {
-    write(halal, { size: 42, min: 34, weight: 800, lines: 3, colour: '#ffd9df', gap: 0 });
+    write(halal, { size: 42, min: 34, weight: 800, lines: 3, colour: sellsAlcohol(p) ? '#ffd9df' : '#fff', gap: 0 });
   } else if (halal) {
     write(halal, { size: 46, min: 30, weight: 800, lines: 1, colour: '#fff', gap: 0 });
     write(`on HalalPinIt, ${new Date().toLocaleDateString('en-SG', { day: 'numeric', month: 'short', year: 'numeric' })}`, { size: 32, min: 28, weight: 600, lines: 1, colour: '#a9c6b8', gap: 0 });
@@ -1963,17 +1981,39 @@ function logoViewer(p) {
   dlg.showModal();
 }
 
-/** Certified and Muslim-owned can go together. Muslim-friendly (alcohol is sold) stands alone, so it switches the others off, and they switch it off. */
+/** The note of a Muslim-friendly place: a wine-red warning where alcohol is sold, a soft one where it is not. */
+const friendlyNoteEl = (p) => h('p', { class: sellsAlcohol(p) ? 'waswas' : 'soft-note' }, friendlyNote(p));
+/** Certified and Muslim-owned can go together. Muslim-friendly stands alone, so it switches the others off, and they switch it off. */
 function pickHalal(d, k) {
   d[k] = !d[k];
+  if (k === 'muslimFriendly' || d[k]) d.friendlyFood = d.sellsAlcohol = false; // its two ticks start empty
   if (!d[k]) return;
   if (k === 'muslimFriendly') d.certified = d.muslimOwned = false; else d.muslimFriendly = false;
 }
 
+/** The two ticks under Muslim-friendly: the food (needed), and alcohol (only if true). */
+function friendlyTicks(d, changed) {
+  const note = h('div');
+  const tick = (k, label, small) => h('label', { class: 'check' },
+    h('input', { type: 'checkbox', checked: Boolean(d[k]), onchange: (e) => { d[k] = e.target.checked; changed(); } }), h('span', null, label, h('small', null, small)));
+  const ticks = h('div', { class: 'friendly-ticks' },
+    tick('friendlyFood', 'The food is Muslim-friendly', 'The meat is halal'),
+    tick('sellsAlcohol', 'The shop also sells alcohol 🍷', 'Tick only if it does'));
+  const sync = () => {
+    ticks.querySelectorAll('input').forEach((box, i) => { box.checked = Boolean(i ? d.sellsAlcohol : d.friendlyFood); });
+    note.hidden = !d.friendlyFood && !d.sellsAlcohol;
+    note.replaceChildren(friendlyNoteEl(d));
+  };
+  return { el: h('div', { class: 'friendly-box' }, ticks, note), sync };
+}
+const FRIENDLY_HINT = 'Not certified or Muslim-owned, but Muslims can eat here';
+const NEEDS_FOOD_TICK = { hint: 'friendlyFood', message: 'Tick that the food is Muslim-friendly. If it is not, please do not add it here.' };
+
 function ownerForm(p) {
   state.view = 'form';
   const fields = {};
-  const d = { certified: p.certified, certBody: p.certBody || '', muslimOwned: p.muslimOwned, muslimFriendly: p.muslimFriendly };
+  const d = { certified: p.certified, certBody: p.certBody || '', muslimOwned: p.muslimOwned, muslimFriendly: p.muslimFriendly,
+    friendlyFood: p.muslimFriendly, sellsAlcohol: sellsAlcohol(p) };
   const syncers = [];
   const sync = () => syncers.forEach((f) => f());
   const toggle = (k, cls, label, small) => {
@@ -1987,6 +2027,9 @@ function ownerForm(p) {
     return b;
   })));
   syncers.push(() => { cert.hidden = !d.certified; });
+  const ticks = friendlyTicks(d, () => sync());
+  const friendly = formField(fields, 'friendlyFood', '', ticks.el);
+  syncers.push(() => { friendly.hidden = !d.muslimFriendly; ticks.sync(); });
   const submit = h('button', { class: 'btn primary wide', type: 'submit' }, 'Save');
   // The shop's own logo: shown on the place card, in the Directory and in lists, in place of the name-logo.
   const logoBox = h('div', { class: 'logo-row' });
@@ -2004,14 +2047,15 @@ function ownerForm(p) {
     logoBox,
     h('p', { class: 'muted' }, 'What you set here shows straight away as "owner confirmed". If you turn them all off, the place leaves the map.'),
     h('div', { class: 'cards' }, toggle('certified', 'c', 'Halal certified', 'Has a valid certificate'), toggle('muslimOwned', 'm', 'Muslim-owned', 'Run by a Muslim'),
-      toggle('muslimFriendly', 'f', 'Muslim-friendly', 'The meat is halal, but alcohol is sold here')),
-    cert, submit);
+      toggle('muslimFriendly', 'f', 'Muslim-friendly', FRIENDLY_HINT)),
+    friendly, cert, submit);
   form.addEventListener('submit', async (e) => {
     e.preventDefault(); clearErrors(form);
+    if (d.muslimFriendly && !d.friendlyFood) return showError(fields, NEEDS_FOOD_TICK);
     if (!d.certified && !d.muslimOwned && !d.muslimFriendly && !confirm('This takes the place off the map. Continue?')) return;
     submit.disabled = true;
     try {
-      const fresh = await rpc('owner_set_status', { place_id: p.id, certified: d.certified, cert_body: d.certBody, muslim_owned: d.muslimOwned, muslim_friendly: d.muslimFriendly });
+      const fresh = await rpc('owner_set_status', { place_id: p.id, certified: d.certified, cert_body: d.certBody, muslim_owned: d.muslimOwned, muslim_friendly: d.muslimFriendly, sells_alcohol: d.sellsAlcohol });
       toast('Updated.');
       if (fresh.status === 'removed') closeSheet(); else openPlace(p.id);
       load();
@@ -2400,7 +2444,7 @@ function renderFlagLocation() {
 function startPin() {
   needLogin(() => {
     state.flagDraft = null;
-    state.draft = { name: '', level: 1, unit: '', address: '', certified: false, muslimOwned: false, muslimFriendly: false, certBody: '', note: '', dineIn: false, confident: false,
+    state.draft = { name: '', level: 1, unit: '', address: '', certified: false, muslimOwned: false, muslimFriendly: false, friendlyFood: false, sellsAlcohol: false, certBody: '', note: '', dineIn: false, confident: false,
       hoursBox: hoursModel(null), photo: null };
     aim();
   });
@@ -2659,11 +2703,12 @@ function renderForm() {
     !d.photo && photoButtons((photo) => { d.photo = photo; drawPhoto(); })].filter(Boolean));
   drawPhoto();
   // What they promise depends on why it is halal: nobody can say "without doubt" where alcohol is sold.
-  const warn = h('p', { class: 'waswas' }, '🍷 ', WASWAS);
+  const ticks = friendlyTicks(d, () => { d.confident = false; sync(); });
   const sure = check('confident', '');
   syncers.push(() => {
-    warn.hidden = !d.muslimFriendly;
-    sure.querySelector('span').textContent = d.muslimFriendly ? 'I checked: the meat is halal, and alcohol is sold here.' : 'A Muslim can eat here confidently, without doubt.';
+    fields.friendlyFood.hidden = !d.muslimFriendly;
+    ticks.sync();
+    sure.querySelector('span').textContent = d.muslimFriendly ? (d.sellsAlcohol ? 'I checked: the meat is halal, and alcohol is sold here.' : 'I checked: the meat is halal.') : 'A Muslim can eat here confidently, without doubt.';
     sure.querySelector('input').checked = d.confident;
   });
   const form = h('form', { class: 'form', novalidate: true },
@@ -2674,8 +2719,9 @@ function renderForm() {
     field('halal', 'Why is it halal?', h('div', null, h('div', { class: 'cards' }, toggles([
       ['certified', { class: 'card c' }, h('b', null, h('i', { style: { background: 'var(--leaf)' } }), 'Halal certified'), h('small', null, 'Has an official certificate')],
       ['muslimOwned', { class: 'card m' }, h('b', null, h('i', { style: { background: 'var(--mango)' } }), 'Muslim-owned'), h('small', null, 'Run by a Muslim')],
-      ['muslimFriendly', { class: 'card f' }, h('b', null, h('i', { style: { background: 'var(--wine)' } }), 'Muslim-friendly'), h('small', null, 'The meat is halal, but alcohol is sold here')]
-    ], (k) => d[k], (k) => { const was = d.muslimFriendly; pickHalal(d, k); if (was !== d.muslimFriendly) d.confident = false; })), warn)),
+      ['muslimFriendly', { class: 'card f' }, h('b', null, h('i', { style: { background: 'var(--wine)' } }), 'Muslim-friendly'), h('small', null, FRIENDLY_HINT)]
+    ], (k) => d[k], (k) => { const was = d.muslimFriendly; pickHalal(d, k); if (was !== d.muslimFriendly) d.confident = false; })))),
+    field('friendlyFood', '', ticks.el),
     cert,
     field('kinds', 'What kind of place is this?', kindPicker({ picked: d.kinds || [], onChange: (k) => { d.kinds = k; atHome(); } }), `(pick 1 to ${PLACE_KIND_MAX})`),
     field('hours', 'Opening hours', hoursEditor(d.hoursBox), '(optional)'),
@@ -2825,7 +2871,7 @@ async function meView() {
   place();
 
   // The counters fill in for every tab; the open tab also lists them.
-  const favs = rpc('my_favourites').then((f) => {
+  const favs = myFavourites().then((f) => {
     const live = f.places.filter((p) => p.status !== 'removed');
     favN.textContent = `${live.length}/${f.max}`;
     return { ...f, live };
@@ -2843,7 +2889,8 @@ async function meView() {
         h('div', { class: 'me-meter-row' },
           h('div', { class: 'meter', role: 'img', 'aria-label': `${f.live.length} of ${f.max} saved` }, h('i', { style: { width: `${Math.min(100, (f.live.length / f.max) * 100)}%` } })),
           h('small', null, `${f.live.length} of ${f.max} saved`)),
-        ...f.places.map((p) => h('div', { class: 'fav-row' }, item(p),
+        f.live.length > 0 && groupCard(f),
+        ...f.places.map((p) => h('div', { class: 'fav-row' }, h('div', { class: 'fav-item' }, item(p), f.group?.ids.includes(p.id) && h('small', { class: 'group-tag' }, `📁 ${f.group.name}`)),
           h('button', { class: 'mini', type: 'button', 'aria-label': `Remove ${p.name} from favourites`, onclick: async () => {
             try { await rpc('set_favourite', { place_id: p.id, favourite: false }); toast('Removed from your favourites.'); meView(); load(); } catch (e) { toast(e.message); }
           } }, 'Remove'))),
@@ -2950,6 +2997,88 @@ function editProfile() {
     } }, 'Save'));
   paint();
   dlg.showModal();
+}
+
+/** The person's favourites, also keeping their one group ({ name, ids }, or null) for Filter, the list and the place card. */
+async function myFavourites() { return keepGroup(await rpc('my_favourites')); }
+function keepGroup(f) {
+  state.group = f.group || null;
+  const gone = !state.group && state.filter.group;
+  if (gone) state.filter.group = false;
+  paintFilters();
+  if (gone) load();
+  return f;
+}
+/** Me, Saved: the person's group, or an offer to make it. */
+function groupCard(f) {
+  const g = f.group;
+  if (!g) {
+    return h('div', { class: 'group-card' }, h('span', { class: 'group-ico', 'aria-hidden': 'true' }, '📁'),
+      h('div', { class: 'group-text' }, h('b', null, 'Make a group'), h('small', null, 'Put some favourites together, like "Malaysia Trip", and show only those.')),
+      h('button', { class: 'mini', type: 'button', onclick: groupForm }, 'Make'));
+  }
+  return h('div', { class: 'group-card' }, h('span', { class: 'group-ico', 'aria-hidden': 'true' }, '📁'),
+    h('div', { class: 'group-text' }, h('b', null, g.name), h('small', null, count(g.ids.length, 'place'))),
+    h('button', { class: 'mini', type: 'button', 'aria-label': `Edit ${g.name}`, onclick: groupForm }, 'Edit'),
+    g.ids.length > 0 && h('button', { class: 'mini show', type: 'button', onclick: () => { closeSheet(); setFilter('group', true); } }, 'Show on map'));
+}
+/** After the group changed: redraw what is showing it. */
+function groupChanged(f) {
+  keepGroup(f);
+  if (state.view === 'me') meView();
+  if (state.filter.group || state.filter.fav) load();
+}
+/** Make or edit the one group: its name, and which favourites are in it. */
+async function groupForm() {
+  const dlg = $('profile');
+  let f;
+  try { f = await myFavourites(); } catch (e) { toast(e.message); return; }
+  const live = f.places.filter((p) => p.status !== 'removed');
+  if (!live.length) { toast('Save a favourite first: tap ♡ on a place.'); return; }
+  const g = f.group;
+  const name = h('input', { id: 'group-name', class: 'in', type: 'text', maxlength: 30, value: g?.name || '', placeholder: 'e.g. Malaysia Trip', autocomplete: 'off' });
+  const boxes = live.map((p) => h('input', { type: 'checkbox', value: p.id, checked: g?.ids.includes(p.id) || false }));
+  const err = h('p', { class: 'err', role: 'alert', hidden: true });
+  const run = async (e, fn, done) => {
+    e.target.disabled = true;
+    try { const fresh = await fn(); dlg.close(); toast(done); groupChanged(fresh); } catch (x) { err.textContent = x.message; err.hidden = false; }
+    e.target.disabled = false;
+  };
+  dlg.replaceChildren(
+    h('button', { class: 'icon-btn x', type: 'button', 'aria-label': 'Close', icon: I.x, onclick: () => dlg.close() }),
+    h('h2', { id: 'profile-title' }, g ? 'Edit group' : 'Make a group'),
+    h('label', { class: 'field' }, h('span', null, 'Group name'), name),
+    h('p', { class: 'pick-label' }, 'Which favourites go in it?'),
+    h('div', { class: 'group-picks' }, live.map((p, i) => h('label', { class: 'check' }, boxes[i],
+      h('span', null, p.name, h('small', { class: 'muted' }, p.address || ''))))),
+    h('p', { class: 'muted small' }, 'You can have 1 group. Only you can see it.'),
+    err,
+    h('button', { class: 'btn primary wide', type: 'button', onclick: (e) => run(e, () => {
+      const ids = boxes.filter((b) => b.checked).map((b) => Number(b.value));
+      if (!name.value.trim()) throw new Error('Give your group a name.');
+      if (!ids.length) throw new Error('Tick at least one place.');
+      return rpc('save_favourite_group', { name: name.value, places: ids });
+    }, 'Group saved.') }, 'Save group'),
+    g ? h('button', { class: 'link danger', type: 'button', onclick: (e) => {
+      if (confirm(`Remove the group "${g.name}"? The places stay in your favourites.`)) run(e, () => rpc('delete_favourite_group'), 'Group removed. Your favourites are still saved.');
+    } }, 'Remove group') : '');
+  dlg.showModal();
+}
+/** On a saved place: put it in the group, or take it out. */
+function groupToggle(p) {
+  const { name, ids } = state.group;
+  const on = ids.includes(p.id);
+  return h('button', { class: 'group-toggle', type: 'button', 'aria-pressed': String(on), onclick: async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    try {
+      const g = (await myFavourites()).group; // it may have changed on another phone
+      if (g) groupChanged(await rpc('save_favourite_group', { name: g.name, places: on ? g.ids.filter((id) => id !== p.id) : [...g.ids, p.id] }));
+      toast(on ? `Taken out of ${name}.` : `Added to ${name}.`);
+    } catch (x) { toast(x.message); }
+    btn.disabled = false;
+    if (state.group) btn.replaceWith(groupToggle(p)); else btn.remove();
+  } }, on ? `📁 In ${name} ✓` : `📁 Add to ${name}`);
 }
 
 /** Pick a home area: type an area, MRT or postcode and choose one result. */
@@ -3061,7 +3190,7 @@ function accountTab(pr, line) {
         line('🔄', 'When enough people say something changed, the map follows.'),
         line('🔒', 'When enough people say a shop closed, it is taken down.'),
         line('👍', 'Tap 👍 or 👍👍 to tell others it is worth the trip.'),
-        line('♥', 'Tap ♡ on a place to keep it in your favourites (up to 5).'))),
+        line('♥', 'Tap ♡ on a place to keep it in your favourites (up to 8), and put some in a group, like a trip.'))),
     h('section', { class: 'me-section' }, h('h2', null, 'Your account'),
       h('button', { class: 'btn soft wide', type: 'button', onclick: () => askTester({ change: true }) }, '🤖 Android app tester: tap to change'),
       h('a', { class: 'btn soft wide', href: '/privacy' }, 'Privacy'),
@@ -3334,7 +3463,7 @@ function nearSpot(a, { ask = false, list = false } = {}) {
 
 // ---------- filters, sheet, boot ----------
 // What the map shows. Food ticks add up: all on is every spot, one on is just that kind, none on hides food.
-const FILTER_DEFAULT = { certified: true, muslim: true, friendly: true, fav: false, mosque: true, musollah: true, where: '' };
+const FILTER_DEFAULT = { certified: true, muslim: true, friendly: true, fav: false, group: false, mosque: true, musollah: true, where: '' };
 const FUNNEL = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h18l-7 8.5V19l-4 2v-7.5z"/></svg>';
 state.filter = { ...FILTER_DEFAULT };
 function foodKind() {
@@ -3352,6 +3481,11 @@ function paintFilters() {
   if (where) where.value = state.filter.where || '';
   const mood = $('f-mood');
   if (mood) mood.checked = !store.get('moodOff');
+  const group = $('f-group');
+  if (group) {
+    group.hidden = !state.group;
+    group.querySelector('.f-name').textContent = state.group?.name || '';
+  }
   const match = $('f-match');
   if (match) { match.hidden = !state.match; match.textContent = state.match ? `${state.match.icon} ${state.match.label} ✕` : ''; }
   showPrayer();
@@ -3360,9 +3494,11 @@ function paintFilters() {
 function setFilter(k, on) {
   if (k === 'fav' && on && !(account.user && account.profile)) { paintFilters(); closeFilterMenu(); needLogin(() => setFilter('fav', true)); return; }
   state.filter[k] = on;
+  if (on && k === 'group') state.filter.fav = false; // the group is part of the favourites: one or the other
+  if (on && k === 'fav') state.filter.group = false;
   paintFilters();
   if (k === 'mosque' || k === 'musollah') return;
-  load().then(() => { if (k === 'fav' && on) fitFavourites(); });
+  load().then(() => { if ((k === 'fav' || k === 'group') && on) fitFavourites(); });
 }
 function resetFilters() { state.filter = { ...FILTER_DEFAULT }; state.match = null; paintFilters(); load(); }
 /** Stop showing just one food search's spots. */
@@ -3401,8 +3537,10 @@ function buildFilters() {
     h('p', { class: 'f-head' }, 'Food'),
     row('certified', dot('var(--leaf)'), 'Halal certified'),
     row('muslim', dot('var(--mango)'), 'Muslim-owned'),
-    row('friendly', dot('var(--wine)'), h('span', null, 'Muslim-friendly ', h('small', null, '(alcohol sold)'))),
+    row('friendly', dot('var(--wine)'), h('span', null, 'Muslim-friendly ', h('small', null, '(some sell alcohol)'))),
     row('fav', h('i', { class: 'heart' }, '♥'), 'Favourites'),
+    h('label', { id: 'f-group', class: 'f-row', hidden: true }, h('span', { class: 'f-icon', 'aria-hidden': 'true' }, '📁'), h('span', { class: 'f-name' }),
+      h('input', { type: 'checkbox', name: 'group', onchange: (e) => setFilter('group', e.target.checked) })),
     h('p', { class: 'f-head' }, 'Where'),
     h('label', { class: 'f-row f-where' }, h('span', { class: 'f-icon', 'aria-hidden': 'true' }, '📍'), h('span', { class: 'sr-only' }, 'Kind of place'),
       h('select', { id: 'f-where', onchange: (e) => setFilter('where', e.target.value) },
@@ -3429,7 +3567,7 @@ function buildFilters() {
 /** Show only the signed-in person's favourites (on), or everything again (off). Asks them to sign in first if needed. */
 function showFavourites(on) { setFilter('fav', on); }
 function fitFavourites() {
-  const ps = state.filter.fav ? state.places : [];
+  const ps = state.filter.fav || state.filter.group ? state.places : [];
   if (ps.length === 1) map.setView([ps[0].lat, ps[0].lng], 17);
   else if (ps.length > 1) map.fitBounds(L.latLngBounds(ps.map((p) => [p.lat, p.lng])), { paddingTopLeft: [50, 130], paddingBottomRight: [50, 160], maxZoom: 17 });
 }
@@ -3605,8 +3743,17 @@ async function boot() {
     showAccount();
     if (account.user && account.profile) askTester();
     // Signed out while showing favourites: there are none to show, so go back to everything.
-    if (!account.user && state.filter.fav) { state.filter.fav = false; paintFilters(); load(); }
-    if (state.view === 'place' && state.current) openPlace(state.current.id, { quiet: true }); });
+    if (!account.user) {
+      const was = state.filter.fav || state.filter.group;
+      state.group = null;
+      state.filter.fav = state.filter.group = false;
+      paintFilters();
+      if (was) load();
+    }
+    const again = () => { if (state.view === 'place' && state.current) openPlace(state.current.id, { quiet: true }); };
+    if (account.user && account.profile) myFavourites().catch(() => {}).then(again); // first the group's name, for Filter and the place card
+    else again();
+  });
   accountReady = startAccount().catch(() => {});
   rpc('get_settings').then((s) => { state.settings = s; }).catch(() => {});
 

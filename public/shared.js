@@ -132,8 +132,15 @@ export function navLinks(p) {
   };
 }
 
-/** Shown wherever a Muslim-friendly place is: the form, its card, its web page and shared pictures. */
+/** Shown wherever a Muslim-friendly place that sells alcohol is: the form, its card, its web page and shared pictures. */
 export const WASWAS = 'Halal meat, but alcohol is sold here. If you are waswas (in doubt), do not eat here.';
+
+/** The note where the food is Muslim-friendly and no alcohol is sold. */
+export const FRIENDLY_NOTE = 'Muslim-friendly food. Not halal certified and not Muslim-owned, so ask the shop if unsure.';
+/** Whether a Muslim-friendly place sells alcohol. Not known counts as yes, so the warning is never missed. */
+export const sellsAlcohol = (p) => Boolean(p.muslimFriendly) && p.sellsAlcohol !== false;
+/** The note for a Muslim-friendly place: the alcohol warning, or the softer one. '' for other places. */
+export const friendlyNote = (p) => (!p.muslimFriendly ? '' : sellsAlcohol(p) ? `🍷 ${WASWAS}` : FRIENDLY_NOTE);
 
 /** Short words for what is known about a place's halal status. */
 export function badgeText(p) {
@@ -143,7 +150,7 @@ export function badgeText(p) {
     out.push({ kind: 'certified', text: `Halal certified${by}`, sure: p.certifiedConfirmed, count: p.votes?.certified || 0 });
   }
   if (p.muslimOwned) out.push({ kind: 'muslim', text: 'Muslim-owned', sure: p.muslimConfirmed, count: p.votes?.muslim_owned || 0 });
-  if (p.muslimFriendly) out.push({ kind: 'friendly', text: 'Muslim-friendly (alcohol sold)', sure: p.friendlyConfirmed, count: p.votes?.muslim_friendly || 0 });
+  if (p.muslimFriendly) out.push({ kind: 'friendly', text: sellsAlcohol(p) ? 'Muslim-friendly (alcohol sold)' : 'Muslim-friendly', sure: p.friendlyConfirmed, count: p.votes?.muslim_friendly || 0 });
   return out.map((b) => ({ ...b, note: p.ownerConfirmed && b.sure ? 'Owner confirmed' : b.sure ? 'Confirmed' : 'Not confirmed yet' }));
 }
 
@@ -628,12 +635,12 @@ export function agoText(when, now = Date.now()) {
 export function trustLine(p, info = {}, now = Date.now()) {
   if (p.flagged) return '⚠️ Someone flagged this: being checked';
   const cert = p.certified ? `${p.certBody && p.certBody !== 'Other' ? p.certBody : 'Halal'} certified` : null;
-  const badge = [cert, p.muslimOwned && 'Muslim-owned', p.muslimFriendly && 'Muslim-friendly: halal meat, alcohol sold'].filter(Boolean).join(', ') || 'Halal';
+  const badge = [cert, p.muslimOwned && 'Muslim-owned', p.muslimFriendly && (sellsAlcohol(p) ? 'Muslim-friendly: halal meat, alcohol sold' : 'Muslim-friendly food, not certified')].filter(Boolean).join(', ') || 'Halal';
   const sure = badgeText(p).some((b) => b.sure);
   if (!sure) return `⚠️ ${badge} · not confirmed yet, be the first to check`;
   const by = p.ownerConfirmed ? 'owner confirmed' : info.confirmers ? `confirmed by ${info.confirmers}` : p.muis && p.certified ? 'on the MUIS list' : 'confirmed';
   const when = info.checkedAt ? agoText(info.checkedAt, now) : '';
-  return [`${p.muslimFriendly ? '🍷' : '✅'} ${badge}`, by, when && `last checked ${when}`].filter(Boolean).join(' · ');
+  return [`${sellsAlcohol(p) ? '🍷' : '✅'} ${badge}`, by, when && `last checked ${when}`].filter(Boolean).join(' · ');
 }
 
 /** "People order: Nasi lemak (4)", or "Tried here: Nasi lemak" for one Food Moment. */
@@ -844,8 +851,9 @@ export const SHARE_APP = 'Looking for halal food? HalalPinIt shows halal places 
 export const eatingText = (p) => `🍽️ I'm eating at ${[p.name, p.address].filter(Boolean).join(', ').replace(/\.$/, '')}. Join me!`;
 /** The halal line on a shared picture: only what is confirmed and not flagged, since a saved picture never updates. */
 export function shareHalal(p) {
-  if (p.muslimFriendly) return `🍷 ${WASWAS}`; // a warning is shown even before others confirm it
+  if (sellsAlcohol(p)) return friendlyNote(p); // a warning is shown even before others confirm it
   if (p.flagged || p.status === 'removed') return '';
+  if (p.muslimFriendly) return p.friendlyConfirmed ? FRIENDLY_NOTE : '';
   const sure = badgeText(p).filter((b) => b.sure).map((b) => b.text);
   return sure.length ? `✅ ${sure.join(' · ')}` : '';
 }

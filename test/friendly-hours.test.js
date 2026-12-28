@@ -1,4 +1,4 @@
-// Opening hours, and Muslim-friendly places (halal meat, but alcohol is sold there).
+// Opening hours, and Muslim-friendly places (halal meat, and some sell alcohol).
 import { test, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { createLocalSupabase } from '../scripts/local-supabase.mjs';
@@ -134,26 +134,60 @@ test('a certified place that sells alcohol: flagged while checked, switched by 5
   assert.deepEqual([d.certified, d.muslimFriendly, d.flagged], [true, false, true]);
   await vote(p, 'muslim_friendly', [U[5]]);
   d = await detail(p);
-  assert.deepEqual([d.certified, d.certBody, d.muslimFriendly, d.friendlyConfirmed, d.status, d.flagged], [false, '', true, true, 'confirmed', false]);
+  assert.deepEqual([d.certified, d.certBody, d.muslimFriendly, d.friendlyConfirmed, d.status, d.flagged, d.sellsAlcohol], [false, '', true, true, 'confirmed', false, true]);
   // No more alcohol, and certified: with 5 for each, it is a certified place again.
   await vote(p, 'certified', U.slice(1, 6));
   d = await detail(p);
   assert.deepEqual([d.certified, d.certifiedConfirmed, d.muslimFriendly, d.friendlyConfirmed, d.status], [true, true, false, false, 'confirmed']);
 });
 
-test('no longer sells alcohol, with no other halal reason: it leaves the map, and an admin can put it back', async () => {
-  const p = await friendly();
-  assert.ok((await bad('cast_vote', { place_id: (await pin()).id, claim: 'lost_muslim_friendly' }, U[1])).message);
+test('alcohol is its own tick: 5 people change it either way, and the place stays on the map', async () => {
+  assert.ok((await bad('cast_vote', { place_id: (await pin()).id, claim: 'no_alcohol' }, U[1])).message, 'only for Muslim-friendly places');
+  const p = await friendly({ friendlyFood: true, sellsAlcohol: false });
+  let d = await detail(p);
+  assert.deepEqual([d.muslimFriendly, d.sellsAlcohol, d.flagged], [true, false, false]);
+  assert.deepEqual(badgeText(d).map((b) => b.text), ['Muslim-friendly']);
+  assert.ok((await bad('cast_vote', { place_id: p.id, claim: 'no_alcohol' }, U[1])).message);
+
+  await vote(p, 'alcohol', U.slice(1, 5));
   await vote(p, 'muslim_friendly', U.slice(1, 5));
-  await vote(p, 'lost_muslim_friendly', U.slice(1, 5));
-  assert.equal((await detail(p)).flagged, true);
-  await vote(p, 'lost_muslim_friendly', [U[5]]);
-  assert.equal((await bad('place_detail', { place_id: p.id })).hint, 'gone');
-  const row = (await ok('admin_flagged_out', {}, admin)).find((x) => x.id === p.id);
-  assert.equal(row.canRestore, true);
-  await ok('admin_restore_place', { place_id: p.id }, admin);
-  const d = await detail(p);
-  assert.deepEqual([d.muslimFriendly, d.friendlyConfirmed, d.status, d.flagged], [true, true, 'confirmed', false]);
+  d = await detail(p);
+  assert.deepEqual([d.friendlyConfirmed, d.sellsAlcohol, d.flagged, d.votes.alcohol], [true, false, true, 4], 'confirming the food keeps the alcohol votes');
+  await vote(p, 'alcohol', [U[5]]);
+  d = await detail(p);
+  assert.deepEqual([d.sellsAlcohol, d.muslimFriendly, d.status, d.flagged], [true, true, 'confirmed', false]);
+  assert.match(shareHalal(d), /do not eat here/);
+
+  // The older app's name for it does the same, and the place is not taken off.
+  await vote(p, 'no_alcohol', U.slice(1, 4));
+  await vote(p, 'lost_muslim_friendly', U.slice(4, 6));
+  d = await detail(p);
+  assert.deepEqual([d.sellsAlcohol, d.muslimFriendly, d.status, d.flagged], [false, true, 'confirmed', false]);
+  assert.match(trustLine(d), /^✅ Muslim-friendly food, not certified/);
+  assert.equal(shareHalal(d), 'Muslim-friendly food. Not halal certified and not Muslim-owned, so ask the shop if unsure.');
+  assert.equal(pickScore(d, {}, 10), null, 'still not a top pick');
+});
+
+test('pinning: the food tick is needed, and an older app that does not ask means alcohol is sold', async () => {
+  const body = { name: 'Only Alcohol Bar', type: 'cafe', lat: 1.21, lng: 103.81, address: 'x road', level: 1, muslimFriendly: true, dineIn: true, confident: true };
+  assert.equal((await bad('create_place', { place: { ...body, friendlyFood: false, sellsAlcohol: true } }, U[0])).hint, 'friendlyFood');
+  assert.equal((await detail(await friendly())).sellsAlcohol, true);
+  assert.equal((await detail(await friendly({ friendlyFood: true, sellsAlcohol: true }))).sellsAlcohol, true);
+  assert.equal((await detail(await pin({ sellsAlcohol: true }))).sellsAlcohol, false, 'only said about Muslim-friendly places');
+});
+
+test('a Muslim-friendly place taken off by mistake comes back as it was', async () => {
+  for (const sells of [true, false]) {
+    const p = await friendly({ friendlyFood: true, sellsAlcohol: sells });
+    await vote(p, 'muslim_friendly', U.slice(1, 5));
+    await vote(p, 'not_halal', U.slice(1, 6));
+    assert.equal((await bad('place_detail', { place_id: p.id })).hint, 'gone');
+    if (sells) await sb.db.query("update places set removed_was = removed_was - 'sellsAlcohol', muslim_friendly = false, friendly_confirmed = false where id = $1", [p.id]); // taken off before this was asked
+    assert.equal((await ok('admin_flagged_out', {}, admin)).find((x) => x.id === p.id).canRestore, true);
+    await ok('admin_restore_place', { place_id: p.id }, admin);
+    const d = await detail(p);
+    assert.deepEqual([d.muslimFriendly, d.sellsAlcohol, d.flagged], [true, sells, false]);
+  }
 });
 
 test('owners can set Muslim-friendly; the old way of saving still works; the MUIS list turns it off', async () => {
@@ -162,6 +196,9 @@ test('owners can set Muslim-friendly; the old way of saving still works; the MUI
   assert.equal((await bad('owner_set_status', { place_id: p.id, certified: true, cert_body: 'MUIS', muslim_owned: false, muslim_friendly: true }, U[6])).hint, 'halal');
   let d = await ok('owner_set_status', { place_id: p.id, certified: false, cert_body: '', muslim_owned: false, muslim_friendly: true }, U[6]);
   assert.deepEqual([d.muslimFriendly, d.friendlyConfirmed, d.muslimOwned, d.status], [true, true, false, 'confirmed']);
+  assert.equal(d.sellsAlcohol, true, 'the older form means alcohol is sold');
+  d = await ok('owner_set_status', { place_id: p.id, certified: false, cert_body: '', muslim_owned: false, muslim_friendly: true, sells_alcohol: false }, U[6]);
+  assert.deepEqual([d.muslimFriendly, d.sellsAlcohol], [true, false]);
   d = await ok('owner_set_status', { place_id: p.id, certified: false, cert_body: '', muslim_owned: true }, U[6]);
   assert.deepEqual([d.muslimFriendly, d.muslimOwned], [false, true]);
   const f = await friendly({ name: 'Muis Friendly Grill', address: '5 Muis Road 600005' });
@@ -169,5 +206,5 @@ test('owners can set Muslim-friendly; the old way of saving still works; the MUI
   const r = await ok('admin_muis_import', { items: [{ cert: 'EEBN77', name: 'Muis Friendly Grill', address: '5 Muis Road 600005', unit: '', level: 1, type: 'restaurant', lat: f.lat, lng: f.lng }] }, admin);
   assert.equal(r.linked, 1);
   d = await detail(f);
-  assert.deepEqual([d.certified, d.certifiedConfirmed, d.muslimFriendly, d.friendlyConfirmed], [true, true, false, false]);
+  assert.deepEqual([d.certified, d.certifiedConfirmed, d.muslimFriendly, d.friendlyConfirmed, d.sellsAlcohol], [true, true, false, false, false]);
 });

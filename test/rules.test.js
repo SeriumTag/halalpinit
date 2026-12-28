@@ -401,30 +401,66 @@ test('MUIS sync: admins only; adds, links, keeps, and drops certificates', async
   assert.match(out.why, /no longer on the MUIS list/);
 });
 
-test('favourites: up to 5 live places each, private, and guests cannot', async () => {
+test('favourites: up to 8 live places each, private, and guests cannot', async () => {
   const fan = U[7];
   const spots = [];
-  for (let i = 0; i < 6; i++) spots.push(await pin({}, U[1]));
+  for (let i = 0; i < 9; i++) spots.push(await pin({}, U[1]));
   assert.equal((await bad('set_favourite', { place_id: spots[0].id, favourite: true })).code, '42501');
-  for (const s of spots.slice(0, 5)) assert.equal((await ok('set_favourite', { place_id: s.id, favourite: true }, fan)).myFavourite, true);
+  for (const s of spots.slice(0, 8)) assert.equal((await ok('set_favourite', { place_id: s.id, favourite: true }, fan)).myFavourite, true);
   assert.equal((await ok('set_favourite', { place_id: spots[0].id, favourite: true }, fan)).myFavourite, true, 'again is fine');
-  assert.equal((await bad('set_favourite', { place_id: spots[5].id, favourite: true }, fan)).hint, 'full');
+  assert.equal((await bad('set_favourite', { place_id: spots[8].id, favourite: true }, fan)).hint, 'full');
   assert.equal((await ok('place_detail', { place_id: spots[0].id }, fan)).myFavourite, true);
   assert.equal((await ok('place_detail', { place_id: spots[0].id }, U[2])).myFavourite, false, 'only your own');
   let mine = await ok('my_favourites', {}, fan);
-  assert.equal(mine.max, 5);
-  assert.deepEqual(mine.places.map((p) => p.id), spots.slice(0, 5).map((s) => s.id));
+  assert.equal(mine.max, 8);
+  assert.deepEqual(mine.places.map((p) => p.id), spots.slice(0, 8).map((s) => s.id));
 
   // Removing one frees a slot; a place that leaves the map stops counting.
   await ok('set_favourite', { place_id: spots[1].id, favourite: false }, fan);
-  await ok('set_favourite', { place_id: spots[5].id, favourite: true }, fan);
+  await ok('set_favourite', { place_id: spots[8].id, favourite: true }, fan);
   await ok('delete_place', { place_id: spots[2].id }, U[1]);
   const extra = await pin({}, U[1]);
   assert.equal((await ok('set_favourite', { place_id: extra.id, favourite: true }, fan)).myFavourite, true);
   mine = await ok('my_favourites', {}, fan);
-  assert.equal(mine.places.length, 6);
+  assert.equal(mine.places.length, 9);
   assert.equal(mine.places.at(-1).status, 'removed', 'gone places are listed last');
   assert.equal((await bad('set_favourite', { place_id: spots[2].id, favourite: true }, U[3])).hint, 'gone');
+});
+
+test('favourites: one named group each, made of your own favourites, private to you', async () => {
+  const who = await sb.createUser('grouper@example.test', 'test-password', 'Grouper');
+  const other = await sb.createUser('grouper2@example.test', 'test-password', 'Other');
+  const [a, b, c] = [await pin({ name: 'Group A' }), await pin({ name: 'Group B' }), await pin({ name: 'Group C' })];
+  for (const p of [a, b]) await ok('set_favourite', { place_id: p.id, favourite: true }, who);
+  assert.equal((await ok('my_favourites', {}, who)).group, null);
+  const group = async (u = who) => (await ok('my_favourites', {}, u)).group;
+
+  assert.equal((await bad('save_favourite_group', { name: 'Trip', places: [a.id] })).code, '42501');
+  assert.equal((await bad('save_favourite_group', { name: '  ', places: [a.id] }, who)).hint, 'name');
+  assert.equal((await bad('save_favourite_group', { name: 'Trip', places: [a.id, c.id] }, who)).hint, 'places', 'only favourites');
+  assert.equal(await group(), null, 'nothing half saved');
+
+  assert.deepEqual((await ok('save_favourite_group', { name: ' Malaysia Trip ', places: [a.id] }, who)).group, { name: 'Malaysia Trip', ids: [a.id] });
+  // Saving again changes the same group: there is never a second one.
+  await ok('save_favourite_group', { name: 'JB', places: [a.id, b.id] }, who);
+  assert.deepEqual(await group(), { name: 'JB', ids: [a.id, b.id] });
+  assert.equal((await sb.db.query('select count(*)::int as n from favourite_groups where user_id = $1', [who])).rows[0].n, 1);
+  assert.equal(await group(other), null, 'only your own');
+  await assert.rejects(sb.db.transaction(async (tx) => {
+    await tx.exec('set local role authenticated');
+    await tx.query('select * from favourite_groups');
+  }), /permission denied/);
+
+  // A favourite taken off leaves the group, and is not back in it when saved again; a merged place stays in it.
+  await ok('set_favourite', { place_id: b.id, favourite: false }, who);
+  await ok('set_favourite', { place_id: b.id, favourite: true }, who);
+  assert.deepEqual((await group()).ids, [a.id]);
+  await ok('admin_merge_place', { keep_id: c.id, drop_id: a.id }, admin);
+  assert.deepEqual((await group()).ids, [c.id]);
+
+  const after = await ok('delete_favourite_group', {}, who);
+  assert.equal(after.group, null);
+  assert.deepEqual(after.places.map((p) => p.id).sort(), [b.id, c.id].sort(), 'the favourites stay');
 });
 
 test('flags: others check the suggestion against what the map shows; 5 yes applies, 5 no drops', async () => {

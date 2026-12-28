@@ -60,3 +60,5 @@ footer { max-width: 720px; margin: 0 auto; padding: 20px 16px 40px; border-top: 
 .qa { margin-top: 8px; }
 .qa h3 { margin: 14px 0 2px; font-size: 16px; }
 .qa p { margin: 0; line-height: 1.5; }
+
+.soft-note { padding: 10px 12px; border-radius: 12px; background: #eef5f1; font-weight: 700; }
