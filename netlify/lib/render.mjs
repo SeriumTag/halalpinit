@@ -154,11 +154,11 @@ export function placeHtml({ place: p, posts, info = {} }, origin) {
     jsonLd: [restaurantLd(p, origin, { info, moments, rating, image: cover }), qa.ld, trail.ld],
     body: `${trail.html}
 <article>
-<p class="kicker">${type.icon} ${esc(type.label)}</p>
+<p class="kicker">${esc(kindText(p) || `${type.icon} ${type.label}`)}</p>
 <h1>${esc(p.name)}</h1>
 ${badges(p)}${p.muslimFriendly ? `
 <p class="waswas">🍷 ${esc(WASWAS)}</p>` : ''}
-<p class="where">${spotOf(p) ? `<b>${spotOf(p).icon} ${esc(spotOf(p).name)}</b><br>` : ''}${kindText(p) ? `<span class="kind">Kind of place: ${esc(kindText(p))}</span><br>` : ''}${floorOf(p) ? `<b>${esc(floorOf(p))}</b><br>` : ''}${esc(p.address)}</p>
+<p class="where">${spotOf(p) ? `<b>${spotOf(p).icon} ${esc(spotOf(p).name)}</b><br>` : ''}${floorOf(p) ? `<b>${esc(floorOf(p))}</b><br>` : ''}${esc(p.address)}</p>
 ${p.hours ? `<div class="hours"><b>Opening hours</b><dl>${hoursLines(p.hours).map(([d, t]) => `<dt>${esc(d)}</dt><dd>${esc(t)}</dd>`).join('')}</dl></div>
 ` : ''}${inSingapore(p) && !p.muslimFriendly ? `<p class="muis">Double-check it yourself on the <a href="${MUIS_URL}" rel="noopener">MUIS site</a>: search for this place on MUIS's own list of halal-certified places.</p>
 ` : ''}${rating ? `<p class="rating">★ ${rating.value} out of 5 · from ${rating.n} diners</p>

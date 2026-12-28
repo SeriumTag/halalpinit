@@ -1,6 +1,6 @@
 /* global L, maplibregl */
 import { cfg, $, I, h, toast, debounce, store, rpc, account, onAccount, startAccount, refreshAccount, logout, needLogin, openAuth } from './core.js';
-import { KIND_GROUPS, MOVING_KINDS, PLACE_KIND_MAX, kindOf, kindLabel, kindTotals, knownKinds, kindShown, kindsShown, kindText, TYPES, CERT_BODIES, levelName, navLinks, badgeText, spotOf, spotCodes, townsFor, MUIS_URL, inSingapore, addressTries, formatPost, PRAYER, prayerSpots, postcodeIn, foodTerms, deviceKind, LOC_HELP, pickScore, walkText, walkMins, walkingLink, pickPhotos, logoOf, nameParts, brandKey, COUNTRY_NAME, WASWAS, DAYS, hoursLines, openNow, trustLine, dishText, AVATARS, COLOURS, FOODS, levelOf, badgesOf, foodMatch, addressLike, bestAddress, SHARE_APP, eatingText, shareHalal, shareLinks } from './shared.js';
+import { KIND_GROUPS, MOVING_KINDS, PLACE_KIND_MAX, kindOf, kindLabel, kindTotals, knownKinds, kindShown, kindsShown, kindText, typeFromKinds, TYPES, CERT_BODIES, levelName, navLinks, badgeText, spotOf, spotCodes, townsFor, MUIS_URL, inSingapore, addressTries, formatPost, PRAYER, prayerSpots, postcodeIn, foodTerms, deviceKind, LOC_HELP, pickScore, walkText, walkMins, walkingLink, pickPhotos, logoOf, nameParts, brandKey, COUNTRY_NAME, WASWAS, DAYS, hoursLines, openNow, trustLine, dishText, AVATARS, COLOURS, FOODS, levelOf, badgesOf, foodMatch, addressLike, bestAddress, SHARE_APP, eatingText, shareHalal, shareLinks } from './shared.js';
 
 const RADIUS = 2000;
 const state = {
@@ -675,7 +675,7 @@ async function showPicks(where) {
   renderPicks();
   snap('half');
 }
-const MOOD_TITLE = { mall: 'in a shopping mall', hawker: 'at a hawker centre', '': '' };
+const MOOD_TITLE = { mall: 'in a shopping mall', hawker: 'at a hawker / food court', '': '' };
 function renderPicks() {
   const pk = state.picks;
   if (!pk) return renderList();
@@ -886,7 +886,7 @@ function kindPicker({ onSubmit, onChange, picked = [] } = {}) {
   };
   const groups = KIND_GROUPS.map(([name, keys], i) => {
     const chips = keys.map(chip);
-    return { late: i > 1, chips, el: h('div', { class: 'kind-group', role: 'group', 'aria-label': name }, h('p', { class: 'kind-name' }, name), h('div', { class: 'kinds' }, chips)) };
+    return { late: i > 0, chips, el: h('div', { class: 'kind-group', role: 'group', 'aria-label': name }, h('p', { class: 'kind-name' }, name), h('div', { class: 'kinds' }, chips)) };
   });
   const more = h('button', { class: 'link kind-more', type: 'button', onclick: () => { open = !open; paint(); } });
   // Closed, the later groups still show what is ticked in them.
@@ -896,7 +896,7 @@ function kindPicker({ onSubmit, onChange, picked = [] } = {}) {
       for (const c of g.chips) c.hidden = !open && c.getAttribute('aria-pressed') !== 'true';
       g.el.hidden = g.chips.every((c) => c.hidden);
     }
-    more.textContent = open ? 'Fewer kinds ▴' : 'More kinds: vans, homes, malls… ▾';
+    more.textContent = open ? 'Fewer kinds ▴' : 'More kinds: stalls, vans, homes, malls… ▾';
     more.setAttribute('aria-expanded', String(open));
   };
   const hints = () => {
@@ -1539,7 +1539,7 @@ function pickNav(p) {
   dlg.showModal();
 }
 /** After Near me: what do they feel like within 2 km? Shopping mall, hawker centre, anything, or a search. */
-const MOODS = [['mall', '🛍️', 'In a shopping mall'], ['hawker', '🍜', 'At a hawker centre'], ['', '🍽️', 'Anything']];
+const MOODS = [['mall', '🛍️', 'In a shopping mall'], ['hawker', '🍜', 'At a hawker / food court'], ['', '🍽️', 'Anything']];
 function askMood() {
   const dlg = $('mood');
   if (!dlg || dlg.open || state.aiming || state.mode !== 'near') return;
@@ -2400,7 +2400,7 @@ function renderFlagLocation() {
 function startPin() {
   needLogin(() => {
     state.flagDraft = null;
-    state.draft = { name: '', level: 1, unit: '', address: '', type: '', certified: false, muslimOwned: false, muslimFriendly: false, certBody: '', note: '', dineIn: false, confident: false,
+    state.draft = { name: '', level: 1, unit: '', address: '', certified: false, muslimOwned: false, muslimFriendly: false, certBody: '', note: '', dineIn: false, confident: false,
       hoursBox: hoursModel(null), photo: null };
     aim();
   });
@@ -2677,9 +2677,7 @@ function renderForm() {
       ['muslimFriendly', { class: 'card f' }, h('b', null, h('i', { style: { background: 'var(--wine)' } }), 'Muslim-friendly'), h('small', null, 'The meat is halal, but alcohol is sold here')]
     ], (k) => d[k], (k) => { const was = d.muslimFriendly; pickHalal(d, k); if (was !== d.muslimFriendly) d.confident = false; })), warn)),
     cert,
-    field('type', 'Kind of place', h('div', { class: 'types' },
-      toggles(Object.entries(TYPES).map(([id, t]) => [id, { class: 'type' }, h('span', { 'aria-hidden': 'true' }, t.icon), t.label]), (id) => d.type === id, (id) => { d.type = id; }))),
-    field('kinds', 'What kind of place is this?', kindPicker({ picked: d.kinds || [], onChange: (k) => { d.kinds = k; atHome(); } }), `(up to ${PLACE_KIND_MAX}, optional)`),
+    field('kinds', 'What kind of place is this?', kindPicker({ picked: d.kinds || [], onChange: (k) => { d.kinds = k; atHome(); } }), `(pick 1 to ${PLACE_KIND_MAX})`),
     field('hours', 'Opening hours', hoursEditor(d.hoursBox), '(optional)'),
     field('photo', 'Photo of the outside', photoBox, '(optional)'),
     field('note', 'Tip', note, '(optional)'),
@@ -2717,7 +2715,7 @@ function renderForm() {
       return;
     }
     try {
-      const place = await rpc('create_place', { place: { ...d, photo: undefined, hoursBox: undefined, hours: hoursOf(d.hoursBox), chainPick: undefined, chain: d.chainPick === undefined ? undefined : d.chainPick && d.chainPick.key } });
+      const place = await rpc('create_place', { place: { ...d, type: typeFromKinds(d.kinds), photo: undefined, hoursBox: undefined, hours: hoursOf(d.hoursBox), chainPick: undefined, chain: d.chainPick === undefined ? undefined : d.chainPick && d.chainPick.key } });
       if (place.slug) announce(`/food/${encodeURIComponent(place.slug)}`);
       // The pinner's own answer to "What kind of place is this?": their one submission for it.
       if (d.kinds?.length) await rpc('submit_place_kind', { place_id: place.id, kinds: d.kinds }).catch((e) => toast(e.message));
@@ -2732,6 +2730,7 @@ function renderForm() {
       submit.disabled = false;
       if (err.hint === 'dup') { toast(err.message); state.draft = null; go(Number(err.details)); return; }
       if (err.hint === 'login') return needLogin(renderForm);
+      if (err.hint === 'type') err = { hint: 'kinds', message: 'Pick at least one.' };
       showError(fields, err);
     }
   });

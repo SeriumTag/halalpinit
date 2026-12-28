@@ -30,17 +30,27 @@ test('what a place already tells us about its kind', () => {
   const mallCafe = { type: 'cafe', address: '1 Northpoint Drive, Singapore 768019' };
   assert.deepEqual(knownKinds(mallCafe), ['mall', 'cafe']);
   assert.deepEqual(knownKinds({ type: 'stall', address: '200 Victoria Street, Singapore 188476' }), ['mrt', 'hawker']);
-  assert.deepEqual(knownKinds({ type: 'seafood', address: '1 Road' }), []);
+  assert.deepEqual(knownKinds({ type: 'seafood', address: '1 Road' }), ['seafood']);
   assert.equal(kindShown(mallCafe), 'mall');
-  assert.equal(kindShown({ ...mallCafe, kindTop: 'food_court' }), 'food_court', 'the community wins');
-  assert.equal(kindShown({ type: 'grill' }), null);
+  assert.equal(kindShown({ ...mallCafe, kindTop: 'hawker' }), 'hawker', 'the community wins');
+  assert.equal(kindShown({ type: 'grill' }), 'grill');
+  assert.equal(kindShown({}), null);
+});
+
+test('the map icon of a new pin comes from the kinds picked', async () => {
+  const { typeFromKinds, TYPES } = await import('../public/shared.js');
+  const say = (...k) => typeFromKinds(k);
+  assert.deepEqual([say('mall', 'cafe'), say('bakery', 'cafe'), say('hawker'), say('kopitiam'), say('fastfood', 'mall')], ['cafe', 'bakery', 'stall', 'stall', 'fastfood']);
+  assert.deepEqual([say('food_truck', 'park'), say('home'), say('mall'), say()], ['stall', 'stall', 'restaurant', '']);
+  for (const [t] of Object.entries(TYPES)) assert.equal(typeFromKinds(knownKinds({ type: t })), t);
 });
 
 test('one line with the top 3 kinds', () => {
   const mallCafe = { type: 'cafe', address: '1 Northpoint Drive, Singapore 768019' };
-  assert.equal(kindText(mallCafe), '🛍️ Shopping Mall · ☕ Cafe');
-  assert.deepEqual(kindsShown({ ...mallCafe, kinds: { hawker: 1, food_court: 4, mall: 4, mrt: 2 } }), ['mall', 'food_court', 'mrt'], 'votes win, ties in list order');
-  assert.equal(kindText({ type: 'seafood' }), '');
+  assert.equal(kindText(mallCafe), '🛍️ Shopping Mall / Centre · ☕ Cafe');
+  assert.deepEqual(kindsShown({ ...mallCafe, kinds: { cafe: 1, hawker: 4, mall: 4, mrt: 2 } }), ['mall', 'hawker', 'mrt'], 'votes win, ties in list order');
+  assert.equal(kindText({ type: 'seafood' }), '🦐 Seafood');
+  assert.equal(kindText({}), '');
 });
 
 test('food words: a category or one of its words gives the whole category', () => {
@@ -50,6 +60,8 @@ test('food words: a category or one of its words gives the whole category', () =
   assert.equal(foodTerms('mee').cat.key, 'noodles');
   assert.equal(foodTerms('Indian').cat.label, 'Indian');
   assert.deepEqual(foodTerms('hawker').kinds, ['hawker']);
+  // Names that were joined into another one are still understood.
+  for (const [q, k] of [['food court', 'hawker'], ['condo', 'hdb'], ['r&r', 'petrol'], ['bus interchange', 'mrt'], ['shopping centre', 'mall'], ['van', 'food_truck'], ['warung', 'street'], ['bazaar', 'night_market']]) assert.deepEqual(foodTerms(q).kinds, [k], q);
   assert.deepEqual(foodTerms('xyz'), { cat: null, terms: ['xyz'], kinds: [] });
 });
 

@@ -1,6 +1,7 @@
 // Runs the real Supabase migrations in PGlite and checks every rule through the same RPC calls the app makes.
 import { test, before } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { PLACE_KINDS, KIND_GROUPS, MOVING_KINDS, foodTerms } from '../public/shared.js';
 import { placeHtml } from '../netlify/lib/render.mjs';
 import { createLocalSupabase } from '../scripts/local-supabase.mjs';
@@ -724,21 +725,21 @@ test('"What kind of place is this?": 1 to 3 picks, once per person per place, th
   assert.equal((await sb.db.query('select count(*)::int as n from place_kinds where place_id = $1', [p.id])).rows[0].n, 0);
 
   // Up to 3, then final.
-  const a = await ok('submit_place_kind', { place_id: p.id, kinds: ['food_court', 'mall', 'mrt'] }, U[1]);
-  assert.deepEqual(a.myKinds, ['food_court', 'mall', 'mrt']);
-  assert.deepEqual(a.kinds, { food_court: 1, mall: 1, mrt: 1 });
+  const a = await ok('submit_place_kind', { place_id: p.id, kinds: ['hawker', 'mall', 'mrt'] }, U[1]);
+  assert.deepEqual(a.myKinds, ['hawker', 'mall', 'mrt']);
+  assert.deepEqual(a.kinds, { hawker: 1, mall: 1, mrt: 1 });
   assert.equal(a.kindTop, 'mall', 'a tie goes to the kind earlier in the list');
-  assert.equal((await bad('submit_place_kind', { place_id: p.id, kinds: ['hawker'] }, U[1])).hint, 'answered');
-  assert.deepEqual((await ok('place_detail', { place_id: p.id }, U[1])).myKinds, ['food_court', 'mall', 'mrt']);
+  assert.equal((await bad('submit_place_kind', { place_id: p.id, kinds: ['cafe'] }, U[1])).hint, 'answered');
+  assert.deepEqual((await ok('place_detail', { place_id: p.id }, U[1])).myKinds, ['hawker', 'mall', 'mrt']);
 
   // The most picked wins as soon as it leads; others see the counts, not who said what.
-  await ok('submit_place_kind', { place_id: p.id, kinds: ['food_court'] }, U[2]);
+  await ok('submit_place_kind', { place_id: p.id, kinds: ['hawker'] }, U[2]);
   const seen = await ok('place_detail', { place_id: p.id }, U[3]);
-  assert.equal(seen.kindTop, 'food_court');
-  assert.deepEqual(seen.kinds, { food_court: 2, mall: 1, mrt: 1 });
+  assert.equal(seen.kindTop, 'hawker');
+  assert.deepEqual(seen.kinds, { hawker: 2, mall: 1, mrt: 1 });
   assert.equal(seen.myKinds, null);
-  assert.equal((await ok('place_detail', { place_id: p.id })).kindTop, 'food_court', 'guests see it too');
-  assert.ok((await ok('places_near', { lat: p.lat, lng: p.lng, radius: 200 })).some((x) => x.id === p.id && x.kindTop === 'food_court'));
+  assert.equal((await ok('place_detail', { place_id: p.id })).kindTop, 'hawker', 'guests see it too');
+  assert.ok((await ok('places_near', { lat: p.lat, lng: p.lng, radius: 200 })).some((x) => x.id === p.id && x.kindTop === 'hawker'));
 
   // The table cannot be read or written directly.
   await assert.rejects(sb.db.transaction(async (tx) => {
@@ -750,7 +751,8 @@ test('"What kind of place is this?": 1 to 3 picks, once per person per place, th
 test('place kinds: the app and the database have the same list, every one can be picked, and each is in one group', async () => {
   const keys = PLACE_KINDS.map(([k]) => k);
   assert.deepEqual((await sb.db.query('select _kind_list() as l')).rows[0].l, keys);
-  assert.equal(keys.length, 43);
+  assert.equal(keys.length, 33);
+  assert.equal(new Set(PLACE_KINDS.map((x) => x[1])).size, 33);
   assert.deepEqual(KIND_GROUPS.flatMap(([, ks]) => ks).sort(), keys.slice().sort());
   for (const k of MOVING_KINDS) assert.ok(keys.includes(k), k);
   for (const k of keys) {
@@ -762,6 +764,22 @@ test('place kinds: the app and the database have the same list, every one can be
   assert.ok(foodTerms('pasar malam').kinds.includes('night_market'));
 });
 
+test('joined kinds: old names still count, two that are now the same count once, and earlier answers move over', async () => {
+  const p = await pin({ name: 'Old App Stall' });
+  assert.deepEqual((await ok('submit_place_kind', { place_id: p.id, kinds: ['bus', 'van', 'car'] }, U[1])).myKinds, ['mrt', 'food_truck']);
+  const at = { lat: p.lat, lng: p.lng, radius: 500 };
+  assert.ok((await ok('search_food', { q: 'zzz', kinds: ['popup_vehicle'], ...at })).some((x) => x.id === p.id));
+  // The migration's own steps, over answers given before it.
+  const sql = readFileSync(new URL('../supabase/migrations/20270102000001_tidy_kinds.sql', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  const from = sql.indexOf('alter table public.place_kinds drop');
+  const steps = sql.slice(from, sql.indexOf('/**', from)).split('update public.place_kinds');
+  await sb.db.exec(steps[0]);
+  await sb.db.query("insert into place_kinds (place_id, user_id, kinds) values ($1, $2, array['food_court', 'hawker', 'mall']), ($1, $3, array['rest_stop'])", [p.id, U[2], U[3]]);
+  await sb.db.exec('update public.place_kinds' + steps[1]);
+  assert.deepEqual((await ok('place_detail', { place_id: p.id }, U[2])).myKinds, ['hawker', 'mall']);
+  assert.deepEqual((await ok('place_detail', { place_id: p.id }, U[3])).myKinds, ['petrol']);
+});
+
 test('food sold from home shows the block and street, never the floor or unit', async () => {
   const secret = { address: 'Blk 123 Ang Mo Kio Ave 3, #05-12, Singapore 560123', unit: '#05-12', level: 5, note: 'Ring at level 5, call 012-345-6789' };
   const p = await pin({ name: 'Mak Cik Home Kitchen', ...secret });
@@ -769,6 +787,7 @@ test('food sold from home shows the block and street, never the floor or unit', 
   assert.ok(leak(await ok('place_detail', { place_id: p.id })), 'an ordinary place shows its unit');
   await ok('create_flag', { place_id: p.id, kind: 'name', after: { name: 'Mak Cik Kitchen' } }, U[3]);
   await ok('submit_place_kind', { place_id: p.id, kinds: ['home', 'hdb', 'cafe'] }, U[1]);
+  await ok('submit_place_kind', { place_id: p.id, kinds: ['apartment'] }, U[7]); // a flat is a home too: this never outvotes it
   for (const who of [undefined, U[0], U[1], admin]) {
     const d = await ok('place_detail', { place_id: p.id }, who);
     assert.equal(leak(d), false, JSON.stringify(d));
