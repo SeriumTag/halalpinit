@@ -1,6 +1,6 @@
 /* global L, maplibregl */
 import { cfg, $, I, h, toast, debounce, store, rpc, account, onAccount, startAccount, refreshAccount, logout, needLogin, openAuth } from './core.js';
-import { KIND_GROUPS, MOVING_KINDS, PLACE_KIND_MAX, kindOf, kindLabel, kindTotals, knownKinds, kindShown, kindsShown, kindText, TYPES, CERT_BODIES, levelName, navLinks, badgeText, spotOf, spotCodes, townsFor, MUIS_URL, inSingapore, addressTries, formatPost, PRAYER, prayerSpots, postcodeIn, foodTerms, deviceKind, LOC_HELP, pickScore, walkText, walkMins, walkingLink, pickPhotos, logoOf, nameParts, brandKey, branchLabel, COUNTRY_NAME, trustLine, dishText, AVATARS, COLOURS, FOODS, levelOf, badgesOf, foodMatch, addressLike, bestAddress, SHARE_APP, eatingText, shareHalal, shareLinks } from './shared.js';
+import { KIND_GROUPS, MOVING_KINDS, PLACE_KIND_MAX, kindOf, kindLabel, kindTotals, knownKinds, kindShown, kindsShown, kindText, TYPES, CERT_BODIES, levelName, navLinks, badgeText, spotOf, spotCodes, townsFor, MUIS_URL, inSingapore, addressTries, formatPost, PRAYER, prayerSpots, postcodeIn, foodTerms, deviceKind, LOC_HELP, pickScore, walkText, walkMins, walkingLink, pickPhotos, logoOf, nameParts, brandKey, COUNTRY_NAME, WASWAS, DAYS, hoursLines, openNow, trustLine, dishText, AVATARS, COLOURS, FOODS, levelOf, badgesOf, foodMatch, addressLike, bestAddress, SHARE_APP, eatingText, shareHalal, shareLinks } from './shared.js';
 
 const RADIUS = 2000;
 const state = {
@@ -22,9 +22,10 @@ function celebrate() {
     setTimeout(() => e.remove(), 1500);
   }
 }
-const look = (p) => (p.certified && p.muslimOwned ? 'both' : p.certified ? 'certified' : 'muslim');
-// Colour by status: purple while something is flagged, green once confirmed, grey while new.
-const shade = (p) => (p.flagged ? 'flagged' : p.status === 'confirmed' ? 'ok' : 'new');
+// Colour by status: purple while something is flagged, green once confirmed (wine red if it sells alcohol), grey while new.
+const shade = (p) => (p.flagged ? 'flagged' : p.status !== 'confirmed' ? 'new' : p.muslimFriendly ? 'wine' : 'ok');
+/** "3 halal spots", or just "3 spots" when some of them sell alcohol. */
+const spotWord = (list) => (list.some((p) => p.muslimFriendly) ? 'spot' : 'halal spot');
 const iconOf = (p) => TYPES[p.type]?.icon || '🍽️';
 /** Unit numbers like #01-01 stay on one line: the hyphen does not break. */
 const noBreak = (s) => String(s ?? '').replace(/(#[\w]+)-([\w]+)/g, '$1\u2011$2');
@@ -135,15 +136,16 @@ function startMap() {
   cluster = L.markerClusterGroup({
     showCoverageOnHover: false, zoomToBoundsOnClick: false, spiderfyOnMaxZoom: false, maxClusterRadius: 44,
     iconCreateFunction: (c) => {
-      // The ring is split by share: green confirmed, grey new, purple flagged.
-      const n = { ok: 0, new: 0, flagged: 0 };
+      // The ring is split by share: green confirmed, wine red confirmed but selling alcohol, grey new, purple flagged.
+      const n = { ok: 0, wine: 0, new: 0, flagged: 0 };
       let favs = 0;
       for (const m of c.getAllChildMarkers()) { n[m.shade] = (n[m.shade] || 0) + 1; if (m.fav) favs++; }
       const total = c.getChildCount();
       const a = (n.ok / total) * 100;
-      const b = a + (n.new / total) * 100;
-      const ring = `conic-gradient(var(--leaf) 0 ${a}%, var(--stone) ${a}% ${b}%, var(--grape) ${b}% 100%)`;
-      const label = `${total} places: ${[n.ok && `${n.ok} confirmed`, n.new && `${n.new} new`, n.flagged && `${n.flagged} flagged`, favs && `${favs} favourite${favs > 1 ? 's' : ''}`].filter(Boolean).join(', ')}`;
+      const w = a + (n.wine / total) * 100;
+      const b = w + (n.new / total) * 100;
+      const ring = `conic-gradient(var(--leaf) 0 ${a}%, var(--wine) ${a}% ${w}%, var(--stone) ${w}% ${b}%, var(--grape) ${b}% 100%)`;
+      const label = `${total} places: ${[n.ok && `${n.ok} confirmed`, n.wine && `${n.wine} Muslim-friendly, alcohol sold`, n.new && `${n.new} new`, n.flagged && `${n.flagged} flagged`, favs && `${favs} favourite${favs > 1 ? 's' : ''}`].filter(Boolean).join(', ')}`;
       return L.divIcon({ className: '', html: `<div class="bunch" style="--ring: ${ring}" role="img" aria-label="${label}"><span>${total}</span>${favs ? '<i class="bunch-fav" aria-hidden="true">♥</i>' : ''}</div>`, iconSize: [46, 46] });
     }
   });
@@ -524,7 +526,7 @@ async function load() {
     } else if (state.filter.fav) {
       // Every favourite, not just the ones in view, so moving the map never hides one.
       places = account.user ? (await rpc('my_favourites')).places.filter((p) => p.status !== 'removed'
-        && (kind === 'all' || (kind === 'certified' ? p.certified : p.muslimOwned))) : [];
+        && ((state.filter.certified && p.certified) || (state.filter.muslim && p.muslimOwned) || (state.filter.friendly && p.muslimFriendly))) : [];
     } else if (state.mode === 'near' && centre()) {
       places = await rpc('places_near', { lat: centre().lat, lng: centre().lng, radius: RADIUS, kind });
     } else {
@@ -588,8 +590,8 @@ function updateCount() {
     : state.filter.fav
     ? (n ? `${n} ${n === 1 ? 'favourite' : 'favourites'}` : 'No favourites yet: tap ♥ on a place')
     : state.mode === 'near' && centre()
-    ? (n ? `${n >= 500 ? '500+' : n} halal ${n === 1 ? 'spot' : 'spots'} within 2 km${state.spot ? ` of ${state.spot.label}` : ''}` : `No spots within 2 km${state.spot ? ` of ${state.spot.label}` : ''} yet`)
-    : n >= 500 ? '500+ halal spots here, zoom in to see more' : `${n} halal ${n === 1 ? 'spot' : 'spots'} here`;
+    ? (n ? `${n >= 500 ? '500+' : n} ${spotWord(state.places)}${n === 1 ? '' : 's'} within 2 km${state.spot ? ` of ${state.spot.label}` : ''}` : `No spots within 2 km${state.spot ? ` of ${state.spot.label}` : ''} yet`)
+    : n >= 500 ? `500+ ${spotWord(state.places)}s here, zoom in to see more` : `${n} ${spotWord(state.places)}${n === 1 ? '' : 's'} here`;
   $('count').hidden = state.aiming;
   paintLoc();
 }
@@ -938,7 +940,7 @@ function item(p, opts) {
       h('b', null, p.name, p.myFavourite && h('span', { class: 'fav-mark', 'aria-label': 'Favourite' }, ' ♥')),
       h('span', { class: 'sub' }, noBreak(bits)),
       h('span', { class: 'sub' }, gone ? (p.removedReason === 'closed' ? 'Shop closed' : p.removedReason === 'lapsed' ? 'No halal badge left' : p.removedReason === 'duplicate' ? 'Listed twice' : 'Removed')
-        : `${[p.certified && 'Halal certified', p.muslimOwned && 'Muslim-owned'].filter(Boolean).join(', ')}${p.flagged ? ' · flag being checked' : p.status === 'confirmed' ? '' : ' · unconfirmed'}`)),
+        : `${[p.certified && 'Halal certified', p.muslimOwned && 'Muslim-owned', p.muslimFriendly && '🍷 Muslim-friendly, alcohol sold'].filter(Boolean).join(', ')}${p.flagged ? ' · flag being checked' : p.status === 'confirmed' ? '' : ' · unconfirmed'}`)),
     !gone && loved(p) > 0 && h('span', { class: 'love', 'aria-label': `${p.worth.one} would come back, ${p.worth.two} say must try` },
       p.worth.two ? `👍👍 ${p.worth.two}` : `👍 ${p.worth.one}`));
 }
@@ -974,13 +976,13 @@ function dirCard(p) {
   const d = centre() ? far(metres(p)) : '';
   const photo = coverThumb(p.cover, 320);
   const parts = nameParts(p.name);
-  return h('button', { class: `dir-card ${shade(p)}${photo ? ' has-photo' : ''}`, type: 'button', 'aria-label': `${p.name}${d ? `, ${d} away` : ''}`, disabled: p.status === 'removed', onclick: () => go(p.id) },
+  return h('button', { class: `dir-card ${shade(p)}${photo ? ' has-photo' : ''}`, type: 'button', 'aria-label': `${p.name}${p.muslimFriendly ? ', alcohol sold here' : ''}${d ? `, ${d} away` : ''}`, disabled: p.status === 'removed', onclick: () => go(p.id) },
     photo ? h('img', { class: 'dir-photo', src: photo, alt: '', loading: 'lazy', onerror: (e) => { e.target.closest('.dir-card').classList.remove('has-photo'); e.target.remove(); } }) : null,
     logoEl(p, photo ? 'dir-logo dir-badge' : 'dir-logo', { small: !!photo }),
     h('span', { class: 'dir-text' },
       photo && h('b', { class: 'dir-name' }, parts.main),
       (parts.where || parts.stall) && h('small', { class: 'dir-where' }, [parts.stall && `Stall ${parts.stall}`, parts.where].filter(Boolean).join(' ')),
-    ),
+      p.muslimFriendly && h('small', { class: 'dir-wine' }, '🍷 Alcohol sold')),
     (d || p.myFavourite) && h('small', { class: 'dir-tag' }, p.myFavourite && h('i', { class: 'dir-fav', 'aria-label': 'Favourite' }, '♥'), d));
 }
 
@@ -1012,7 +1014,7 @@ function renderList() {
       : !foodKind()
         ? h('div', { class: 'empty' }, h('div', { class: 'big', 'aria-hidden': 'true' }, '🍽️'),
           h('b', null, 'Food spots are hidden'),
-          h('p', null, 'Halal certified and Muslim-owned are both off in Filter.'),
+          h('p', null, 'Halal certified, Muslim-owned and Muslim-friendly are all off in Filter.'),
           h('button', { class: 'btn primary', type: 'button', onclick: () => { state.filter.certified = state.filter.muslim = true; paintFilters(); load(); } }, 'Show food spots'))
       : favs
         ? h('div', { class: 'empty' }, h('div', { class: 'big', 'aria-hidden': 'true' }, '♡'),
@@ -1024,7 +1026,7 @@ function renderList() {
           h('button', { class: 'btn primary', type: 'button', icon: I.pin, onclick: startPin }, 'Pin a spot')));
   show(favs
     ? head(list.length ? count(list.length, 'favourite') : 'Favourites', 'saved by you', { action: !wide() && close() })
-    : head(list.length ? `${count(list.length, 'halal spot')}` : 'HalalPinIt', near ? `within 2 km of ${fromWhere()}` : 'in this area', { action: !wide() && close() }), scroll);
+    : head(list.length ? `${count(list.length, spotWord(list))}` : 'HalalPinIt', near ? `within 2 km of ${fromWhere()}` : 'in this area', { action: !wide() && close() }), scroll);
   scroll.scrollTop = was;
   if (!wide() && $('sheet').dataset.snap === 'closed') snap('half');
 }
@@ -1128,13 +1130,14 @@ function renderPlace(p, posts, flags = [], info = {}) {
   const claim = account.profile?.claims?.find((c) => c.placeId === p.id);
 
   const worthBtn = (level, label, n) => h('button', { class: 'worth', type: 'button', 'aria-pressed': String(p.myWorth === level),
-    'aria-label': `${label}: ${n}`, onclick: () => act(p, () => rpc('set_worth', { place_id: p.id, level: p.myWorth === level ? 0 : level })) },
-  h('span', { 'aria-hidden': 'true' }, level === 2 ? '👍👍' : '👍'), h('span', null, label), h('b', null, String(n)));
+    'aria-label': n === undefined ? label : `${label}: ${n}`, onclick: () => act(p, () => rpc('set_worth', { place_id: p.id, level: p.myWorth === level ? 0 : level })) },
+  h('span', { 'aria-hidden': 'true' }, level === 2 ? '👍👍' : level === 1 ? '👍' : '👎'), h('span', null, label), n !== undefined && h('b', null, String(n)));
 
   // Badges still waiting for confirmations.
   const pending = [];
   if (p.certified && !p.certifiedConfirmed) pending.push(claimRow(p, 'certified', 'It is halal certified', p.certBody && p.certBody !== 'Other' ? `By ${p.certBody}` : null));
   if (p.muslimOwned && !p.muslimConfirmed) pending.push(claimRow(p, 'muslim_owned', 'It is Muslim-owned'));
+  if (p.muslimFriendly && !p.friendlyConfirmed) pending.push(claimRow(p, 'muslim_friendly', 'The meat is halal, but alcohol is sold here'));
 
   const flagBtn = (label, hint, fn) => h('button', { class: 'claim flag-opt', type: 'button', onclick: () => needLogin(fn) },
     h('span', { class: 'tick', 'aria-hidden': 'true' }, '⚑'), h('span', { class: 'mid' }, h('b', null, label), hint && h('small', null, hint)));
@@ -1165,15 +1168,18 @@ function renderPlace(p, posts, flags = [], info = {}) {
     h('p', { class: 'label' }, 'Wrong details'),
     flagBtn('The address or location is wrong', 'Or it moved. Move the pin, fix the address, level or unit', () => flagLocation(p)),
     flagBtn('The name is wrong', null, () => flagName(p)),
-    flagBtn("It's the wrong branch or chain", p.chain ? `Now a branch of ${p.chain.name}. Branches share photos and Food Moments` : 'Branches of one chain share photos and Food Moments', () => flagBranch(p)),
+    flagBtn("It's the wrong branch or chain", p.chain ? `Now a branch of ${p.chain.name}. Branches share the logo` : 'Branches of one chain share the logo', () => flagBranch(p)),
+    p.hours && !p.canSetHours && flagBtn('The opening hours are wrong', null, () => hoursForm(p)),
     flagBtn('Something else', 'Tell the admin team in your own words', () => flagOther(p)),
     h('p', { class: 'label' }, 'Halal status'),
     !p.certified && claimRow(p, 'certified', 'It is now halal certified'),
     !p.muslimOwned && claimRow(p, 'muslim_owned', 'It is now Muslim-owned'),
+    !p.muslimFriendly && claimRow(p, 'muslim_friendly', 'It sells alcohol (Muslim-friendly)', 'The meat is halal, but alcohol is sold here'),
+    p.muslimFriendly && claimRow(p, 'lost_muslim_friendly', 'It no longer sells alcohol', 'If it is certified or Muslim-owned, tick that too, or it leaves the map'),
     h('p', { class: 'label' }, 'Not halal anymore'),
     p.certified && claimRow(p, 'lost_certified', 'It lost its halal certificate', 'No certificate any more'),
     p.muslimOwned && claimRow(p, 'lost_muslim_owned', 'It is no longer Muslim-owned'),
-    claimRow(p, 'not_halal', 'It is not halal at all any more', 'Not certified and not Muslim-owned. Takes it off the map'),
+    claimRow(p, 'not_halal', 'It is not halal at all any more', p.muslimFriendly ? 'The meat is not halal. Takes it off the map' : 'Not certified and not Muslim-owned. Takes it off the map'),
     h('div', { class: 'closed' },
       h('p', null, 'Has it closed for good?'),
       h('div', { class: 'row' },
@@ -1199,9 +1205,10 @@ function renderPlace(p, posts, flags = [], info = {}) {
           : [logoEl(p, 'hero-logo', { small: true }), logoUpload(p, '📷 Add logo', (fresh) => { state.current = fresh; renderPlaceAgain(); load(); }, 'add-logo')]),
       h('div', { class: 'hero-text' },
         h('div', { class: 'halal-row' },
-          h('p', { class: `trust${sureBadge && !p.flagged ? '' : ' unsure'}` }, trustLine(p, info)),
-          muisCheck(p)),
+          h('p', { class: `trust${p.muslimFriendly ? ' wine' : sureBadge && !p.flagged ? '' : ' unsure'}` }, trustLine(p, info)),
+          !p.muslimFriendly && muisCheck(p)),
         dishText(info) && h('p', { class: 'dish' }, '🍽️ ', dishText(info)))),
+    p.muslimFriendly && h('p', { class: 'waswas' }, '🍷 ', WASWAS),
     placeGrid(p, () => { if (!state.openPanels.has('blog')) blogBtnEl.click(); else $('blog-box')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }),
     h('div', { class: 'where' },
       h('p', { class: 'where-top' },
@@ -1210,6 +1217,7 @@ function renderPlace(p, posts, flags = [], info = {}) {
           ? h('button', { class: 'mall tap', type: 'button', title: 'What kind of place is this?', onclick: () => openKind(p) }, `${spotOf(p).icon} ${spotOf(p).name}`)
           : h('span', { class: 'lvl-word' }, p.level === 0 ? 'Ground floor' : levelName(p.level))),
       h('p', { class: 'addr' }, noBreak(p.address), noBreak(unit), away)),
+    hoursRow(p),
     p.note && h('p', { class: 'note' }, p.note),
     h('button', { class: 'btn primary wide go', type: 'button', icon: I.go, onclick: () => goThere(p) }, 'Go there'),
     h('div', { class: 'acts' },
@@ -1225,8 +1233,8 @@ function renderPlace(p, posts, flags = [], info = {}) {
       blogBtnEl,
       flagBtnEl),
     h('div', { class: 'worth-row' }, h('span', { class: 'label' }, 'Worth it?'),
-      h('div', { class: 'worths' }, worthBtn(1, "I'd come back", p.worth.one), worthBtn(2, 'Must try', p.worth.two)),
-      p.chain && h('p', { class: 'muted small chain-note' }, `Added up from ${p.chain.branches} ${p.chain.name} branches in ${COUNTRY_NAME[p.chain.country]}`)),
+      h('div', { class: 'worths' }, worthBtn(1, "I'd come back", p.worth.one), worthBtn(2, 'Must try', p.worth.two), worthBtn(-1, 'Not for me')),
+      p.chain && h('p', { class: 'muted small chain-note' }, `Branch of ${p.chain.name}. The thumbs, photos and Food Moments here are for this location only.`)),
     kindSection(p),
     pending.length > 0 && h('section', { class: 'confirm-row' }, h('h2', { class: 'h2' }, 'Can you confirm?'),
       h('p', { class: 'muted' }, 'Only confirm what you know.'), pending),
@@ -1443,7 +1451,9 @@ async function eatingPicture(p, own = null) {
   write(p.name, { ...(p.name.length > 45 ? { size: 64, lines: 3 } : { size: 92, lines: 2 }), min: 40, weight: 900, colour: '#fff', gap: 14 });
   if (p.address) write(p.address, { size: 42, min: 28, weight: 600, lines: 2, colour: '#d5e6dd', gap: 22 });
   const halal = shareHalal(p);
-  if (halal) {
+  if (halal && p.muslimFriendly) {
+    write(halal, { size: 42, min: 34, weight: 800, lines: 3, colour: '#ffd9df', gap: 0 });
+  } else if (halal) {
     write(halal, { size: 46, min: 30, weight: 800, lines: 1, colour: '#fff', gap: 0 });
     write(`on HalalPinIt, ${new Date().toLocaleDateString('en-SG', { day: 'numeric', month: 'short', year: 'numeric' })}`, { size: 32, min: 28, weight: 600, lines: 1, colour: '#a9c6b8', gap: 0 });
   }
@@ -1606,7 +1616,6 @@ const coverOf = (photos) => [...photos].sort((a, b) => (b.ups - b.downs) - (a.up
  * The place's photos, Instagram-like: outside photos (tap to check them with 👍 / 👎), then 4 and 5 star
  * Food Moment photos (tap to read the moment), and a tile to add one. 9 at first, "See all photos" for the rest.
  */
-const fromTag = (from) => h('small', { class: 'ig-from' }, `📍 ${branchLabel(from)}`);
 function placeGrid(p, openMoments) {
   const where = { place_id: p.id };
   const box = h('div', { class: 'place-grid' }, h('div', { class: 'ig-grid' }, ...Array.from({ length: 3 }, () => h('span', { class: 'ig-tile skel', 'aria-hidden': 'true' }))));
@@ -1615,11 +1624,9 @@ function placeGrid(p, openMoments) {
   const draw = (r) => {
     const outside = r.photos.map((ph, i) => h('button', { class: 'ig-tile', type: 'button', 'aria-label': ph.status === 'confirmed' ? 'Outside photo, confirmed' : 'Outside photo, not confirmed yet', onclick: () => photoViewer(r, i, where, draw) },
       h('img', { src: coverThumb(ph.src, 320) || ph.src, alt: '', loading: 'lazy', onerror: (e) => e.target.closest('.ig-tile').remove() }),
-      ph.from && fromTag(ph.from),
       h('small', { class: `ig-badge ${ph.status}` }, ph.status === 'confirmed' ? '✓' : `👍 ${ph.ups}/10`)));
     const food = moments.map((x) => h('button', { class: 'ig-tile', type: 'button', 'aria-label': `Food Moment: ${x.dish}`, onclick: openMoments },
       h('img', { src: coverThumb(x.src, 320) || x.src, alt: '', loading: 'lazy', onerror: (e) => e.target.closest('.ig-tile').remove() }),
-      x.from && fromTag(x.from),
       h('small', { class: 'ig-dist' }, x.dish)));
     const tiles = [...outside, ...food];
     const add = r.canAdd && photoAddTile(where, (fresh) => { draw(fresh); }, 'Add a photo');
@@ -1629,36 +1636,52 @@ function placeGrid(p, openMoments) {
       !tiles.length && h('p', { class: 'muted small grid-note' }, 'Be the first to add a photo of the outside.'),
       many && h('button', { class: 'btn soft wide', type: 'button', onclick: () => { all = true; draw(r); } }, `See all photos (${tiles.length})`)].filter(Boolean));
   };
-  Promise.all([rpc('photos_for', where), rpc('moment_photos', { ids: [p.id], chain: true }).catch(() => [])]).then(([r, ms]) => {
+  Promise.all([rpc('photos_for', where), rpc('moment_photos', { ids: [p.id] }).catch(() => [])]).then(([r, ms]) => {
     moments = ms.filter((x) => (x.stars ? x.stars >= 4 : true));
     draw(r);
   }).catch(() => box.remove());
   return box;
 }
-/** The dashed "📷" tile: sign in first, then the camera (or a photo from the phone). */
+/** "Take a photo" (opens the camera on a phone) and "Upload a photo". onPhoto gets it made smaller: { data, width, height }. */
+function photoButtons(onPhoto) {
+  const btn = (text, icon, capture) => {
+    const id = `photo-in-${Math.random().toString(36).slice(2)}`;
+    return [h('input', { type: 'file', accept: 'image/*', ...(capture ? { capture: 'environment' } : {}), class: 'sr-only', id, onchange: async (e) => {
+      const f = e.target.files?.[0];
+      e.target.value = '';
+      if (!f) return;
+      let photo;
+      try {
+        const data = await shrinkPhoto(f);
+        const img = new Image();
+        img.src = data;
+        await img.decode();
+        photo = { data, width: img.naturalWidth, height: img.naturalHeight };
+      } catch { return toast('That file is not a photo we can use. Try another one.'); }
+      onPhoto(photo);
+    } }), h('label', { for: id, class: 'btn soft' }, h('span', { 'aria-hidden': 'true' }, icon), text)];
+  };
+  return h('div', { class: 'photo-btns' }, btn('Take a photo', '📷', true), btn('Upload a photo', '🖼️', false));
+}
+/** The dashed "📷" tile: sign in first, then take a photo or upload one. */
 function photoAddTile(where, draw, text) {
-  const id = `photo-in-${Math.random().toString(36).slice(2)}`;
-  const input = h('input', { type: 'file', accept: 'image/*', capture: 'environment', class: 'sr-only', id, onchange: async (e) => {
-    const f = e.target.files?.[0];
-    e.target.value = '';
-    if (!f) return;
-    let image;
-    try {
-      const data = await shrinkPhoto(f);
-      const img = new Image();
-      img.src = data;
-      await img.decode();
-      image = { data, width: img.naturalWidth, height: img.naturalHeight };
-    } catch { return toast('That file is not a photo we can use. Try another one.'); }
-    try {
-      draw(await rpc('add_photo', { ...where, image }));
-      coverChanged(where);
-      toast('Thanks! Others will check your photo.');
-    } catch (err) { toast(err.message); }
-  } });
-  return h('label', { class: 'photo-tile add', for: id, onclick: (e) => {
-    if (!(account.user && account.profile)) { e.preventDefault(); needLogin(() => toast('Signed in. Tap the photo box again to add your photo.')); }
-  } }, input, h('span', { 'aria-hidden': 'true' }, '📷'), h('small', null, text));
+  const choose = () => {
+    const dlg = $('photo');
+    dlg.replaceChildren(
+      h('button', { class: 'icon-btn x', type: 'button', 'aria-label': 'Close', icon: I.x, onclick: () => dlg.close() }),
+      h('h2', null, 'Add a photo of the outside'),
+      h('p', { class: 'muted' }, 'So people can spot the place when they walk up to it.'),
+      photoButtons(async (image) => {
+        dlg.close();
+        try {
+          draw(await rpc('add_photo', { ...where, image }));
+          coverChanged(where);
+          toast('Thanks! Others will check your photo.');
+        } catch (err) { toast(err.message); }
+      }));
+    if (!dlg.open) dlg.showModal();
+  };
+  return h('button', { class: 'photo-tile add', type: 'button', onclick: () => needLogin(choose) }, h('span', { 'aria-hidden': 'true' }, '📷'), h('small', null, text));
 }
 /** One photo, big: its status, 👍 / 👎 with a reason, and the next one. */
 function photoViewer(r, i, where, draw) {
@@ -1691,7 +1714,6 @@ function photoViewer(r, i, where, draw) {
         h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Previous photo', icon: I.back, onclick: () => step(-1) }),
         h('span', null, `${at + 1} of ${n}`),
         h('button', { class: 'icon-btn flip', type: 'button', 'aria-label': 'Next photo', icon: I.back, onclick: () => step(1) })),
-      ph.from && h('p', { class: 'from-note' }, `📍 Taken at the ${branchLabel(ph.from)} branch`),
       h('p', { class: 'muted small' }, status),
       coverOf(list.photos)?.id === ph.id ? h('p', { class: 'cover-note' }, '📌 On the map pin') : null,
       h('p', { class: 'muted small' }, 'The photo with the most 👍 shows on the map pin.'),
@@ -1788,6 +1810,98 @@ function claimForm(p) {
   snap('full');
 }
 
+// ---------- opening hours ----------
+/** The opening hours line on a place's card: open or closed now; tap it for the whole week. */
+function hoursRow(p) {
+  if (!p.hours) return h('button', { class: 'hours-add', type: 'button', onclick: () => needLogin(() => hoursForm(p)) }, '🕒 Add opening hours');
+  const now = openNow(p.hours);
+  const box = h('details', { class: 'hours', ...(state.openPanels.has('hours') ? { open: true } : {}), ontoggle: () => { state.openPanels[box.open ? 'add' : 'delete']('hours'); } },
+    h('summary', null, h('span', { class: now ? (now.open ? 'open' : 'shut') : '' }, now ? `${now.open ? '🟢' : '🔴'} ${now.text}` : '🕒 Opening hours')),
+    hoursTable(p.hours),
+    h('p', { class: 'muted small' }, `Added by ${p.hoursBy || 'someone'}${p.hoursAt ? `, ${new Date(p.hoursAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}` : ''}. Holidays may differ.`),
+    h('button', { class: 'mini', type: 'button', onclick: () => needLogin(() => hoursForm(p)) }, p.canSetHours ? 'Change the hours' : '⚑ These are wrong'));
+  return box;
+}
+const hoursTable = (hours) => h('dl', null, hoursLines(hours).flatMap(([d, t]) => [h('dt', null, d), h('dd', null, t)]));
+
+/**
+ * What the opening hours boxes hold: { same, every, days: { mon: ... } }, each { mode: 'open' | 'all' | 'closed', slots: [[opens, closes]] }.
+ * "same" is one time for every day; boxes left empty mean "not known".
+ */
+const blankDay = () => ({ mode: 'open', slots: [['', '']] });
+function hoursModel(hours) {
+  const of = (slots) => (!slots ? blankDay() : !slots.length ? { mode: 'closed', slots: [['', '']] } : slots[0][1] === '24:00' && slots[0][0] === '00:00' ? { mode: 'all', slots: [['', '']] }
+    : { mode: 'open', slots: slots.map(([o, c]) => [o, c === '24:00' ? '00:00' : c]) });
+  const days = Object.fromEntries(DAYS.map(([k]) => [k, of(hours?.[k])]));
+  const same = !hours || hoursLines(hours).length === 1 && days.mon.mode !== 'closed';
+  return { same, every: same ? of(hours?.mon) : blankDay(), days };
+}
+/** The hours in those boxes as the database takes them, or null when nothing is filled in. */
+function hoursOf(m) {
+  const one = (d) => (d.mode === 'closed' ? [] : d.mode === 'all' ? [['00:00', '24:00']] : d.slots.filter(([o, c]) => o || c));
+  const out = {};
+  for (const [k] of DAYS) {
+    const d = m.same ? m.every : m.days[k];
+    const slots = one(d);
+    if (d.mode === 'closed' || slots.length) out[k] = slots;
+  }
+  return Object.keys(out).length ? out : null;
+}
+/** The boxes to fill in opening hours. They write straight into the model. */
+function hoursEditor(m) {
+  const el = h('div', { class: 'hours-edit' });
+  const day = (label, d, closed) => {
+    const time = (slot, i, what) => h('input', { class: 'in', type: 'time', value: slot[i], 'aria-label': `${label}: ${what}`, oninput: (e) => { slot[i] = e.target.value; } });
+    const second = d.slots.length > 1;
+    return h('div', { class: 'day' },
+      h('div', { class: 'day-top' }, h('b', null, label),
+        h('select', { 'aria-label': `${label}: open or closed`, onchange: (e) => { d.mode = e.target.value; draw(); } },
+          [['open', 'Open'], ['all', 'Open 24 hours'], closed && ['closed', 'Closed']].filter(Boolean).map(([v, t]) => h('option', { value: v, ...(d.mode === v ? { selected: true } : {}) }, t)))),
+      d.mode === 'open' && d.slots.map((s, i) => h('div', { class: 'times' }, time(s, 0, i ? 'opens again' : 'opens'), h('span', null, 'to'), time(s, 1, i ? 'closes for the day' : 'closes'))),
+      d.mode === 'open' && h('button', { class: 'link small', type: 'button', onclick: () => { if (second) d.slots.pop(); else d.slots.push(['', '']); draw(); } }, second ? 'Remove the second time' : 'It closes for a break'));
+  };
+  const copy = (d) => ({ mode: d.mode, slots: d.slots.map((s) => [...s]) });
+  const draw = () => el.replaceChildren(...(m.same ? [day('Every day', m.every, false)] : DAYS.map(([k, name]) => day(name, m.days[k], true))),
+    h('button', { class: 'link small', type: 'button', onclick: () => {
+      if (m.same) { for (const [k] of DAYS) m.days[k] = copy(m.every); } else m.every = m.days.mon.mode === 'closed' ? blankDay() : copy(m.days.mon);
+      m.same = !m.same;
+      draw();
+    } }, m.same ? 'Different on some days' : 'Same time every day'),
+    h('p', { class: 'muted small' }, m.same ? 'Closing after midnight is fine: type 02:00 for 2 am.' : "Leave a day empty if you don't know it. Closing after midnight is fine."));
+  draw();
+  return el;
+}
+
+/** Add or change the opening hours. When someone else gave them, it sends a flag for others to check instead. */
+function hoursForm(p) {
+  state.view = 'form';
+  const fields = {};
+  const flag = Boolean(p.hours) && !p.canSetHours;
+  const m = hoursModel(p.hours);
+  const submit = h('button', { class: 'btn primary wide', type: 'submit' }, flag ? 'Send flag' : 'Save');
+  const save = async (hours) => {
+    submit.disabled = true;
+    try {
+      await rpc('set_hours', { place_id: p.id, hours });
+      toast(hours ? 'Saved. Thank you!' : 'Opening hours removed.');
+      go(p.id);
+    } catch (err) {
+      submit.disabled = false;
+      if (err.hint === 'taken') { toast(err.message); go(p.id); return; } // someone else was quicker
+      showError(fields, err);
+    }
+  };
+  const form = h('form', { class: 'form', novalidate: true },
+    flag && h('div', { class: 'cmp now' }, h('small', null, 'Hours on the map now'), hoursTable(p.hours)),
+    formField(fields, 'hours', flag ? 'What they should be' : 'When is it open?', hoursEditor(m)),
+    flag && flagHint(), submit,
+    !flag && p.hours && h('button', { class: 'link danger', type: 'button', onclick: () => { if (confirm('Remove the opening hours?')) save(null); } }, 'Remove the opening hours'));
+  form.addEventListener('submit', flag ? sendFlag(form, submit, fields, p, 'hours', () => ({ hours: hoursOf(m) }))
+    : (e) => { e.preventDefault(); clearErrors(form); const v = hoursOf(m); if (!v) return showError(fields, { hint: 'hours', message: 'Fill in the opening and closing time.' }); save(v); });
+  show(head(flag ? 'The opening hours are wrong' : 'Opening hours', p.name, { back: flagBack(p) }), h('div', { class: 'scroll' }, form));
+  snap('full');
+}
+
 // ---------- Shop logos ----------
 // The first person to add a place's logo sets it, and it shows straight away. Only they (or the owner) change it;
 // everyone else can flag it, and enough flags take it down.
@@ -1849,14 +1963,21 @@ function logoViewer(p) {
   dlg.showModal();
 }
 
+/** Certified and Muslim-owned can go together. Muslim-friendly (alcohol is sold) stands alone, so it switches the others off, and they switch it off. */
+function pickHalal(d, k) {
+  d[k] = !d[k];
+  if (!d[k]) return;
+  if (k === 'muslimFriendly') d.certified = d.muslimOwned = false; else d.muslimFriendly = false;
+}
+
 function ownerForm(p) {
   state.view = 'form';
   const fields = {};
-  const d = { certified: p.certified, certBody: p.certBody || '', muslimOwned: p.muslimOwned };
+  const d = { certified: p.certified, certBody: p.certBody || '', muslimOwned: p.muslimOwned, muslimFriendly: p.muslimFriendly };
   const syncers = [];
   const sync = () => syncers.forEach((f) => f());
   const toggle = (k, cls, label, small) => {
-    const b = h('button', { type: 'button', class: `card ${cls}`, onclick: () => { d[k] = !d[k]; sync(); } }, h('b', null, label), h('small', null, small));
+    const b = h('button', { type: 'button', class: `card ${cls}`, onclick: () => { pickHalal(d, k); sync(); } }, h('b', null, label), h('small', null, small));
     syncers.push(() => b.setAttribute('aria-pressed', String(d[k])));
     return b;
   };
@@ -1881,15 +2002,16 @@ function ownerForm(p) {
   drawLogo(p);
   const form = h('form', { class: 'form', novalidate: true },
     logoBox,
-    h('p', { class: 'muted' }, 'What you set here shows straight away as "owner confirmed". If you turn both off, the place leaves the map.'),
-    h('div', { class: 'cards' }, toggle('certified', 'c', 'Halal certified', 'Has a valid certificate'), toggle('muslimOwned', 'm', 'Muslim-owned', 'Run by a Muslim')),
+    h('p', { class: 'muted' }, 'What you set here shows straight away as "owner confirmed". If you turn them all off, the place leaves the map.'),
+    h('div', { class: 'cards' }, toggle('certified', 'c', 'Halal certified', 'Has a valid certificate'), toggle('muslimOwned', 'm', 'Muslim-owned', 'Run by a Muslim'),
+      toggle('muslimFriendly', 'f', 'Muslim-friendly', 'The meat is halal, but alcohol is sold here')),
     cert, submit);
   form.addEventListener('submit', async (e) => {
     e.preventDefault(); clearErrors(form);
-    if (!d.certified && !d.muslimOwned && !confirm('This takes the place off the map. Continue?')) return;
+    if (!d.certified && !d.muslimOwned && !d.muslimFriendly && !confirm('This takes the place off the map. Continue?')) return;
     submit.disabled = true;
     try {
-      const fresh = await rpc('owner_set_status', { place_id: p.id, certified: d.certified, cert_body: d.certBody, muslim_owned: d.muslimOwned });
+      const fresh = await rpc('owner_set_status', { place_id: p.id, certified: d.certified, cert_body: d.certBody, muslim_owned: d.muslimOwned, muslim_friendly: d.muslimFriendly });
       toast('Updated.');
       if (fresh.status === 'removed') closeSheet(); else openPlace(p.id);
       load();
@@ -1924,7 +2046,6 @@ function momentCard(x, { place = false } = {}) {
     h('div', { class: 'moment-text' },
       h('b', null, x.title),
       place && h('a', { class: 'moment-place', href: `/food/${encodeURIComponent(x.placeSlug)}`, onclick: (e) => { e.preventDefault(); go(x.placeId); } }, `📍 ${x.placeName}`),
-      !place && x.from && h('a', { class: 'moment-place', href: `/food/${encodeURIComponent(x.placeSlug)}`, 'aria-label': `See the ${branchLabel(x.from)} branch`, onclick: (e) => { e.preventDefault(); go(x.placeId); } }, `📍 ${branchLabel(x.from)}`),
       h('p', null, x.body),
       h('small', { class: 'by-who' }, avatarEl({ ...x.avatar, name: x.penName }), `by ${x.penName}`,
         !mine && [' · ', h('button', { class: 'link report-link', type: 'button', onclick: () => needLogin(() => reportView(x.id)) }, 'Report')],
@@ -2072,7 +2193,7 @@ function reportView(postId) {
 }
 
 // ---------- flags ----------
-const FLAG_TITLE = { location: 'Address or location', name: 'Name', other: 'Something else', branch: 'Branch or chain' };
+const FLAG_TITLE = { location: 'Address or location', name: 'Name', other: 'Something else', branch: 'Branch or chain', hours: 'Opening hours' };
 const chainWord = (x) => (x.chain ? `Branch of ${x.chainName}` : 'Not a branch');
 const whereText = (x) => [x.address, levelName(x.level), x.unit && `Unit ${x.unit}`].filter(Boolean).join(' · ');
 let flagLayer = null;
@@ -2101,6 +2222,9 @@ function flagCard(p, f) {
     rows = [cmp('Old name', 'now', f.before.name), cmp('New name', 'new', f.after.name)];
   } else if (f.kind === 'branch') {
     rows = [cmp('Now', 'now', chainWord(f.before)), cmp('Should be', 'new', chainWord(f.after))];
+  } else if (f.kind === 'hours') {
+    const cell = (label, cls, hours) => h('div', { class: `cmp ${cls}` }, h('small', null, label), hours ? hoursTable(hours) : h('p', null, 'None'));
+    rows = [cell('On the map now', 'now', f.before.hours), cell('Should be', 'new', f.after.hours)];
   } else {
     rows = [cmp('What they say', 'new', f.after.note)];
   }
@@ -2212,7 +2336,7 @@ function flagBranch(p) {
   const form = h('form', { class: 'form', novalidate: true },
     h('div', { class: 'cmp now' }, h('small', null, 'Now'), h('p', null, now)),
     formField(fields, 'chain', 'Which chain is it really?', find), chosen,
-    h('p', { class: 'muted small' }, 'Once 5 people send or agree with the same answer, it changes. Its photos, Food Moments and thumbs go with it.'), submit);
+    h('p', { class: 'muted small' }, 'Once 5 people send or agree with the same answer, it changes. Its photos, Food Moments and thumbs stay with it.'), submit);
   form.addEventListener('submit', sendFlag(form, submit, fields, p, 'branch', () => (picked === null ? { chain: null } : picked.key ? { chain: picked.key } : { name: picked.name })));
   show(head('Wrong branch or chain', p.name, { back: flagBack(p) }), h('div', { class: 'scroll' }, form));
   snap('full');
@@ -2222,7 +2346,7 @@ function flagOther(p) {
   state.view = 'form';
   const fields = {};
   const note = h('textarea', { class: 'in', rows: 5, maxlength: 500,
-    placeholder: 'For example: the halal certificate on the wall ran out in March. Or: they started selling beer.' });
+    placeholder: 'For example: the halal certificate on the wall ran out in March.' });
   const submit = h('button', { class: 'btn primary wide', type: 'submit' }, 'Send flag');
   const form = h('form', { class: 'form', novalidate: true },
     formField(fields, 'note', 'What is wrong?', note),
@@ -2276,7 +2400,8 @@ function renderFlagLocation() {
 function startPin() {
   needLogin(() => {
     state.flagDraft = null;
-    state.draft = { name: '', level: 1, unit: '', address: '', type: '', certified: false, muslimOwned: false, certBody: '', note: '', dineIn: false, confident: false };
+    state.draft = { name: '', level: 1, unit: '', address: '', type: '', certified: false, muslimOwned: false, muslimFriendly: false, certBody: '', note: '', dineIn: false, confident: false,
+      hoursBox: hoursModel(null), photo: null };
     aim();
   });
 }
@@ -2526,22 +2651,40 @@ function renderForm() {
     if (home) { d.unit = ''; d.level = 1; floor.querySelector('input').value = ''; sync(); }
     floor.hidden = home;
   };
+  // A photo of the outside: kept in the draft, and sent once the place is on the map.
+  const photoBox = h('div');
+  const drawPhoto = () => photoBox.replaceChildren(...[
+    d.photo && h('div', { class: 'proof' }, h('img', { src: d.photo.data, alt: 'Your photo of the outside' }),
+      h('button', { class: 'link danger', type: 'button', onclick: () => { d.photo = null; drawPhoto(); } }, 'Remove photo')),
+    !d.photo && photoButtons((photo) => { d.photo = photo; drawPhoto(); })].filter(Boolean));
+  drawPhoto();
+  // What they promise depends on why it is halal: nobody can say "without doubt" where alcohol is sold.
+  const warn = h('p', { class: 'waswas' }, '🍷 ', WASWAS);
+  const sure = check('confident', '');
+  syncers.push(() => {
+    warn.hidden = !d.muslimFriendly;
+    sure.querySelector('span').textContent = d.muslimFriendly ? 'I checked: the meat is halal, and alcohol is sold here.' : 'A Muslim can eat here confidently, without doubt.';
+    sure.querySelector('input').checked = d.confident;
+  });
   const form = h('form', { class: 'form', novalidate: true },
     field('name', 'Name of the place', input('name', { maxlength: 80, also: chainRow.typed })),
     field('chain', '', chainRow.el),
     floor,
     field('address', 'Address', addressField),
-    field('halal', 'Why is it halal?', h('div', { class: 'cards' }, toggles([
+    field('halal', 'Why is it halal?', h('div', null, h('div', { class: 'cards' }, toggles([
       ['certified', { class: 'card c' }, h('b', null, h('i', { style: { background: 'var(--leaf)' } }), 'Halal certified'), h('small', null, 'Has an official certificate')],
-      ['muslimOwned', { class: 'card m' }, h('b', null, h('i', { style: { background: 'var(--mango)' } }), 'Muslim-owned'), h('small', null, 'Run by a Muslim')]
-    ], (k) => d[k], (k) => { d[k] = !d[k]; })), '(pick one or both)'),
+      ['muslimOwned', { class: 'card m' }, h('b', null, h('i', { style: { background: 'var(--mango)' } }), 'Muslim-owned'), h('small', null, 'Run by a Muslim')],
+      ['muslimFriendly', { class: 'card f' }, h('b', null, h('i', { style: { background: 'var(--wine)' } }), 'Muslim-friendly'), h('small', null, 'The meat is halal, but alcohol is sold here')]
+    ], (k) => d[k], (k) => { const was = d.muslimFriendly; pickHalal(d, k); if (was !== d.muslimFriendly) d.confident = false; })), warn)),
     cert,
     field('type', 'Kind of place', h('div', { class: 'types' },
       toggles(Object.entries(TYPES).map(([id, t]) => [id, { class: 'type' }, h('span', { 'aria-hidden': 'true' }, t.icon), t.label]), (id) => d.type === id, (id) => { d.type = id; }))),
     field('kinds', 'What kind of place is this?', kindPicker({ picked: d.kinds || [], onChange: (k) => { d.kinds = k; atHome(); } }), `(up to ${PLACE_KIND_MAX}, optional)`),
+    field('hours', 'Opening hours', hoursEditor(d.hoursBox), '(optional)'),
+    field('photo', 'Photo of the outside', photoBox, '(optional)'),
     field('note', 'Tip', note, '(optional)'),
     field('dineIn', '', check('dineIn', 'Anyone can buy food here, to eat here, take away or have delivered. It is not catering or a factory.')),
-    field('confident', '', check('confident', 'A Muslim can eat here confidently, without doubt.')),
+    field('confident', '', sure),
     h('p', { class: 'muted small' }, 'Your pin shows as unconfirmed (grey) until other people confirm it.'),
     choice,
     submit,
@@ -2574,13 +2717,15 @@ function renderForm() {
       return;
     }
     try {
-      const place = await rpc('create_place', { place: { ...d, chainPick: undefined, chain: d.chainPick === undefined ? undefined : d.chainPick && d.chainPick.key } });
+      const place = await rpc('create_place', { place: { ...d, photo: undefined, hoursBox: undefined, hours: hoursOf(d.hoursBox), chainPick: undefined, chain: d.chainPick === undefined ? undefined : d.chainPick && d.chainPick.key } });
       if (place.slug) announce(`/food/${encodeURIComponent(place.slug)}`);
       // The pinner's own answer to "What kind of place is this?": their one submission for it.
       if (d.kinds?.length) await rpc('submit_place_kind', { place_id: place.id, kinds: d.kinds }).catch((e) => toast(e.message));
+      // The pin stays even when only the photo could not be sent.
+      const photoSent = !d.photo || await rpc('add_photo', { place_id: place.id, image: d.photo }).then(() => true, () => false);
       state.draft = null;
       celebrate();
-      toast('Pinned! Ask friends who know it to confirm.');
+      toast(photoSent ? 'Pinned! Ask friends who know it to confirm.' : 'Pinned, but the photo did not go through. Add it with "Add a photo" on this card.', photoSent ? undefined : 8000);
       go(place.id);
       load();
     } catch (err) {
@@ -2894,7 +3039,7 @@ function accountTab(pr, line) {
           try {
             await saveProfile({ strict: k });
             applyStrict(true);
-            toast(k === 'certified' ? 'The map now starts with halal-certified places only.' : 'The map shows certified and Muslim-owned places.');
+            toast(k === 'certified' ? 'The map now starts with halal-certified places only.' : 'The map shows certified, Muslim-owned and Muslim-friendly places.');
             meView();
           } catch (e) { toast(e.message); }
         } }, label)))),
@@ -3189,13 +3334,12 @@ function nearSpot(a, { ask = false, list = false } = {}) {
 }
 
 // ---------- filters, sheet, boot ----------
-// What the map shows. Food ticks add up: both on is every spot, one on is just that kind, none on hides food.
-const FILTER_DEFAULT = { certified: true, muslim: true, fav: false, mosque: true, musollah: true, where: '' };
+// What the map shows. Food ticks add up: all on is every spot, one on is just that kind, none on hides food.
+const FILTER_DEFAULT = { certified: true, muslim: true, friendly: true, fav: false, mosque: true, musollah: true, where: '' };
 const FUNNEL = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h18l-7 8.5V19l-4 2v-7.5z"/></svg>';
 state.filter = { ...FILTER_DEFAULT };
 function foodKind() {
-  const f = state.filter;
-  return f.certified && f.muslim ? 'all' : f.certified ? 'certified' : f.muslim ? 'muslim' : null;
+  return ['certified', 'muslim', 'friendly'].filter((k) => state.filter[k]).join(',') || null;
 }
 const filtersChanged = () => Object.keys(FILTER_DEFAULT).filter((k) => state.filter[k] !== FILTER_DEFAULT[k]).length;
 function paintFilters() {
@@ -3258,6 +3402,7 @@ function buildFilters() {
     h('p', { class: 'f-head' }, 'Food'),
     row('certified', dot('var(--leaf)'), 'Halal certified'),
     row('muslim', dot('var(--mango)'), 'Muslim-owned'),
+    row('friendly', dot('var(--wine)'), h('span', null, 'Muslim-friendly ', h('small', null, '(alcohol sold)'))),
     row('fav', h('i', { class: 'heart' }, '♥'), 'Favourites'),
     h('p', { class: 'f-head' }, 'Where'),
     h('label', { class: 'f-row f-where' }, h('span', { class: 'f-icon', 'aria-hidden': 'true' }, '📍'), h('span', { class: 'sr-only' }, 'Kind of place'),
@@ -3329,15 +3474,16 @@ function avatarEl(who, cls = 'mini-av') {
   return h('span', { class: cls, 'aria-hidden': 'true', style: { background: COLOURS[who?.colour] || COLOURS.leaf } },
     who?.avatar || (who?.name || '?').trim().charAt(0).toUpperCase());
 }
-/** "Certified only" people start with Muslim-owned-only places hidden. Once per sign-in, or right away when changed. */
+/** "Certified only" people start with the Muslim-owned-only and Muslim-friendly places hidden. Once per sign-in, or right away when changed. */
 let strictDone = null;
 function applyStrict(now = false) {
   const pr = account.user && account.profile;
   const key = pr ? `${account.user.id}:${pr.strict}` : null;
   if (!pr || (!now && strictDone === key)) return;
   strictDone = key;
-  FILTER_DEFAULT.muslim = pr.strict !== 'certified';
-  if (state.filter.muslim !== FILTER_DEFAULT.muslim) { state.filter.muslim = FILTER_DEFAULT.muslim; paintFilters(); load(); }
+  const on = pr.strict !== 'certified';
+  FILTER_DEFAULT.muslim = FILTER_DEFAULT.friendly = on;
+  if (state.filter.muslim !== on || state.filter.friendly !== on) { state.filter.muslim = state.filter.friendly = on; paintFilters(); load(); }
 }
 function applyPrayerSetting() { document.body.classList.toggle('no-prayer', !!store.get('prayerOff')); }
 

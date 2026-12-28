@@ -18,6 +18,10 @@ h3 { font-size: 18px; margin: 20px 0 4px; font-weight: 900; }
 .tag { padding: 4px 12px; border-radius: 14px; font-size: 15px; font-weight: 800; background: var(--mist); }
 .tag.certified { background: var(--leaf-soft); color: #075b3a; }
 .tag.muslim { background: var(--mango-soft); color: var(--mango-ink); }
+.tag.friendly { background: #fbe9ee; color: #7a1f3d; }
+.waswas { padding: 10px 12px; border-radius: 12px; background: #fbe9ee; color: #7a1f3d; font-weight: 800; }
+.hours dl { display: grid; grid-template-columns: auto 1fr; gap: 2px 14px; margin: 6px 0 12px; }
+.hours dd { margin: 0; font-weight: 700; }
 .tag small { font-weight: 700; opacity: .8; }
 .where { padding: 14px 16px; border-radius: 16px; background: var(--mist); line-height: 1.45; overflow-wrap: break-word; }
 .note { padding-left: 14px; border-left: 4px solid #ffb020; }

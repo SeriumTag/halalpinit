@@ -1,5 +1,5 @@
 // Turns place, post and blogger data into plain HTML pages that search engines can read.
-import { kindText, TYPES, levelName, navLinks, badgeText, spotOf, MUIS_URL, inSingapore, AREAS, townOf, spotAreaOf, formatPost, plainPost, trustLine, dishText, postcodeIn, ratingOf } from '../../public/shared.js';
+import { kindText, TYPES, levelName, navLinks, badgeText, spotOf, MUIS_URL, inSingapore, AREAS, townOf, spotAreaOf, formatPost, plainPost, trustLine, dishText, postcodeIn, ratingOf, WASWAS, hoursLines, hoursLd } from '../../public/shared.js';
 export { ratingOf };
 
 const CONFIRM_AT = 5;
@@ -71,7 +71,7 @@ const momentCard = (x) => `<div class="moment" id="moment-${Number(x.id) || 0}">
 
 const countryOf = (p) => (inSingapore(p) ? 'SG' : 'MY');
 /** Plain-words halal status, without emoji: for search engines and AI answers. */
-const halalWords = (p, info) => trustLine(p, info).replace(/^[✅⚠️\uFE0F\s]+/u, '');
+const halalWords = (p, info) => trustLine(p, info).replace(/^[✅⚠️🍷\uFE0F\s]+/u, '');
 
 function restaurantLd(p, origin, { info = {}, moments = [], rating = null, image = null } = {}) {
   const type = TYPES[p.type] || { label: 'Restaurant' };
@@ -80,17 +80,19 @@ function restaurantLd(p, origin, { info = {}, moments = [], rating = null, image
   const facts = [
     p.certified && { name: `Halal certified${p.certBody && p.certBody !== 'Other' ? ` by ${p.certBody}` : ''}`, value: true },
     p.muslimOwned && { name: 'Muslim-owned', value: true },
+    p.muslimFriendly && { name: 'Halal meat, alcohol sold (Muslim-friendly)', value: true },
     info.confirmers && { name: `Halal status confirmed by ${info.confirmers} diners`, value: true }
   ].filter(Boolean).map((x) => ({ '@type': 'LocationFeatureSpecification', ...x }));
   return {
     '@context': 'https://schema.org', '@type': 'Restaurant', name: p.name, url: `${origin}/food/${p.slug}`,
-    description: `${p.name} is a halal ${type.label.toLowerCase()}${area ? ` at ${area}` : ''}. ${halalWords(p, info)}.`,
-    servesCuisine: ['Halal', type.label],
-    keywords: ['halal', p.certified && `${p.certBody && p.certBody !== 'Other' ? `${p.certBody} ` : ''}certified`, p.muslimOwned && 'Muslim-owned', info.topDish?.name, area].filter(Boolean).join(', '),
+    description: `${p.name} is a ${p.muslimFriendly ? '' : 'halal '}${type.label.toLowerCase()}${area ? ` at ${area}` : ''}. ${halalWords(p, info)}.${p.muslimFriendly ? ` ${WASWAS}` : ''}`,
+    servesCuisine: p.muslimFriendly ? [type.label] : ['Halal', type.label],
+    keywords: [p.muslimFriendly ? 'Muslim-friendly' : 'halal', p.certified && `${p.certBody && p.certBody !== 'Other' ? `${p.certBody} ` : ''}certified`, p.muslimOwned && 'Muslim-owned', info.topDish?.name, area].filter(Boolean).join(', '),
     address: { '@type': 'PostalAddress', streetAddress: p.address, ...(area ? { addressLocality: area } : {}), ...(pc ? { postalCode: pc.code } : {}), addressCountry: countryOf(p) },
     geo: { '@type': 'GeoCoordinates', latitude: p.lat, longitude: p.lng },
     hasMap: navLinks(p).google,
     ...(image ? { image: origin + image } : {}),
+    ...(p.hours ? { openingHoursSpecification: hoursLd(p.hours) } : {}),
     ...(facts.length ? { amenityFeature: facts } : {}),
     ...(rating ? { aggregateRating: { '@type': 'AggregateRating', ratingValue: rating.value, ratingCount: rating.n, bestRating: 5, worstRating: 1 } } : {}),
     ...(moments.length ? { review: moments.map((x) => ({
@@ -109,8 +111,10 @@ function quickAnswers(p, info, rating) {
   const dish = dishText(info);
   const qa = [
     [`Is ${p.name} halal?`, p.flagged ? 'Someone has flagged it and it is being checked. Check again before you go.'
+      : p.muslimFriendly ? `The meat is halal, but alcohol is sold there, and it is not halal certified. If you are waswas (in doubt), do not eat there. ${halalWords(p, info)}.`
       : (p.certified && p.certifiedConfirmed) || (p.muslimOwned && p.muslimConfirmed) ? `Yes: ${halalWords(p, info)}.` : `${halalWords(p, info)}.`],
     [`Where is ${p.name}?`, `${where}.`],
+    p.hours && [`When is ${p.name} open?`, `${hoursLines(p.hours).map(([d, t]) => `${d}: ${t}`).join('. ')}.`],
     dish && [`What do people order at ${p.name}?`, `${dish.replace(/^People order: /, '').replace(/^Tried here: /, 'Someone tried: ')}.`],
     rating && [`Is ${p.name} worth going to?`, `Diners rate it ${rating.value} out of 5 (from ${rating.n}). ${p.worth.two} say it is a must try.`]
   ].filter(Boolean);
@@ -133,12 +137,8 @@ function crumbs(trail, origin) {
 const areaLink = (a) => a && [a.name, `/halal/${a.slug}`];
 const placeTrail = (p) => [areaLink(townOf(p)), areaLink(spotAreaOf(p))].filter(Boolean);
 
-export function placeHtml({ place: shared, posts, info: all = {} }, origin) {
-  // Search pages stay about this one branch: its own rating, top dish and Food Moments. What the chain shares is one line.
-  const p = { ...shared, worth: shared.worthHere || shared.worth };
-  const info = { ...all, nope: all.nopeHere ?? all.nope, topDish: 'topDishHere' in all ? all.topDishHere : all.topDish };
-  const chain = shared.chain;
-  const moments = posts.filter((x) => x.kind === 'moment' && !x.from);
+export function placeHtml({ place: p, posts, info = {} }, origin) {
+  const moments = posts.filter((x) => x.kind === 'moment');
   const blogs = posts.filter((x) => x.kind !== 'moment');
   const type = TYPES[p.type] || { label: 'Restaurant', icon: '🍽️' };
   const halal = badgeText(p, CONFIRM_AT).map((b) => b.text).join(', ');
@@ -156,13 +156,14 @@ export function placeHtml({ place: shared, posts, info: all = {} }, origin) {
 <article>
 <p class="kicker">${type.icon} ${esc(type.label)}</p>
 <h1>${esc(p.name)}</h1>
-${badges(p)}
+${badges(p)}${p.muslimFriendly ? `
+<p class="waswas">🍷 ${esc(WASWAS)}</p>` : ''}
 <p class="where">${spotOf(p) ? `<b>${spotOf(p).icon} ${esc(spotOf(p).name)}</b><br>` : ''}${kindText(p) ? `<span class="kind">Kind of place: ${esc(kindText(p))}</span><br>` : ''}${floorOf(p) ? `<b>${esc(floorOf(p))}</b><br>` : ''}${esc(p.address)}</p>
-${inSingapore(p) ? `<p class="muis">Double-check it yourself on the <a href="${MUIS_URL}" rel="noopener">MUIS site</a>: search for this place on MUIS's own list of halal-certified places.</p>
+${p.hours ? `<div class="hours"><b>Opening hours</b><dl>${hoursLines(p.hours).map(([d, t]) => `<dt>${esc(d)}</dt><dd>${esc(t)}</dd>`).join('')}</dl></div>
+` : ''}${inSingapore(p) && !p.muslimFriendly ? `<p class="muis">Double-check it yourself on the <a href="${MUIS_URL}" rel="noopener">MUIS site</a>: search for this place on MUIS's own list of halal-certified places.</p>
 ` : ''}${rating ? `<p class="rating">★ ${rating.value} out of 5 · from ${rating.n} diners</p>
 ` : ''}<p class="worth">👍 ${p.worth.one} would come back · 👍👍 ${p.worth.two} say must try</p>
-${chain ? `<p class="worth">All ${chain.branches} ${esc(chain.name)} branches in ${chain.country === 'SG' ? 'Singapore' : 'Malaysia'}: 👍 ${shared.worth.one} · 👍👍 ${shared.worth.two}</p>
-` : ''}${p.note ? `<p class="note">${esc(p.note)}</p>` : ''}
+${p.note ? `<p class="note">${esc(p.note)}</p>` : ''}
 ${goThere(p)}
 </article>
 ${qa.html}
@@ -228,7 +229,9 @@ export function areaHtml({ area: a, places }, origin) {
   const trail = crumbs([['Areas', '/halal'], ...(town ? [areaLink(town)] : []), [a.name, path]], origin);
   const count = (f) => places.filter(f).length;
   const certified = count((p) => p.certified), muslim = count((p) => p.muslimOwned);
-  const n = places.length;
+  const friendly = count((p) => p.muslimFriendly);
+  const n = places.length - friendly; // Muslim-friendly places sell alcohol: listed apart, never counted as halal places
+  const halal = places.filter((p) => !p.muslimFriendly);
   const spots = a.kind === 'town'
     ? [...new Map(places.map(spotAreaOf).filter(Boolean).map((s) => [s.slug, s])).values()].sort((x, y) => x.name.localeCompare(y.name)) : [];
   const row = (p) => {
@@ -241,15 +244,16 @@ export function areaHtml({ area: a, places }, origin) {
     origin, path, noindex: n === 0,
     title: `${areaTitle(a)} | HalalPinIt`,
     description: clip(n
-      ? `${n} halal place${n > 1 ? 's' : ''} ${a.kind === 'town' ? 'in' : 'at'} ${a.name}${a.kind === 'my' ? `, ${a.town}` : ''}: ${certified} halal certified, ${muslim} Muslim-owned. Including ${places.slice(0, 3).map((p) => p.name).join(', ')}.`
+      ? `${n} halal place${n > 1 ? 's' : ''} ${a.kind === 'town' ? 'in' : 'at'} ${a.name}${a.kind === 'my' ? `, ${a.town}` : ''}: ${certified} halal certified, ${muslim} Muslim-owned. Including ${halal.slice(0, 3).map((p) => p.name).join(', ')}.`
       : `Halal places at ${a.name} will show here once someone pins them on HalalPinIt.`, 160),
     jsonLd: [n ? { '@context': 'https://schema.org', '@type': 'ItemList', name: areaTitle(a), numberOfItems: n,
-      itemListElement: places.slice(0, SHOW).map((p, i) => ({ '@type': 'ListItem', position: i + 1, url: `${origin}/food/${p.slug}`, name: p.name })) } : null, trail.ld],
+      itemListElement: halal.slice(0, SHOW).map((p, i) => ({ '@type': 'ListItem', position: i + 1, url: `${origin}/food/${p.slug}`, name: p.name })) } : null, trail.ld],
     body: `${trail.html}
 <h1>${a.icon} ${esc(areaTitle(a))}</h1>
 <p>${n ? `${n} halal place${n > 1 ? 's' : ''} pinned by the community: ${certified} halal certified, ${muslim} Muslim-owned.` : 'No halal places pinned here yet. Know one? Pin it on the map for everyone.'}</p>
 ${spots.length ? `<section><h2>Malls and MRT stations</h2><p>${spots.map((s) => `<a href="/halal/${esc(s.slug)}">${esc(s.name)}</a>`).join(' · ')}</p></section>` : ''}
-${n ? `<section><h2>Places</h2>\n${places.slice(0, SHOW).map(row).join('\n')}${n > SHOW ? `\n<p class="muted">And ${n - SHOW} more on the map.</p>` : ''}</section>` : ''}
+${n ? `<section><h2>Places</h2>\n${halal.slice(0, SHOW).map(row).join('\n')}${n > SHOW ? `\n<p class="muted">And ${n - SHOW} more on the map.</p>` : ''}</section>` : ''}
+${friendly ? `<section><h2>Muslim-friendly (alcohol sold)</h2>\n<p class="waswas">🍷 Halal meat, but alcohol is sold at these places. If you are waswas (in doubt), do not eat there.</p>\n${places.filter((p) => p.muslimFriendly).slice(0, SHOW).map(row).join('\n')}</section>` : ''}
 <div class="go"><a class="btn primary" href="/">Open the map</a></div>`
   });
 }

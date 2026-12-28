@@ -1,7 +1,7 @@
 // The search-engine pages: right content, meta tags, structured data, and user text always escaped.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { placeHtml, postHtml, bloggerHtml, sitemapXml, ratingOf } from '../netlify/lib/render.mjs';
+import { placeHtml, postHtml, bloggerHtml, areaHtml, sitemapXml, ratingOf } from '../netlify/lib/render.mjs';
 import { navLinks } from '../public/shared.js';
 
 const origin = 'https://halal.example';
@@ -265,13 +265,33 @@ test('place page for Google: honest rating, Food Moments as reviews, halal facts
   assert.match(jb, /<meta name="geo.region" content="MY">/);
 });
 
-test('a chain branch page: only its own rating and Food Moments for Google, plus one line for the chain', () => {
-  const moment = { kind: 'moment', body: 'Crispy and hot, worth the queue at lunch time today.', excerpt: 'Crispy', penName: 'Aisha', createdAt: '2026-12-01T00:00:00Z', image: null };
-  const own = { ...moment, id: 901, title: 'Own Wings' }, other = { ...moment, id: 902, title: 'Other Wings', from: { id: 5, name: 'X' } };
-  const html = placeHtml({ place: { ...place, worth: { one: 50, two: 60 }, worthHere: { one: 1, two: 2 }, chain: { key: 'x', name: 'Xy <b>', branches: 7, country: 'SG' } },
-    posts: [own, other], info: { nope: 9, nopeHere: 1, topDish: { name: 'Other Wings', n: 9 }, topDishHere: null } }, origin);
-  assert.match(html, /"ratingValue":4,"ratingCount":4/);
-  assert.match(html, /Own Wings/);
-  assert.doesNotMatch(html, /Other Wings/);
-  assert.match(html, /All 7 Xy &lt;b&gt; branches in Singapore: 👍 50 · 👍👍 60/);
+test('a place page with opening hours: the week in words, a quick answer, and for Google', () => {
+  const day = [['10:00', '22:00']];
+  const hours = { mon: day, tue: day, wed: day, thu: day, fri: [['10:00', '13:00'], ['14:30', '01:00']], sat: [['00:00', '24:00']], sun: [] };
+  const html = placeHtml({ place: { ...place, hours }, posts: [] }, origin);
+  assert.match(html, /<dt>Monday to Thursday<\/dt><dd>10 am to 10 pm<\/dd><dt>Friday<\/dt><dd>10 am to 1 pm, 2:30 pm to 1 am<\/dd><dt>Saturday<\/dt><dd>Open 24 hours<\/dd><dt>Sunday<\/dt><dd>Closed<\/dd>/);
+  assert.match(html, /<h3>When is Nasi Corner .* open\?<\/h3>/);
+  const spec = jsonLd(html).openingHoursSpecification;
+  assert.equal(spec.length, 7);
+  assert.deepEqual(spec[0], { '@type': 'OpeningHoursSpecification', dayOfWeek: 'https://schema.org/Monday', opens: '10:00', closes: '22:00' });
+  assert.deepEqual([spec[6].opens, spec[6].closes], ['00:00', '23:59']);
+  assert.doesNotMatch(placeHtml({ place, posts: [] }, origin), /Opening hours|openingHours/);
+});
+
+const friendly = { ...place, name: 'Pub Grub', slug: 'pub-grub-8', certified: false, certifiedConfirmed: false, certBody: '', muslimOwned: false, muslimFriendly: true, friendlyConfirmed: true, votes: { muslim_friendly: 5 } };
+test('a Muslim-friendly page warns about the alcohol and never says it is simply halal', () => {
+  const html = placeHtml({ place: friendly, posts: [] }, origin);
+  assert.match(html, /<p class="waswas">🍷 Halal meat, but alcohol is sold here\. If you are waswas \(in doubt\), do not eat here\.<\/p>/);
+  assert.match(html, /<title>Pub Grub: Muslim-friendly \(alcohol sold\)/);
+  assert.match(html, /<h3>Is Pub Grub halal\?<\/h3><p>The meat is halal, but alcohol is sold there/);
+  assert.doesNotMatch(html, /class="muis"|is a halal/);
+  assert.deepEqual(jsonLd(html).servesCuisine, ['Restaurant']);
+});
+test('an area page lists Muslim-friendly places apart and does not count them as halal places', () => {
+  const area = { kind: 'mall', slug: 'x-mall', name: 'X Mall', icon: '🏬' };
+  const html = areaHtml({ area, places: [place, friendly] }, origin);
+  assert.match(html, /1 halal place pinned by the community/);
+  assert.match(html, /<h2>Muslim-friendly \(alcohol sold\)<\/h2>/);
+  assert.equal(jsonLd(html).numberOfItems, 1);
+  assert.match(areaHtml({ area, places: [friendly] }, origin), /noindex/);
 });

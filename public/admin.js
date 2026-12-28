@@ -1,6 +1,6 @@
 // Admin page: owner claims, writers, Food Moments, held photos (and older blog posts). The database checks the admin role on every call.
 import { $, h, toast, rpc, account, onAccount, startAccount, openAuth, logout } from './core.js';
-import { matchLogos } from './shared.js';
+import { matchLogos, hoursLines } from './shared.js';
 
 let tab = 'claims';
 // Tell search engines about a post the moment it goes up.
@@ -152,7 +152,7 @@ async function dupsList(decide) {
 }
 
 // ---------- flags ----------
-const KIND = { location: 'Address or location', name: 'Name', other: 'Something else' };
+const KIND = { location: 'Address or location', name: 'Name', other: 'Something else', branch: 'Branch or chain', hours: 'Opening hours' };
 const where = (x) => [x.address, x.level == null ? '' : x.level < 0 ? `Basement ${-x.level}` : x.level === 0 ? 'Ground floor' : `Level ${x.level}`, x.unit && `Unit ${x.unit}`].filter(Boolean).join(' · ');
 function flagBody(f) {
   if (f.kind === 'location') {
@@ -162,6 +162,8 @@ function flagBody(f) {
   }
   const chainWord = (x) => (x.chain ? `Branch of ${x.chainName}` : 'Not a branch');
   if (f.kind === 'branch') return [h('p', null, h('b', null, 'Now: '), chainWord(f.before)), h('p', null, h('b', null, 'Suggested: '), chainWord(f.after))];
+  const hoursWord = (x) => (x.hours ? hoursLines(x.hours).map(([d, t]) => `${d}: ${t}`).join(' · ') : 'None');
+  if (f.kind === 'hours') return [h('p', null, h('b', null, 'Now: '), hoursWord(f.before)), h('p', null, h('b', null, 'Suggested: '), hoursWord(f.after))];
   if (f.kind === 'name') return [h('p', null, h('b', null, 'Now: '), f.before.name), h('p', null, h('b', null, 'Suggested: '), f.after.name)];
   return [h('p', { style: { 'white-space': 'pre-line' } }, f.after.note)];
 }
@@ -197,10 +199,10 @@ function flagsList(fl, out, decide) {
     h('p', { class: 'muted' }, 'Problems people described in their own words. Check it (for example by calling the shop). Then take the place off the map, or mark it done once it is sorted, or drop it.'),
     ...(fl.waiting.length ? fl.waiting.map((f) => card(f, true)) : [h('p', { class: 'muted' }, 'Nothing waiting.')]),
     h('h3', null, 'Flagged out (taken off the map)'),
-    h('p', { class: 'muted' }, 'Places the community took off (5 people said it closed, lost its certificate, is no longer Muslim-owned, or is not halal any more), and MUIS certificates that ran out. If one was a mistake, put it back.'),
+    h('p', { class: 'muted' }, 'Places the community took off (5 people said it closed, lost its certificate, is no longer Muslim-owned or Muslim-friendly, or is not halal any more), and MUIS certificates that ran out. If one was a mistake, put it back.'),
     ...(out.length ? out.map(gone) : [h('p', { class: 'muted' }, 'None yet.')]),
     h('h3', null, 'Still being checked by the community'),
-    h('p', { class: 'muted' }, 'Wrong address or name. 5 yes votes change it by themselves; you can apply or drop any of them straight away.'),
+    h('p', { class: 'muted' }, 'Wrong address, name, chain or opening hours. 5 yes votes change it by themselves; you can apply or drop any of them straight away.'),
     ...(fl.open.length ? fl.open.map((f) => card(f, false)) : [h('p', { class: 'muted' }, 'No open flags.')])
   ];
 }

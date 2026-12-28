@@ -3,6 +3,8 @@ import { rpc, originOf } from '../lib/supabase.mjs';
 import { placeHtml, postHtml, bloggerHtml, areaHtml, areaIndexHtml, notFoundHtml } from '../lib/render.mjs';
 import { areaBySlug, inArea } from '../../public/shared.js';
 
+const ALL = 'certified,muslim,friendly';
+
 /** The places on an area's page, using the same public database functions as the map. */
 export async function areaPlaces(a, call = rpc) {
   let near;
@@ -10,9 +12,9 @@ export async function areaPlaces(a, call = rpc) {
     // A Singapore mall or station: find one place with its postal code, then everything close by with the same code.
     const first = (await Promise.all(a.codes.map((q) => call('search_places', { q })))).flat()[0];
     if (!first) return [];
-    near = await call('places_near', { lat: first.lat, lng: first.lng, radius: 600 });
+    near = await call('places_near', { lat: first.lat, lng: first.lng, radius: 600, kind: ALL });
   } else {
-    near = await call('places_near', { lat: a.lat, lng: a.lng, radius: a.kind === 'town' ? 2500 : 5000 });
+    near = await call('places_near', { lat: a.lat, lng: a.lng, radius: a.kind === 'town' ? 2500 : 5000, kind: ALL });
   }
   return near.filter((p) => p.status !== 'removed' && inArea(p, a))
     .sort((x, y) => (y.status === 'confirmed') - (x.status === 'confirmed') || x.name.localeCompare(y.name));

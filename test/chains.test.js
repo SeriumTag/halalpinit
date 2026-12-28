@@ -1,4 +1,4 @@
-// Branches of one chain in one country share photos, Food Moments and thumbs; halal status stays each branch's own.
+// Branches of one chain share only the logo: photos, Food Moments, thumbs and halal status are each location's own.
 import { test, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { createLocalSupabase } from '../scripts/local-supabase.mjs';
@@ -47,23 +47,29 @@ test('the chain comes from the name: other spellings join, everyday names do not
   assert.deepEqual([(await detail(b)).worth, (await detail(b)).chain], [{ one: 0, two: 0 }, null]);
 });
 
-test('thumbs add up over the branches of one country, one per person per branch', async () => {
+test('thumbs are each branch\'s own', async () => {
   const a = await pin({ name: 'Thumby Burgers @ Jurong' }), b = await pin({ name: 'Thumby Burgers @ Woodlands' });
   const my = await pin({ name: 'Thumby Burgers', ...jb });
   await ok('set_worth', { place_id: a.id, level: 1 }, U[1]);
   await ok('set_worth', { place_id: b.id, level: 1 }, U[1]);
   await ok('set_worth', { place_id: a.id, level: 2 }, U[2]);
   await ok('set_worth', { place_id: a.id, level: -1 }, U[3]);
-  await ok('set_worth', { place_id: my.id, level: 2 }, U[4]);
-  const da = await detail(a, U[2]), db = await detail(b, U[2]), dm = await detail(my);
-  assert.deepEqual(da.worth, { one: 2, two: 1 });
-  assert.deepEqual(db.worth, da.worth);
-  assert.deepEqual([da.worthHere, db.worthHere], [{ one: 1, two: 1 }, { one: 1, two: 0 }]);
-  assert.deepEqual([da.myWorth, db.myWorth], [2, 0]);
+  const da = await detail(a, U[2]), db = await detail(b, U[2]);
+  assert.deepEqual([da.worth, db.worth], [{ one: 1, two: 1 }, { one: 1, two: 0 }]);
+  assert.deepEqual([da.myWorth, db.myWorth, (await detail(a, U[3])).myWorth], [2, 0, -1]);
   assert.deepEqual(da.chain, { key: 'thumby burgers', name: 'Thumby Burgers', branches: 2, country: 'SG' });
-  assert.deepEqual([dm.worth, dm.chain], [{ one: 0, two: 1 }, null]);
+  assert.equal((await detail(my)).chain, null);
   const info = await ok('pick_info', { ids: [a.id, b.id] });
-  assert.deepEqual([info[b.id].nope, info[b.id].nopeHere, info[a.id].nopeHere], [1, 0, 1]);
+  assert.deepEqual([info[a.id].nope, info[b.id].nope], [1, 0]);
+});
+
+test('the logo is the one thing branches share', async () => {
+  const a = await pin({ name: 'Logo Laksa @ Jurong' }), b = await pin({ name: 'Logo Laksa @ Pasir Ris' });
+  await ok('admin_brand_logo', { brand_key: 'logo laksa', image }, admin);
+  const [la, lb] = [(await detail(a)).logo, (await detail(b)).logo];
+  assert.ok(la && lb);
+  const img = async (p) => (await ok('logo_image', { place_id: p.id }));
+  assert.deepEqual(await img(a), await img(b));
 });
 
 test('halal votes and closed reports stay with the branch', async () => {
@@ -80,44 +86,29 @@ test('halal votes and closed reports stay with the branch', async () => {
   assert.equal((await detail(a)).status, 'confirmed');
 });
 
-test('outside photos: 3 for the chain, one per person, votes shared, tagged with their branch', async () => {
-  const a = await pin({ name: 'Photo Fried @ Jurong' }), b = await pin({ name: 'Photo Fried @ Woodlands' }), my = await pin({ name: 'Photo Fried', ...jb });
+test('outside photos: 3 for each branch, one per person, never shown at another branch', async () => {
+  const a = await pin({ name: 'Photo Fried @ Jurong' }), b = await pin({ name: 'Photo Fried @ Woodlands' });
   await ok('add_photo', { place_id: a.id, image }, U[1]);
-  assert.match((await bad('add_photo', { place_id: b.id, image }, U[1])).message, /this chain/);
-  await ok('add_photo', { place_id: b.id, image }, U[2]);
-  await ok('add_photo', { place_id: b.id, image }, U[3]);
-  assert.match((await bad('add_photo', { place_id: a.id, image }, U[4])).message, /chain already has 3/);
-  const at = await ok('photos_for', { place_id: b.id }, U[4]);
-  assert.equal(at.photos.length, 3);
-  assert.equal(at.canAdd, false);
-  assert.deepEqual(at.photos.map((x) => x.from?.id ?? null), [null, null, a.id]);
-  assert.equal((await ok('photos_for', { place_id: my.id }, U[4])).photos.length, 0);
-  assert.equal((await ok('photos_for', { place_id: my.id }, U[4])).canAdd, true);
-  // A vote given at Woodlands on Jurong's photo comes back as Woodlands sees it, and shows at both.
-  const mine = at.photos[2].id;
-  const after = await ok('vote_photo', { photo_id: mine, up: true, at_place: b.id }, U[4]);
-  assert.deepEqual(after.photos.find((x) => x.id === mine).from.name, 'Photo Fried @ Jurong');
-  assert.equal((await ok('photos_for', { place_id: a.id })).photos.find((x) => x.id === mine).ups, 1);
-  assert.equal((await detail(a)).cover, (await detail(b)).cover);
-  assert.ok((await detail(a)).cover);
-  assert.equal((await detail(my)).cover, null);
+  assert.match((await bad('add_photo', { place_id: a.id, image }, U[1])).message, /already added a photo here/);
+  for (const u of U.slice(1, 4)) await ok('add_photo', { place_id: b.id, image }, u);
+  assert.match((await bad('add_photo', { place_id: b.id, image }, U[4])).message, /This place already has 3/);
+  const at = async (p) => (await ok('photos_for', { place_id: p.id }, U[4])).photos;
+  assert.deepEqual([(await at(a)).length, (await at(b)).length], [1, 3]);
+  assert.ok([...await at(a), ...await at(b)].every((x) => !x.from));
+  assert.notEqual((await detail(a)).cover, (await detail(b)).cover);
 });
 
-test('Food Moments show at every branch, its own first, with the branch they came from', async () => {
-  const a = await pin({ name: 'Moment Grill @ Jurong' }), b = await pin({ name: 'Moment Grill @ Woodlands' }), my = await pin({ name: 'Moment Grill', ...jb });
+test('Food Moments show only at the branch they were written for', async () => {
+  const a = await pin({ name: 'Moment Grill @ Jurong' }), b = await pin({ name: 'Moment Grill @ Woodlands' });
   const words = (x) => `Moment ${x} was tasty and warm, with a big portion and a fair price for lunch today.`;
   const m1 = await ok('save_moment', { place_id: b.id, dish: 'Wings', body: words('one'), image }, U[1]);
   const m2 = await ok('save_moment', { place_id: a.id, dish: 'Wings', body: words('two'), image }, U[2]);
   await ok('admin_review_post', { post_id: m1.id, approve: true }, admin);
   await ok('admin_review_post', { post_id: m2.id, approve: true }, admin);
-  const list = await ok('posts_for_place', { place_id: b.id });
-  assert.deepEqual(list.map((x) => [x.id, x.from?.id ?? null]), [[m1.id, null], [m2.id, a.id]]);
-  assert.equal((await ok('posts_for_place', { place_id: my.id })).length, 0);
-  const pics = await ok('moment_photos', { ids: [b.id], chain: true });
-  assert.deepEqual(pics.map((x) => [x.postId, x.from?.name ?? null]), [[m1.id, null], [m2.id, 'Moment Grill @ Jurong']]);
-  assert.equal((await ok('moment_photos', { ids: [b.id] })).length, 1);
-  const info = (await ok('pick_info', { ids: [b.id] }))[b.id];
-  assert.deepEqual([info.topDish.n, info.topDishHere.n], [2, 1]);
+  assert.deepEqual((await ok('posts_for_place', { place_id: b.id })).map((x) => x.id), [m1.id]);
+  // Copies of the app from before this still ask for the whole chain: they get this branch's too.
+  assert.deepEqual((await ok('moment_photos', { ids: [b.id], chain: true })).map((x) => x.postId), [m1.id]);
+  assert.equal((await ok('pick_info', { ids: [b.id] }))[b.id].topDish.n, 1);
 });
 
 test('pinning: by name, another chain, or not a branch', async () => {
@@ -145,7 +136,7 @@ test('pinning: by name, another chain, or not a branch', async () => {
   assert.equal((await chainOf(auto)).chain_key, 'something new too');
 });
 
-test('5 matching flags correct the chain and take its things along; 4 or the owner alone do not', async () => {
+test('5 matching flags correct the chain, and its things stay with it; 4 or the owner alone do not', async () => {
   const kebab = await pin({ name: 'Flaggy Kebabs @ Jurong' }), lost = await pin({ name: 'Flagy Kebab House' });
   await ok('set_worth', { place_id: lost.id, level: 2 }, U[6]);
   await ok('add_photo', { place_id: lost.id, image }, U[6]);
@@ -160,15 +151,14 @@ test('5 matching flags correct the chain and take its things along; 4 or the own
   assert.equal((await chainOf(lost)).chain_key, 'flagy kebab house');
   assert.equal((await ok('create_flag', flag, U[4])).length, 0);
   assert.deepEqual(await chainOf(lost), { chain_key: 'flaggy kebabs', chain_by: 'people', country: 'SG' });
-  assert.equal((await detail(kebab)).worth.two, 1);
-  assert.equal((await ok('photos_for', { place_id: kebab.id })).photos.length, 1);
+  assert.deepEqual([(await detail(kebab)).worth.two, (await detail(lost)).worth.two], [0, 1]);
+  assert.deepEqual([(await ok('photos_for', { place_id: kebab.id })).photos.length, (await ok('photos_for', { place_id: lost.id })).photos.length], [0, 1]);
   // Not a branch, a new chain, and what is refused.
   assert.equal((await bad('create_flag', flag, U[1])).hint, 'chain');
   assert.equal((await bad('create_flag', { ...flag, after: { name: 'Chicken Rice' } }, U[1])).hint, 'chain');
   assert.equal((await bad('create_flag', { ...flag, after: {} }, U[1])).hint, 'chain');
   await ok('create_flag', { ...flag, after: { chain: null } }, admin);
   assert.equal((await chainOf(lost)).chain_key, null);
-  assert.equal((await detail(kebab)).worth.two, 0);
   await ok('create_flag', { ...flag, after: { name: 'Brand New Chain' } }, admin);
   assert.equal((await chainOf(lost)).chain_key, 'brand new chain');
 });

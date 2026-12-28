@@ -130,6 +130,9 @@ export function navLinks(p) {
   };
 }
 
+/** Shown wherever a Muslim-friendly place is: the form, its card, its web page and shared pictures. */
+export const WASWAS = 'Halal meat, but alcohol is sold here. If you are waswas (in doubt), do not eat here.';
+
 /** Short words for what is known about a place's halal status. */
 export function badgeText(p) {
   const out = [];
@@ -138,6 +141,7 @@ export function badgeText(p) {
     out.push({ kind: 'certified', text: `Halal certified${by}`, sure: p.certifiedConfirmed, count: p.votes?.certified || 0 });
   }
   if (p.muslimOwned) out.push({ kind: 'muslim', text: 'Muslim-owned', sure: p.muslimConfirmed, count: p.votes?.muslim_owned || 0 });
+  if (p.muslimFriendly) out.push({ kind: 'friendly', text: 'Muslim-friendly (alcohol sold)', sure: p.friendlyConfirmed, count: p.votes?.muslim_friendly || 0 });
   return out.map((b) => ({ ...b, note: p.ownerConfirmed && b.sure ? 'Owner confirmed' : b.sure ? 'Confirmed' : 'Not confirmed yet' }));
 }
 
@@ -570,12 +574,12 @@ export const LOC_HELP = {
 // ---------- deciding where to eat ----------
 /**
  * How good a pick a place is, for "Top picks". Higher is better; null means never a pick (flagged, being checked,
- * closed or removed). p: a place from places_near; info: its pick_info (or {}); m: metres away.
+ * closed, removed, or selling alcohol). p: a place from places_near; info: its pick_info (or {}); m: metres away.
  *  Halal certainty first, then what people say (soft: 100 votes do not drown out 10), proof (moments, a photo),
  *  minus distance (2 km costs about as much as a strong "Must try" lead).
  */
 export function pickScore(p, info = {}, m = 0) {
-  if (!p || p.status === 'removed' || p.flagged) return null;
+  if (!p || p.status === 'removed' || p.flagged || p.muslimFriendly) return null;
   let s = p.certified && p.certifiedConfirmed ? 40 : p.muslimOwned && p.muslimConfirmed ? 34 : p.certified ? 20 : p.muslimOwned ? 16 : 0;
   if (p.muis) s += 6;
   const love = 2 * (p.worth?.two || 0) + (p.worth?.one || 0);
@@ -622,19 +626,19 @@ export function agoText(when, now = Date.now()) {
 export function trustLine(p, info = {}, now = Date.now()) {
   if (p.flagged) return '⚠️ Someone flagged this: being checked';
   const cert = p.certified ? `${p.certBody && p.certBody !== 'Other' ? p.certBody : 'Halal'} certified` : null;
-  const badge = [cert, p.muslimOwned && 'Muslim-owned'].filter(Boolean).join(', ') || 'Halal';
-  const sure = (p.certified && p.certifiedConfirmed) || (p.muslimOwned && p.muslimConfirmed);
+  const badge = [cert, p.muslimOwned && 'Muslim-owned', p.muslimFriendly && 'Muslim-friendly: halal meat, alcohol sold'].filter(Boolean).join(', ') || 'Halal';
+  const sure = badgeText(p).some((b) => b.sure);
   if (!sure) return `⚠️ ${badge} · not confirmed yet, be the first to check`;
-  const by = p.ownerConfirmed ? 'owner confirmed' : info.confirmers ? `confirmed by ${info.confirmers}` : p.muis ? 'on the MUIS list' : 'confirmed';
+  const by = p.ownerConfirmed ? 'owner confirmed' : info.confirmers ? `confirmed by ${info.confirmers}` : p.muis && p.certified ? 'on the MUIS list' : 'confirmed';
   const when = info.checkedAt ? agoText(info.checkedAt, now) : '';
-  return [`✅ ${badge}`, by, when && `last checked ${when}`].filter(Boolean).join(' · ');
+  return [`${p.muslimFriendly ? '🍷' : '✅'} ${badge}`, by, when && `last checked ${when}`].filter(Boolean).join(' · ');
 }
 
 /** "People order: Nasi lemak (4)", or "Tried here: Nasi lemak" for one Food Moment. */
 export function dishText(info = {}) {
   const d = info.topDish;
   if (!d?.name) return '';
-  return d.n > 1 ? `People order: ${d.name} (${d.n})` : `${'topDishHere' in info && !info.topDishHere ? 'Tried at another branch' : 'Tried here'}: ${d.name}`;
+  return d.n > 1 ? `People order: ${d.name} (${d.n})` : `Tried here: ${d.name}`;
 }
 
 // ---------- the Me page: avatar, food profile, levels ----------
@@ -776,12 +780,69 @@ export function brandKey(name) {
   return k || null;
 }
 
+// ---------- opening hours ----------
+// { mon: [['10:00', '22:00']], ... }: a day left out is not known, [] is closed, ['00:00', '24:00'] is all day.
+// Up to 2 times a day; a closing time at or before the opening time is the next morning. The database checks the same.
+export const DAYS = [['mon', 'Monday'], ['tue', 'Tuesday'], ['wed', 'Wednesday'], ['thu', 'Thursday'], ['fri', 'Friday'], ['sat', 'Saturday'], ['sun', 'Sunday']];
+const mins = (t) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
+/** "10 am", "9:30 pm", "midnight", "12 noon". */
+export function timeText(t) {
+  const m = mins(t) % 1440;
+  if (m === 0) return 'midnight';
+  if (m === 720) return '12 noon';
+  const hr = Math.floor(m / 60);
+  return `${hr % 12 || 12}${m % 60 ? `:${String(m % 60).padStart(2, '0')}` : ''} ${hr < 12 ? 'am' : 'pm'}`;
+}
+const allDay = ([o, c]) => o === '00:00' && c === '24:00';
+/** One day in words: "10 am to 10 pm", "Closed", "Open 24 hours", "Not known". */
+export const dayText = (slots) => (!slots ? 'Not known' : !slots.length ? 'Closed' : allDay(slots[0]) ? 'Open 24 hours'
+  : slots.map(([o, c]) => `${timeText(o)} to ${timeText(c)}`).join(', '));
+/** The week with equal days in a row joined: [['Monday to Friday', '10 am to 10 pm'], ['Saturday', 'Closed'], ...]. */
+export function hoursLines(hours) {
+  const out = [];
+  for (const [k, name] of DAYS) {
+    const text = dayText(hours?.[k]);
+    const last = out[out.length - 1];
+    if (last && last.text === text) last.to = name; else out.push({ from: name, to: null, text });
+  }
+  if (out.length === 1) return [['Every day', out[0].text]];
+  return out.map((x) => [x.to ? `${x.from} to ${x.to}` : x.from, x.text]);
+}
+/** Open right now, in Singapore and Malaysia time (UTC+8)? { open, text }, or null when today's hours are not known. */
+export function openNow(hours, now = Date.now()) {
+  if (!hours) return null;
+  const local = new Date(now + 8 * 3600000);
+  const today = (local.getUTCDay() + 6) % 7;
+  const at = local.getUTCHours() * 60 + local.getUTCMinutes();
+  const key = (d) => DAYS[(today + d + 14) % 7][0];
+  const slots = []; // [start, end] in minutes from today's midnight, yesterday to a week ahead, joined where they touch
+  for (let d = -1; d <= 7; d++) {
+    for (const [o, c] of hours[key(d)] || []) {
+      const s = d * 1440 + mins(o), e = d * 1440 + mins(c) + (mins(c) <= mins(o) ? 1440 : 0);
+      const last = slots[slots.length - 1];
+      if (last && s <= last[1]) last[1] = Math.max(last[1], e); else slots.push([s, e]);
+    }
+  }
+  const clock = (m) => { const x = ((m % 1440) + 1440) % 1440; return timeText(`${String(Math.floor(x / 60)).padStart(2, '0')}:${String(x % 60).padStart(2, '0')}`); };
+  const cur = slots.find(([s, e]) => s <= at && at < e);
+  if (cur) return { open: true, text: cur[1] - at >= 1440 ? 'Open now' : `Open now · closes ${clock(cur[1])}` };
+  if (!hours[key(0)]) return null;
+  const next = slots.find(([s]) => s > at);
+  if (!next) return { open: false, text: 'Closed' };
+  const d = Math.floor(next[0] / 1440);
+  return { open: false, text: `Closed · opens ${clock(next[0])}${d === 0 ? '' : d === 1 ? ' tomorrow' : ` on ${DAYS[(today + d) % 7][1]}`}` };
+}
+/** Opening hours for search engines (schema.org). */
+export const hoursLd = (hours) => DAYS.flatMap(([k, name]) => (hours?.[k] || []).map(([o, c]) => (
+  { '@type': 'OpeningHoursSpecification', dayOfWeek: `https://schema.org/${name}`, opens: o, closes: c === '24:00' ? '23:59' : c })));
+
 // ---------- sharing ----------
 export const SHARE_APP = 'Looking for halal food? HalalPinIt shows halal places near you in Singapore and Malaysia.';
 /** The message sent with "I'm eating here". The link goes after it. */
 export const eatingText = (p) => `🍽️ I'm eating at ${[p.name, p.address].filter(Boolean).join(', ').replace(/\.$/, '')}. Join me!`;
 /** The halal line on a shared picture: only what is confirmed and not flagged, since a saved picture never updates. */
 export function shareHalal(p) {
+  if (p.muslimFriendly) return `🍷 ${WASWAS}`; // a warning is shown even before others confirm it
   if (p.flagged || p.status === 'removed') return '';
   const sure = badgeText(p).filter((b) => b.sure).map((b) => b.text);
   return sure.length ? `✅ ${sure.join(' · ')}` : '';

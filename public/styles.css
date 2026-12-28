@@ -13,6 +13,8 @@
   --mango-soft: #fff1d6;
   --mango-ink: #6b4300;
   --grape: #7b3fe4;       /* something is flagged */
+  --wine: #7a1f3d;        /* halal meat, but alcohol is sold there */
+  --wine-soft: #fbe9ee;
   --stone: #9aa9a2;       /* newly pinned, not confirmed yet */
   --melon: #db2c49;       /* the one action colour */
   --melon-soft: #ffe8ec;
@@ -86,6 +88,7 @@ svg { display: block; }
 .leaflet-marker-icon.on { z-index: 9999 !important; }
 /* Colour by status: green confirmed, grey new, purple while a flag is being checked. */
 .pin.ok { background: var(--leaf); }
+.pin.wine { background: var(--wine); }
 .pin.new { background: var(--stone); }
 .pin.flagged { background: var(--grape); }
 /* Number circle: the ring is split by how many places are confirmed (green), new (grey) or flagged (purple). */
@@ -161,6 +164,7 @@ svg { display: block; }
 .plate.muslim { border-color: var(--mango); }
 .plate.both { border-color: var(--leaf) var(--mango) var(--mango) var(--leaf); }
 .plate.ok { border-color: var(--leaf); }
+.plate.wine { border-color: var(--wine); }
 .plate.new { border-color: var(--stone); }
 .plate.flagged { border-color: var(--grape); }
 .item .love { flex: none; font-weight: 800; font-size: 14px; color: var(--muted); white-space: nowrap; }
@@ -171,6 +175,7 @@ svg { display: block; }
 .tag { display: inline-flex; align-items: center; gap: 6px; padding: 4px 11px; border-radius: 14px; font-size: 14px; font-weight: 800; background: var(--mist); }
 .tag.certified { background: var(--leaf-soft); color: #075b3a; }
 .tag.muslim { background: var(--mango-soft); color: var(--mango-ink); }
+.tag.friendly { background: var(--wine-soft); color: var(--wine); }
 .tag small { font-weight: 700; opacity: .8; }
 .tag.unsure { background: #fff; box-shadow: inset 0 0 0 2px currentColor; }
 .tag svg { width: 14px; height: 14px; }
@@ -216,6 +221,7 @@ svg { display: block; }
 .place .photo-badge { left: 4px; bottom: 4px; padding: 1px 5px; font-size: 10.5px; }
 .worth-row .worths { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0; }
 .worth-row .worth { justify-content: center; padding: 0 8px; }
+.worth-row .worth:last-child { grid-column: 1 / -1; }
 @media (max-width: 350px) { .worth-row .worths { grid-template-columns: 1fr; } .place .by { overflow-wrap: anywhere; } } /* else the two buttons push the whole card wider than a small phone */
 .kind-slot:not(:empty) { padding-top: 12px; border-top: 1px solid var(--line); }
 .kind-ask { display: flex; align-items: center; gap: 6px; }
@@ -231,7 +237,7 @@ svg { display: block; }
 .by .link { font-size: 13.5px; }
 
 /* forms */
-.form { display: grid; gap: 22px; }
+.form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; }
 .field > label, .field > .label { display: block; margin-bottom: 7px; font-weight: 800; }
 .field .opt { font-weight: 600; color: var(--muted); }
 input.in, textarea.in { width: 100%; min-height: 52px; padding: 12px 16px; border: 2px solid var(--line); border-radius: 16px; background: #fff; outline: 0; resize: none; }
@@ -253,6 +259,39 @@ input.in:focus, textarea.in:focus { border-color: var(--leaf); }
 .card small { display: block; margin-top: 4px; font-size: 13.5px; color: var(--muted); }
 .card.c[aria-pressed=true] { border-color: var(--leaf); background: var(--leaf-soft); }
 .card.m[aria-pressed=true] { border-color: #e09200; background: var(--mango-soft); }
+.card.f { grid-column: 1 / -1; min-height: 0; }
+.card.f[aria-pressed=true] { border-color: var(--wine); background: var(--wine-soft); }
+/* The warning on every place that sells alcohol. */
+.waswas { margin: 0; padding: 10px 12px; border-radius: 12px; background: var(--wine-soft); color: var(--wine); font-weight: 800; line-height: 1.35; }
+.cards + .waswas { margin-top: 10px; }
+.dir-wine { display: block; color: var(--wine); font-size: 12px; font-weight: 800; }
+.dir-card.has-photo .dir-wine { color: #ffd9df; }
+/* Take a photo / Upload a photo */
+.photo-btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.photo-btns input { position: absolute; }
+dialog .photo-btns { margin-top: 16px; }
+.photo-btns .btn { flex: 1 1 150px; padding: 0 10px; text-align: center; cursor: pointer; }
+.photo-btns input:focus-visible + .btn { outline: 3px solid var(--leaf); outline-offset: 2px; }
+/* Opening hours: the line on the card, and the boxes to fill in */
+.hours-add { justify-self: start; min-height: 40px; color: var(--leaf); font-weight: 800; text-align: left; }
+.hours summary { min-height: 40px; display: flex; align-items: center; justify-content: space-between; gap: 8px; font-weight: 800; cursor: pointer; list-style: none; }
+.hours summary::-webkit-details-marker { display: none; }
+.hours summary::after { content: '▾'; color: var(--muted); }
+.hours[open] summary::after { content: '▴'; }
+.hours .open { color: #075b3a; }
+.hours .shut { color: #a51f36; }
+.hours > p { margin: 8px 0; }
+.hours dl, .cmp dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 14px; margin: 0; }
+.hours dd, .cmp dd { margin: 0; font-weight: 700; }
+.hours dt, .cmp dt { color: var(--muted); }
+.hours-edit { display: grid; gap: 10px; justify-items: start; }
+.hours-edit .day { width: 100%; display: grid; gap: 8px; justify-items: start; padding: 10px 12px; border: 2px solid var(--line); border-radius: 16px; }
+.hours-edit .day-top { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.hours-edit select { height: 40px; padding: 0 8px; border: 1px solid #d6e2dc; border-radius: 10px; background: #fff; font-weight: 700; }
+.hours-edit .times { width: 100%; display: grid; grid-template-columns: 1fr auto 1fr; gap: 8px; align-items: center; }
+.hours-edit .times .in { min-width: 0; padding: 0 10px; }
+.hours-edit p { margin: 0; }
+@media (max-width: 350px) { .hours-edit .day { padding: 10px 8px; } .hours-edit .times { gap: 5px; } .hours-edit .times .in { padding: 0 6px; font-size: 15px; } .hours-edit .times .in::-webkit-calendar-picker-indicator { margin-left: 0; width: 16px; padding: 0; } .card { padding: 12px 8px; } .card b { font-size: 14px; } }
 .picks { display: flex; gap: 8px; }
 /* "What kind of place is this?": up to 3 chips, wrapping. */
 .kinds { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -562,8 +601,9 @@ form.local { margin-top: 18px; padding-top: 16px; border-top: 1px dashed var(--l
 /* Filter: All + a Filter chip that opens a tick list */
 .chip .f-badge { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: var(--leaf); color: #fff; font-size: 12px; line-height: 20px; text-align: center; }
 .chip .f-badge[hidden] { display: none; }
-#filter-menu { width: min(300px, calc(100vw - 24px)); margin-top: -2px; padding: 8px 14px 12px; border-radius: 18px; background: #fff; box-shadow: var(--shadow); }
+#filter-menu { width: min(300px, calc(100vw - 24px)); margin-top: -2px; padding: 8px 14px 12px; border-radius: 18px; background: #fff; box-shadow: var(--shadow); max-height: calc(100dvh - 225px); overflow-y: auto; overscroll-behavior: contain; }
 #filter-menu[hidden] { display: none; }
+body:has(#filter-menu:not([hidden])) :is(#count, #loc-hint) { visibility: hidden; } /* they would sit on top of its buttons on a short phone */
 .f-head { margin: 8px 0 2px; font-size: 12px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
 .f-row { display: flex; align-items: center; gap: 12px; min-height: 46px; font-weight: 700; cursor: pointer; border-bottom: 1px solid var(--mist); }
 .f-row > span:nth-child(2) { flex: 1; }
@@ -645,6 +685,7 @@ form.local { margin-top: 18px; padding-top: 16px; border-top: 1px dashed var(--l
 .pick-line.trust, p.trust { color: #075b3a; font-weight: 700; }
 .pick-line.trust.unsure, p.trust.unsure { color: var(--mango-ink); }
 .pick-line.dish, p.dish { font-weight: 700; }
+p.trust.wine { color: var(--wine); }
 p.trust, p.dish { margin: 0; font-size: 14.5px; }
 .pick-acts { display: flex; gap: 8px; }
 .pick-acts .btn { min-height: 46px; }
@@ -776,6 +817,7 @@ p.trust, p.dish { margin: 0; font-size: 14.5px; }
 .dir-card.certified, .dir-card.ok { border-color: var(--leaf); }
 .dir-card.muslim { border-color: var(--mango); background: #fff8ec; }
 .dir-card.both { border-color: var(--leaf) var(--mango) var(--mango) var(--leaf); }
+.dir-card.wine { border-color: var(--wine); }
 .dir-card.new { border-color: var(--stone); }
 .dir-card.flagged { border-color: var(--grape); }
 .dir-card:disabled { opacity: .5; }
@@ -832,8 +874,6 @@ p.trust, p.dish { margin: 0; font-size: 14.5px; }
 .logo-flags { display: grid; gap: 8px; margin-top: 8px; }
 
 /* Branches of one chain: the tag on a shared photo, the row in the pin form, the chain finder. */
-.ig-from { position: absolute; left: 4px; top: 4px; max-width: calc(100% - 8px); padding: 1px 6px; border-radius: 8px; background: rgb(0 0 0 / .6); color: #fff; font-size: 11px; font-weight: 700; line-height: 1.35; text-align: left; overflow-wrap: break-word; }
-.from-note { margin: 0; font-weight: 800; color: var(--leaf); }
 .chain-note { margin: 6px 0 0; }
 .chain-pick .pinrow { margin-bottom: 0; flex-wrap: wrap; }
 .chain-pick .pinicon { font-size: 22px; }
